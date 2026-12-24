@@ -21,7 +21,7 @@ public actor LRCLIBService: LyricsServiceProtocol {
         }
 
         // Waterfall: SwiftData cache -> Lyric Addons -> BetterLyrics (word-sync) -> LRCLIB (synced) -> Kugou (KRC) -> NetEase (YRC/LRC) -> Genius (plain)
-        if let addon = await ExtraLyricsProviders.shared.fetchFromAddons(track: track, lrcParser: { [self] lrc, key, provider in
+        if let addon = await ExtraLyricsProviders.shared.fetchFromAddons(track: track, lrcParser: { @Sendable lrc, key, provider in
             self.parseLRC(lrc, trackKey: key, providerName: provider)
         }) {
             let enriched = await applyLanguageOptions(addon, to: preferredLanguage)
@@ -59,7 +59,7 @@ public actor LRCLIBService: LyricsServiceProtocol {
             return enriched
         }
 
-        if let netEase = await ExtraLyricsProviders.shared.fetchNetEaseLyrics(track: track, lrcParser: { [self] lrc, key, provider in
+        if let netEase = await ExtraLyricsProviders.shared.fetchNetEaseLyrics(track: track, lrcParser: { @Sendable lrc, key, provider in
             self.parseLRC(lrc, trackKey: key, providerName: provider)
         }) {
             let enriched = await applyLanguageOptions(netEase, to: preferredLanguage)

@@ -26,6 +26,31 @@ private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationPr
     }
 }
 
+/// Keeps the active `ASWebAuthenticationSession` and its presentation provider alive while the
+/// system auth sheet is on screen. Retained references are released on `clear()` once the
+/// callback URL or an error arrives.
+private final class WebAuthSessionHolder: @unchecked Sendable {
+    static let shared = WebAuthSessionHolder()
+
+    private let lock = NSLock()
+    private var activeSession: ASWebAuthenticationSession?
+    private var presentationProvider: WebAuthPresentationProvider?
+
+    func retain(_ session: ASWebAuthenticationSession, provider: WebAuthPresentationProvider) {
+        lock.lock()
+        activeSession = session
+        presentationProvider = provider
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        activeSession = nil
+        presentationProvider = nil
+        lock.unlock()
+    }
+}
+
 public actor SpotifyAuthService: SpotifyAuthProtocol {
     public static let shared = SpotifyAuthService()
 
@@ -53,8 +78,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
     private let http: HTTPClient
     private let keychain: KeychainStore
     private var clientId: String
-    private var activeSession: ASWebAuthenticationSession?
-    private var presentationProvider: WebAuthPresentationProvider?
 
     public init(http: HTTPClient = .shared, keychain: KeychainStore = .shared, clientId: String = "") {
         self.http = http
@@ -94,7 +117,7 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         }
 
         let callbackURL = try await startWebAuthSession(url: authURL, scheme: Self.callbackScheme)
-        await clearSessionReferences()
+        WebAuthSessionHolder.shared.clear()
 
         guard let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems else {
             throw LastWaveError.unauthorized("Malformed Spotify callback URL.")
@@ -635,18 +658,8 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             }
             session.presentationContextProvider = provider
             session.prefersEphemeralWebBrowserSession = false
-            Task { await self.retainSession(session, provider: provider) }
+            WebAuthSessionHolder.shared.retain(session, provider: provider)
             session.start()
         }
-    }
-
-    private func retainSession(_ session: ASWebAuthenticationSession, provider: WebAuthPresentationProvider) {
-        self.activeSession = session
-        self.presentationProvider = provider
-    }
-
-    private func clearSessionReferences() {
-        self.activeSession = nil
-        self.presentationProvider = nil
     }
 }

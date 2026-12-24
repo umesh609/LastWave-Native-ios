@@ -25,7 +25,7 @@ public actor ExtraLyricsProviders {
 
     // MARK: - Registered Lyric Addons
 
-    public func fetchFromAddons(track: PlayableTrack, lrcParser: (String, String, String) -> LyricsResult) async -> LyricsResult? {
+    public func fetchFromAddons(track: PlayableTrack, lrcParser: @Sendable (String, String, String) -> LyricsResult) async -> LyricsResult? {
         let urls = await addonRegistry.enabledLyricAddonURLs()
         guard !urls.isEmpty else { return nil }
         for base in urls {
@@ -167,7 +167,7 @@ public actor ExtraLyricsProviders {
 
     // MARK: - NetEase Cloud Music (YRC / LRC)
 
-    public func fetchNetEaseLyrics(track: PlayableTrack, lrcParser: (String, String, String) -> LyricsResult) async -> LyricsResult? {
+    public func fetchNetEaseLyrics(track: PlayableTrack, lrcParser: @Sendable (String, String, String) -> LyricsResult) async -> LyricsResult? {
         guard var searchComps = URLComponents(string: "https://music.163.com/api/search/get") else { return nil }
         searchComps.queryItems = [
             URLQueryItem(name: "s", value: "\(track.title) \(track.artist)"),
