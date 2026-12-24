@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 // MARK: - Settings View
@@ -370,7 +371,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Text(output.detail)
+                Text(syncCoordinator.preferredOutput.detail)
                     .font(.caption)
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
