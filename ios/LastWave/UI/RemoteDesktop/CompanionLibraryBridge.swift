@@ -83,6 +83,9 @@ enum CompanionLibraryBridge {
                 trackCount: tracks.count,
                 tracks: tracks
             )
+            if let cache = appModel.cache {
+                try? await cache.savePlaylist(playlist)
+            }
             if let index = appModel.syncedPlaylists.firstIndex(where: { $0.id == playlist.id }) {
                 appModel.syncedPlaylists[index] = playlist
             } else {
