@@ -541,6 +541,15 @@ struct ShareLyricCardSheet: View {
         .onChange(of: selectedLineIndex) { _, _ in renderCard() }
         .onChange(of: selectedPalette) { _, _ in renderCard() }
         .onChange(of: showTranslation) { _, _ in renderCard() }
+        .onChange(of: lines.count) { _, count in
+            selectedLineIndex = count > 0 ? max(0, min(selectedLineIndex, count - 1)) : 0
+            renderCard()
+        }
+    }
+
+    private var selectedLineText: String {
+        guard lines.indices.contains(selectedLineIndex) else { return "" }
+        return lines[selectedLineIndex].text
     }
 
     private var cardPreview: some View {
@@ -583,7 +592,7 @@ struct ShareLyricCardSheet: View {
                     .buttonStyle(SurfaceIconButtonStyle(size: 38, tint: theme.accent))
                     .disabled(selectedLineIndex <= 0)
 
-                    Text(lines[selectedLineIndex].text)
+                    Text(selectedLineText)
                         .font(.system(.body, design: .rounded, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)

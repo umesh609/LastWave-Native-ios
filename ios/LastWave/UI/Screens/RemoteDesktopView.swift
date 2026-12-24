@@ -12,6 +12,7 @@ struct RemoteDesktopView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var remote = RemoteDesktopManager.shared
+    @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
     @State private var pairingCode = ""
     @State private var showScanner = false
     @State private var searchQuery = ""
@@ -51,6 +52,7 @@ struct RemoteDesktopView: View {
 
                     if remote.isOnline, let snapshot = remote.snapshot {
                         nowPlayingCard(snapshot)
+                        playbackSyncCard
                         queueSection(snapshot)
                         searchCard
                         if snapshot.librarySyncEnabled {
@@ -79,7 +81,12 @@ struct RemoteDesktopView: View {
             )
         }
         .task {
-            await remote.monitor()
+            remote.isRemoteScreenVisible = true
+            remote.startMonitoring()
+            await remote.refreshNow()
+        }
+        .onDisappear {
+            remote.isRemoteScreenVisible = false
         }
         .fullScreenCover(isPresented: $showScanner) {
             scannerCover
@@ -382,7 +389,8 @@ struct RemoteDesktopView: View {
                     .font(.system(size: 16, weight: .heavy))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(SurfaceBackground(cornerRadius: 22, tint: theme.accent, intensity: 0.5, elevation: 0.6))
+                    .clipShape(Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
@@ -597,6 +605,87 @@ struct RemoteDesktopView: View {
                         .foregroundStyle(theme.secondaryText)
                         .frame(width: 40, alignment: .trailing)
                 }
+            }
+        }
+    }
+
+    // MARK: Playback Sync
+
+    private var playbackSyncCard: some View {
+        let sync = syncCoordinator
+        let isSyncing = sync.mode == .followDesktop || sync.followDesktopActive
+
+        return SurfaceCard(cornerRadius: 26, padding: 18) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(theme.accent.opacity(0.18))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(theme.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Playback Sync")
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .foregroundStyle(theme.primaryText)
+                        Text(sync.statusText)
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if isSyncing {
+                        StatusBadge(text: "Synced", symbol: "checkmark.circle.fill", tint: .green)
+                    }
+                }
+
+                FlowLayout(spacing: 8) {
+                    ForEach(DesktopPlaybackSyncMode.allCases) { mode in
+                        ChoiceChip(
+                            title: mode.title,
+                            systemImage: mode.symbol,
+                            isSelected: sync.mode == mode,
+                            tint: theme.accent
+                        ) {
+                            sync.setMode(mode)
+                        }
+                        .accessibilityLabel("\(mode.title) desktop playback sync")
+                        .accessibilityAddTraits(sync.mode == mode ? .isSelected : [])
+                    }
+                }
+
+                Text(sync.mode.detail)
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    StatusBadge(
+                        text: "Last output: \(sync.preferredOutput.title)",
+                        symbol: sync.preferredOutput.symbol,
+                        tint: theme.accent
+                    )
+                    StatusBadge(
+                        text: sync.mode == .independent ? "No prompts" : "Asks when songs change",
+                        symbol: sync.mode == .independent ? "bell.slash.fill" : "bell.badge.fill",
+                        tint: sync.mode == .independent ? theme.secondaryText : .orange
+                    )
+                }
+
+                Button {
+                    sync.promptNow()
+                } label: {
+                    Label("Compare & Sync Now", systemImage: "arrow.left.arrow.right")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                .disabled(!remote.isOnline || sync.mode == .independent)
+                .opacity(remote.isOnline && sync.mode != .independent ? 1 : 0.55)
+                .accessibilityLabel("Compare the songs on this iPhone and LastWave Desktop and choose how to sync")
             }
         }
     }

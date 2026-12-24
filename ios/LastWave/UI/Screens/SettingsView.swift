@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var showAddonsSheet = false
     @State private var showListenTogetherSheet = false
     @State private var showRemoteDesktopSheet = false
+    @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
 
     var body: some View {
         ScreenScaffold(
@@ -347,6 +348,11 @@ struct SettingsView: View {
                     }
                     .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 }
+
+                Text("Desktop playback sync: \(syncCoordinator.mode.title) — \(syncCoordinator.mode.detail)")
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

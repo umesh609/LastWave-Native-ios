@@ -67,6 +67,30 @@ public enum AutoEQParser {
     }
 }
 
+/// Thread-safe holder for the realtime audio tap's haptics bridge.
+/// The tap runs on the audio render thread while `attachHapticsEngine` swaps the bridge on the main actor.
+private final class HapticsTapBridgeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bridge: HapticsTapBridge?
+
+    init(_ bridge: HapticsTapBridge?) {
+        self.bridge = bridge
+    }
+
+    func set(_ bridge: HapticsTapBridge?) {
+        lock.lock()
+        self.bridge = bridge
+        lock.unlock()
+    }
+
+    func process(samples: UnsafePointer<Float>, frameCount: Int, sampleRate: Double) {
+        lock.lock()
+        let current = bridge
+        lock.unlock()
+        current?.processPCM(samples: samples, frameCount: frameCount, sampleRate: sampleRate)
+    }
+}
+
 @MainActor
 @Observable
 public final class LastWaveAudioEngine: AudioEngineProtocol {
@@ -78,10 +102,23 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public private(set) var currentPositionMs: Int64 = 0
     public private(set) var durationMs: Int64 = 0
     public private(set) var isPlaying: Bool = false
+    /// Last runtime playback failure (stream error, engine failure). Cleared on the next load.
+    public private(set) var playbackErrorMessage: String?
 
     public var onTrackEnded: (@MainActor @Sendable () async -> Void)?
     public var onRemoteCommand: (@MainActor @Sendable (PendingIntentCommand) async -> Void)?
     public var onSeekCommand: (@MainActor @Sendable (Int64) async -> Void)?
+    public var onPlaybackError: (@MainActor @Sendable (String) async -> Void)?
+
+    /// True when there is a live local file or remote stream that `resume()` can restart.
+    public var hasActiveMedia: Bool {
+        if isUsingStreamingPlayer {
+            return streamingPlayer != nil && !remotePlaybackFailed
+        }
+        return activeFile != nil && activeDeckScheduled
+    }
+
+    // MARK: Audio Graph
 
     private let audioEngine = AVAudioEngine()
     private let deckA = AVAudioPlayerNode()
@@ -92,6 +129,16 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private let eq = AVAudioUnitEQ(numberOfBands: 15)
     private let masterMixer = AVAudioMixerNode()
 
+    /// Fixed Float32 stereo format used between the mixers and effects. Individual decks are
+    /// connected to their deck mixers with each file's own processing format (the mixer resamples),
+    /// so `AVAudioPlayerNode.scheduleSegment` can never hit a format-mismatch exception.
+    private var canonicalFormat: AVAudioFormat?
+    private var deckFormatA: AVAudioFormat?
+    private var deckFormatB: AVAudioFormat?
+    private var analysisTapInstalled = false
+
+    // MARK: Playback State
+
     private var activeDeckIsA = true
     private var activeFile: AVAudioFile?
     private var standbyFile: AVAudioFile?
@@ -100,25 +147,42 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var currentTrack: PlayableTrack?
     private var userVolume: Float = 1.0
     private var replayGainLinear: Float = 1.0
+    private var activeDeckScheduled = false
+    /// Identity of the active deck's scheduled segment; stale completion handlers are ignored.
+    private var activeToken = UUID()
+    private var standbyToken: UUID?
 
-    /// Fallback player for remote HTTPS/HLS/Dolby Atmos streams until cached locally.
+    /// Fallback player for remote HTTPS/HLS streams.
     private var streamingPlayer: AVPlayer?
     private var standbyPlayer: AVPlayer?
+    private var standbyItem: AVPlayerItem?
+    /// Identity of the active remote stream's player/item; stale notifications and ticker
+    /// failures are checked against this token instead of capturing non-Sendable AVPlayer refs.
+    private var remotePlayerToken = UUID()
     private var isUsingStreamingPlayer = false
-    private var timeObserverToken: Any?
+    private var remotePlaybackFailed = false
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+    private var configurationObserver: NSObjectProtocol?
 
+    private var wasPlayingBeforeInterruption = false
     private var skipSilenceFrameCounter = 0
     private var positionTimer: Task<Void, Never>?
     private var hapticsEngine: MusicHapticsEngine?
+    private let tapBridgeBox = HapticsTapBridgeBox(nil)
     private var isConfigured = false
+
+    private var nowPlayingArtworkKey: String?
+    private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var nowPlayingElapsedCounter = 0
 
     public init() {
         self.hapticsEngine = MusicHapticsEngine { [weak self] bars in
             self?.spectrumLevels = bars
         }
+        tapBridgeBox.set(hapticsEngine?.makeTapBridge())
         setupAudioSession(preferredSampleRate: nil)
         setupEngineGraph()
         setupRemoteCommands()
@@ -128,10 +192,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     public func attachHapticsEngine(_ haptics: MusicHapticsEngine) {
         self.hapticsEngine = haptics
-        if isConfigured {
-            installAnalysisTap()
-        }
+        tapBridgeBox.set(haptics.makeTapBridge())
     }
+
+    // MARK: Audio Session
 
     private func setupAudioSession(preferredSampleRate: Double?) {
         let session = AVAudioSession.sharedInstance()
@@ -143,12 +207,27 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             }
             try session.setActive(true)
         } catch {
-            // Leave session best-effort on Simulator environments without hardware route.
+            // Best-effort on environments without a hardware route (e.g. Simulator).
         }
+    }
+
+    private static func makeCanonicalFormat() -> AVAudioFormat {
+        let sessionRate = AVAudioSession.sharedInstance().sampleRate
+        let rate = sessionRate >= 8_000 ? sessionRate : 48_000
+        if let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) {
+            return format
+        }
+        if let fallback = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) {
+            return fallback
+        }
+        preconditionFailure("Unable to create a standard Float32 stereo audio format")
     }
 
     private func setupEngineGraph() {
         guard !isConfigured else { return }
+        let format = Self.makeCanonicalFormat()
+        canonicalFormat = format
+
         audioEngine.attach(deckA)
         audioEngine.attach(deckB)
         audioEngine.attach(deckAMixer)
@@ -157,13 +236,13 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         audioEngine.attach(eq)
         audioEngine.attach(masterMixer)
 
-        audioEngine.connect(deckA, to: deckAMixer, format: nil)
-        audioEngine.connect(deckB, to: deckBMixer, format: nil)
-        audioEngine.connect(deckAMixer, to: timePitch, format: nil)
-        audioEngine.connect(deckBMixer, to: timePitch, format: nil)
-        audioEngine.connect(timePitch, to: eq, format: nil)
-        audioEngine.connect(eq, to: masterMixer, format: nil)
-        audioEngine.connect(masterMixer, to: audioEngine.mainMixerNode, format: nil)
+        // Both decks sum into separate buses of masterMixer before time/pitch and EQ. (Connecting two
+        // nodes to the same input bus of a non-mixer effect would replace the first connection.)
+        audioEngine.connect(deckAMixer, to: masterMixer, fromBus: 0, toBus: 0, format: format)
+        audioEngine.connect(deckBMixer, to: masterMixer, fromBus: 0, toBus: 1, format: format)
+        audioEngine.connect(masterMixer, to: timePitch, fromBus: 0, toBus: 0, format: format)
+        audioEngine.connect(timePitch, to: eq, fromBus: 0, toBus: 0, format: format)
+        audioEngine.connect(eq, to: audioEngine.mainMixerNode, fromBus: 0, toBus: 0, format: format)
 
         applyEQBands(effects.eqBands, preampDb: effects.preampDb, enabled: effects.eqEnabled)
         installAnalysisTap()
@@ -171,12 +250,41 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         isConfigured = true
     }
 
+    /// Connects (or reconnects) a player deck to its mixer using the exact processing format of the
+    /// file it will play. `AVAudioPlayerNode` throws an uncatchable ObjC exception when a scheduled
+    /// file's format differs from the deck's connected output format, so this must happen before scheduling.
+    private func connectDeck(
+        _ deck: AVAudioPlayerNode,
+        to mixer: AVAudioMixerNode,
+        format: AVAudioFormat,
+        deckIsA: Bool,
+        allowEngineStop: Bool
+    ) {
+        if let existing = deckIsA ? deckFormatA : deckFormatB, existing.isEqual(format) {
+            return
+        }
+        deck.stop()
+        if allowEngineStop, audioEngine.isRunning {
+            // Reconfiguring the graph is safest while the engine is stopped. The caller restarts it.
+            audioEngine.stop()
+        }
+        audioEngine.disconnectNodeOutput(deck)
+        audioEngine.connect(deck, to: mixer, fromBus: 0, toBus: 0, format: format)
+        if deckIsA {
+            deckFormatA = format
+        } else {
+            deckFormatB = format
+        }
+    }
+
     private func installAnalysisTap() {
+        guard !analysisTapInstalled else { return }
         let mixer = masterMixer
-        let format = mixer.outputFormat(forBus: 0)
+        // masterMixer's output bus is wired to timePitch with the canonical format, so tapping it
+        // with the same format always matches (querying hardware formats before start can be empty).
+        guard let format = canonicalFormat, format.sampleRate > 0, format.channelCount > 0 else { return }
         let sampleRate = format.sampleRate
-        guard sampleRate > 0 else { return }
-        let bridge = self.hapticsEngine?.makeTapBridge()
+        let bridgeBox = tapBridgeBox
         mixer.removeTap(onBus: 0)
         mixer.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let channelData = buffer.floatChannelData?[0] else { return }
@@ -188,12 +296,13 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             vDSP_rmsqv(channelData, 1, &rms, vDSP_Length(frameCount))
             let db = 20.0 * log10(max(rms, 0.000_01))
 
-            bridge?.processPCM(samples: channelData, frameCount: frameCount, sampleRate: sampleRate)
+            bridgeBox.process(samples: channelData, frameCount: frameCount, sampleRate: sampleRate)
 
             Task { @MainActor [weak self] in
                 self?.evaluateSkipSilence(rmsDb: db)
             }
         }
+        analysisTapInstalled = true
     }
 
     private func evaluateSkipSilence(rmsDb: Float) {
@@ -212,11 +321,15 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
+    // MARK: Loading & Transport
+
     public func loadAndPlay(stream: ResolvedAudioStream, track: PlayableTrack, startPositionMs: Int64 = 0) async throws {
         stopTimersAndPlayers()
-        self.activeStream = stream
-        self.currentTrack = track
-        self.replayGainLinear = computeReplayGainLinear(trackLoudnessDb: stream.loudnessDb)
+        isPlaying = false
+        activeStream = stream
+        currentTrack = track
+        playbackErrorMessage = nil
+        replayGainLinear = computeReplayGainLinear(trackLoudnessDb: stream.loudnessDb)
 
         if effects.hiResDacEnabled, let rate = stream.sampleRateHz, rate > 48_000 {
             setupAudioSession(preferredSampleRate: rate)
@@ -231,7 +344,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             playRemoteStream(stream: stream, startPositionMs: startPositionMs)
         }
 
-        hapticsEngine?.start()
+        if isPlaying {
+            hapticsEngine?.start()
+        }
         updateNowPlaying(track: track, stream: stream)
         startPositionTicker()
     }
@@ -239,14 +354,28 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public func prepareStandby(stream: ResolvedAudioStream, track: PlayableTrack) async throws {
         if stream.url.isFileURL {
             let file = try AVAudioFile(forReading: stream.url)
+            guard file.length > 0, file.processingFormat.sampleRate > 0 else { return }
             self.standbyFile = file
-            let standbyDeck = activeDeckIsA ? deckB : deckA
-            let standbyMixer = activeDeckIsA ? deckBMixer : deckAMixer
+            let standbyIsA = !activeDeckIsA
+            let standbyDeck = standbyIsA ? deckA : deckB
+            let standbyMixer = standbyIsA ? deckAMixer : deckBMixer
             standbyDeck.stop()
+            connectDeck(
+                standbyDeck,
+                to: standbyMixer,
+                format: file.processingFormat,
+                deckIsA: standbyIsA,
+                allowEngineStop: false
+            )
             standbyMixer.outputVolume = 0
+            let token = UUID()
+            standbyToken = token
             standbyDeck.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    await self?.onTrackEnded?()
+                    guard let self, self.activeToken == token, self.isPlaying, !self.isUsingStreamingPlayer else { return }
+                    self.activeDeckScheduled = false
+                    self.isPlaying = false
+                    await self.onTrackEnded?()
                 }
             }
         } else {
@@ -255,52 +384,140 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 options: stream.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
             )
             let item = AVPlayerItem(asset: asset)
-            standbyPlayer = AVPlayer(playerItem: item)
-            standbyPlayer?.volume = 0
+            let player = AVPlayer(playerItem: item)
+            player.volume = 0
+            standbyPlayer = player
+            standbyItem = item
         }
     }
 
-    private func playLocalFile(url: URL, startPositionMs: Int64) throws {
-        isUsingStreamingPlayer = false
-        let file = try AVAudioFile(forReading: url)
-        self.activeFile = file
+    private func framePosition(forMs ms: Int64, in file: AVAudioFile) -> AVAudioFramePosition {
         let sampleRate = file.processingFormat.sampleRate
-        self.durationMs = Int64((Double(file.length) / sampleRate) * 1000.0)
-        self.activeStartFrame = max(0, min(file.length, AVAudioFramePosition(Double(startPositionMs) / 1000.0 * sampleRate)))
-        self.currentPositionMs = startPositionMs
+        guard sampleRate > 0 else { return 0 }
+        let raw = (Double(max(0, ms)) / 1000.0 * sampleRate).rounded()
+        guard raw.isFinite, raw > 0 else { return 0 }
+        return max(0, min(file.length, AVAudioFramePosition(raw)))
+    }
 
-        let deck = activeDeckIsA ? deckA : deckB
-        let mixer = activeDeckIsA ? deckAMixer : deckBMixer
-        let otherMixer = activeDeckIsA ? deckBMixer : deckAMixer
-
-        deck.stop()
-        if !audioEngine.isRunning {
+    private func ensureEngineRunning() throws {
+        guard !audioEngine.isRunning else { return }
+        audioEngine.prepare()
+        do {
             try audioEngine.start()
+        } catch {
+            throw LastWaveError.audioEngineFailure("The audio engine could not start. \(error.localizedDescription)")
         }
+    }
 
-        mixer.outputVolume = userVolume * replayGainLinear
-        otherMixer.outputVolume = 0
-        applyEffectsSettings()
-
-        let framesRemaining = AVAudioFrameCount(max(0, file.length - activeStartFrame))
+    /// Schedules the active deck from `startFrame` and binds the completion handler to a fresh token.
+    /// Returns false when there are no frames left (caller decides whether to advance the queue).
+    @discardableResult
+    private func scheduleActiveDeck(file: AVAudioFile, startFrame: AVAudioFramePosition) -> Bool {
+        let deckIsA = activeDeckIsA
+        let deck = deckIsA ? deckA : deckB
+        let clampedStart = max(0, min(file.length, startFrame))
+        let remaining = file.length - clampedStart
+        deck.stop()
+        activeStartFrame = clampedStart
+        let token = UUID()
+        activeToken = token
+        guard remaining > 0 else {
+            activeDeckScheduled = false
+            return false
+        }
+        let frameCount = AVAudioFrameCount(clamping: remaining)
+        activeDeckScheduled = true
         deck.scheduleSegment(
             file,
-            startingFrame: activeStartFrame,
-            frameCount: framesRemaining,
+            startingFrame: clampedStart,
+            frameCount: frameCount,
             at: nil,
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isPlaying, !self.isUsingStreamingPlayer else { return }
+                guard let self,
+                      self.activeToken == token,
+                      self.activeDeckIsA == deckIsA,
+                      self.isPlaying,
+                      !self.isUsingStreamingPlayer,
+                      self.activeDeckScheduled else { return }
+                self.activeDeckScheduled = false
+                self.isPlaying = false
                 await self.onTrackEnded?()
             }
         }
-        deck.play()
+        return true
+    }
+
+    private func playLocalFile(url: URL, startPositionMs: Int64) throws {
+        isUsingStreamingPlayer = false
+        remotePlaybackFailed = false
+
+        let file: AVAudioFile
+        do {
+            file = try AVAudioFile(forReading: url)
+        } catch {
+            throw LastWaveError.audioEngineFailure("The audio file couldn't be opened. \(error.localizedDescription)")
+        }
+        let format = file.processingFormat
+        guard file.length > 0, format.sampleRate > 0, format.channelCount > 0 else {
+            throw LastWaveError.audioEngineFailure("The audio file is empty or uses an unsupported format.")
+        }
+
+        let deckIsA = activeDeckIsA
+        let deck = deckIsA ? deckA : deckB
+        let otherDeck = deckIsA ? deckB : deckA
+        let mixer = deckIsA ? deckAMixer : deckBMixer
+        let otherMixer = deckIsA ? deckBMixer : deckAMixer
+
+        deck.stop()
+        otherDeck.stop()
+        otherMixer.outputVolume = 0
+        connectDeck(deck, to: mixer, format: format, deckIsA: deckIsA, allowEngineStop: true)
+
+        activeFile = file
+        standbyFile = nil
+        standbyToken = nil
+        let sampleRate = format.sampleRate
+        durationMs = Int64((Double(file.length) / sampleRate) * 1000.0)
+        let startFrame = framePosition(forMs: startPositionMs, in: file)
+        activeStartFrame = startFrame
+        currentPositionMs = Int64((Double(startFrame) / sampleRate) * 1000.0)
+        activeDeckScheduled = false
+
+        try ensureEngineRunning()
+        mixer.outputVolume = userVolume * replayGainLinear
+        applyEffectsSettings()
+
+        guard startFrame < file.length else {
+            // Started at/after the end of the file: nothing to schedule, advance the queue instead.
+            isPlaying = false
+            activeToken = UUID()
+            Task { @MainActor [weak self] in
+                guard let self, !self.isUsingStreamingPlayer else { return }
+                await self.onTrackEnded?()
+            }
+            return
+        }
+
+        guard scheduleActiveDeck(file: file, startFrame: startFrame) else {
+            throw LastWaveError.audioEngineFailure("The audio file couldn't be scheduled for playback.")
+        }
         isPlaying = true
+        deck.play()
     }
 
     private func playRemoteStream(stream: ResolvedAudioStream, startPositionMs: Int64) {
         isUsingStreamingPlayer = true
+        remotePlaybackFailed = false
+        activeFile = nil
+        standbyFile = nil
+        standbyToken = nil
+        activeDeckScheduled = false
+        activeToken = UUID()
+        deckA.stop()
+        deckB.stop()
+
         let asset = AVURLAsset(
             url: stream.url,
             options: stream.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
@@ -309,35 +526,95 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         let player = AVPlayer(playerItem: item)
         player.volume = userVolume * replayGainLinear
         player.automaticallyWaitsToMinimizeStalling = true
+        player.defaultRate = clampedRate(effects.rate)
         self.streamingPlayer = player
+        let token = UUID()
+        remotePlayerToken = token
+        observeRemoteItem(item, token: token)
 
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
+        durationMs = currentTrack?.durationMs ?? 0
+        let startMs = max(0, startPositionMs)
+        currentPositionMs = startMs
+        if startMs > 0 {
+            let target = CMTime(seconds: Double(startMs) / 1000.0, preferredTimescale: 1000)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        isPlaying = true
+        player.playImmediately(atRate: clampedRate(effects.rate))
+    }
+
+    private func observeRemoteItem(_ item: AVPlayerItem, token: UUID) {
+        removeRemoteObservers()
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.onTrackEnded?()
+                guard let self,
+                      self.remotePlayerToken == token,
+                      self.isUsingStreamingPlayer,
+                      self.isPlaying else { return }
+                self.isPlaying = false
+                await self.onTrackEnded?()
             }
         }
-
-        if startPositionMs > 0 {
-            let target = CMTime(seconds: Double(startPositionMs) / 1000.0, preferredTimescale: 1000)
-            player.seek(to: target)
+        failureObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] notification in
+            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            let message = error?.localizedDescription ?? "The audio stream stopped unexpectedly."
+            Task { @MainActor [weak self] in
+                await self?.handleRemoteFailure(message, token: token)
+            }
         }
-        player.rate = effects.rate
-        isPlaying = true
-        durationMs = currentTrack?.durationMs ?? 0
+    }
+
+    private func removeRemoteObservers() {
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+            self.failureObserver = nil
+        }
+    }
+
+    private func handleRemoteFailure(_ message: String, token: UUID) async {
+        guard remotePlayerToken == token else { return }
+        guard isUsingStreamingPlayer, !remotePlaybackFailed else { return }
+        remotePlaybackFailed = true
+        isPlaying = false
+        streamingPlayer?.pause()
+        let friendly = "Playback stopped: \(message)"
+        playbackErrorMessage = friendly
+        hapticsEngine?.stop()
+        if let currentTrack, let activeStream {
+            updateNowPlaying(track: currentTrack, stream: activeStream)
+        }
+        await onPlaybackError?(friendly)
+    }
+
+    private func reportLocalFailure(_ error: Error) {
+        let message = error.localizedDescription
+        playbackErrorMessage = message
+        isPlaying = false
+        activeDeckScheduled = false
+        hapticsEngine?.stop()
+        Task { @MainActor [weak self] in
+            await self?.onPlaybackError?(message)
+        }
     }
 
     public func pause() {
+        guard isPlaying else { return }
         isPlaying = false
         if isUsingStreamingPlayer {
             streamingPlayer?.pause()
-        } else {
+        } else if audioEngine.isRunning {
             (activeDeckIsA ? deckA : deckB).pause()
         }
         hapticsEngine?.stop()
@@ -347,46 +624,74 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     public func resume() {
-        // LiveContainer (and interruptions / route changes) can deactivate or reset the
-        // shared audio session while we're paused; always reactivate before playing so
-        // background audio and lock-screen transport controls keep working.
+        // LiveContainer (and interruptions / route changes) can deactivate or reset the shared
+        // audio session while paused; always reactivate before playing. Never call `play()` on a
+        // deck that has no scheduled audio or an engine that isn't running (that raises an ObjC exception).
+        guard let track = currentTrack, let stream = activeStream else { return }
         setupAudioSession(preferredSampleRate: nil)
-        isPlaying = true
+
         if isUsingStreamingPlayer {
-            streamingPlayer?.playImmediately(atRate: effects.rate)
+            guard let player = streamingPlayer, !remotePlaybackFailed else { return }
+            playbackErrorMessage = nil
+            isPlaying = true
+            player.playImmediately(atRate: clampedRate(effects.rate))
         } else {
-            if !audioEngine.isRunning {
-                try? audioEngine.start()
+            guard let file = activeFile else { return }
+            let deck = activeDeckIsA ? deckA : deckB
+            let engineWasRunning = audioEngine.isRunning
+            do {
+                try ensureEngineRunning()
+            } catch {
+                reportLocalFailure(error)
+                return
             }
-            (activeDeckIsA ? deckA : deckB).play()
+            if !engineWasRunning || !activeDeckScheduled {
+                // The engine was stopped (interruption, route change, media services reset) or the
+                // deck lost its schedule. Restart from the last known position.
+                let startFrame = framePosition(forMs: currentPositionMs, in: file)
+                guard scheduleActiveDeck(file: file, startFrame: startFrame) else {
+                    isPlaying = false
+                    Task { @MainActor [weak self] in
+                        await self?.onTrackEnded?()
+                    }
+                    return
+                }
+            }
+            isPlaying = true
+            deck.play()
         }
         hapticsEngine?.start()
-        if let currentTrack, let activeStream {
-            updateNowPlaying(track: currentTrack, stream: activeStream)
-        }
+        updateNowPlaying(track: track, stream: stream)
     }
 
     public func seek(toMs positionMs: Int64) {
         let clamped = max(0, durationMs > 0 ? min(durationMs, positionMs) : positionMs)
         currentPositionMs = clamped
+
         if isUsingStreamingPlayer {
             let cmTime = CMTime(seconds: Double(clamped) / 1000.0, preferredTimescale: 1000)
             streamingPlayer?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
         } else if let file = activeFile {
             let wasPlaying = isPlaying
-            let sr = file.processingFormat.sampleRate
-            let frame = max(0, min(file.length, AVAudioFramePosition(Double(clamped) / 1000.0 * sr)))
-            activeStartFrame = frame
+            let startFrame = framePosition(forMs: clamped, in: file)
             let deck = activeDeckIsA ? deckA : deckB
-            deck.stop()
-            let remaining = AVAudioFrameCount(max(0, file.length - frame))
-            deck.scheduleSegment(file, startingFrame: frame, frameCount: remaining, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            let scheduled = scheduleActiveDeck(file: file, startFrame: startFrame)
+            if scheduled {
+                if wasPlaying {
+                    do {
+                        try ensureEngineRunning()
+                        deck.play()
+                    } catch {
+                        reportLocalFailure(error)
+                    }
+                }
+            } else if wasPlaying {
+                // Seeking to the very end of the file: move to the next queued track.
+                isPlaying = false
                 Task { @MainActor [weak self] in
-                    guard let self, self.isPlaying, !self.isUsingStreamingPlayer else { return }
-                    await self.onTrackEnded?()
+                    await self?.onTrackEnded?()
                 }
             }
-            if wasPlaying { deck.play() }
         }
         if let currentTrack, let activeStream {
             updateNowPlaying(track: currentTrack, stream: activeStream)
@@ -394,7 +699,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     public func setVolume(_ volume: Float) {
-        userVolume = max(0, min(1, volume))
+        let finite = volume.isFinite ? volume : 1.0
+        userVolume = max(0, min(1, finite))
         let gain = userVolume * replayGainLinear
         if isUsingStreamingPlayer {
             streamingPlayer?.volume = gain
@@ -436,11 +742,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         let steps = max(8, Int(durationSeconds * 15))
         let sleepNs = UInt64((max(0.2, durationSeconds) / Double(steps)) * 1_000_000_000)
 
-        if !isUsingStreamingPlayer, standbyFile != nil {
-            let outgoingMixer = activeDeckIsA ? deckAMixer : deckBMixer
-            let incomingMixer = activeDeckIsA ? deckBMixer : deckAMixer
+        if !isUsingStreamingPlayer, let incomingFile = standbyFile, let standbyToken, audioEngine.isRunning {
             let incomingDeck = activeDeckIsA ? deckB : deckA
             let outgoingDeck = activeDeckIsA ? deckA : deckB
+            let outgoingMixer = activeDeckIsA ? deckAMixer : deckBMixer
+            let incomingMixer = activeDeckIsA ? deckBMixer : deckAMixer
             incomingDeck.play()
 
             for step in 1...steps {
@@ -453,13 +759,18 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 try? await Task.sleep(nanoseconds: sleepNs)
             }
             outgoingDeck.stop()
+            outgoingMixer.outputVolume = 0
+            incomingMixer.outputVolume = userVolume * replayGainLinear
             activeDeckIsA.toggle()
-            activeFile = standbyFile
-            standbyFile = nil
+            activeFile = incomingFile
             activeStartFrame = 0
+            activeToken = standbyToken
+            activeDeckScheduled = true
+            standbyFile = nil
+            self.standbyToken = nil
         } else if let incoming = standbyPlayer {
             let outgoing = streamingPlayer
-            incoming.playImmediately(atRate: effects.rate)
+            incoming.playImmediately(atRate: clampedRate(effects.rate))
             for step in 1...steps {
                 let progress = Float(step) / Float(steps)
                 outgoing?.volume = cos(progress * .pi * 0.5) * userVolume * replayGainLinear
@@ -470,6 +781,15 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             streamingPlayer = incoming
             standbyPlayer = nil
             isUsingStreamingPlayer = true
+            remotePlaybackFailed = false
+            let token = UUID()
+            remotePlayerToken = token
+            if let item = standbyItem {
+                observeRemoteItem(item, token: token)
+                standbyItem = nil
+            }
+            activeFile = nil
+            activeDeckScheduled = false
         }
     }
 
@@ -477,6 +797,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         stopTimersAndPlayers()
         isPlaying = false
         currentPositionMs = 0
+        durationMs = 0
+        activeStream = nil
+        currentTrack = nil
+        playbackErrorMessage = nil
+        remotePlaybackFailed = false
         hapticsEngine?.stop()
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
@@ -509,10 +834,19 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     // MARK: - Helpers
 
+    private func clampedRate(_ rate: Float) -> Float {
+        let finite = rate.isFinite ? rate : 1.0
+        return max(0.25, min(3.0, finite))
+    }
+
     private func applyEffectsSettings() {
-        timePitch.rate = effects.rate
+        guard isConfigured else { return }
+        let rate = clampedRate(effects.rate)
+        timePitch.rate = rate
         timePitch.pitch = effects.pitchCents
-        streamingPlayer?.rate = isPlaying ? effects.rate : 0
+        if let player = streamingPlayer {
+            player.rate = isPlaying ? rate : 0
+        }
         applyEQBands(effects.eqBands, preampDb: effects.preampDb, enabled: effects.eqEnabled)
         replayGainLinear = computeReplayGainLinear(trackLoudnessDb: activeStream?.loudnessDb)
         setVolume(userVolume)
@@ -533,41 +867,72 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         streamingPlayer = nil
         standbyPlayer?.pause()
         standbyPlayer = nil
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
+        standbyItem = nil
+        removeRemoteObservers()
+        remotePlayerToken = UUID()
+        activeFile = nil
+        standbyFile = nil
+        activeStartFrame = 0
+        activeDeckScheduled = false
+        activeToken = UUID()
+        standbyToken = nil
     }
 
     private func startPositionTicker() {
         positionTimer?.cancel()
+        nowPlayingElapsedCounter = 0
         positionTimer = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
                 if self.isPlaying {
                     if self.isUsingStreamingPlayer, let player = self.streamingPlayer {
-                        let seconds = CMTimeGetSeconds(player.currentTime())
-                        if seconds.isFinite && seconds >= 0 {
-                            self.currentPositionMs = Int64(seconds * 1000)
-                        }
-                        if let dur = player.currentItem?.duration {
-                            let dSec = CMTimeGetSeconds(dur)
-                            if dSec.isFinite && dSec > 0 {
-                                self.durationMs = Int64(dSec * 1000)
+                        if !self.remotePlaybackFailed,
+                           let item = player.currentItem,
+                           item.status == .failed {
+                            let message = item.error?.localizedDescription ?? "The audio stream could not be played."
+                            await self.handleRemoteFailure(message, token: self.remotePlayerToken)
+                        } else {
+                            let seconds = CMTimeGetSeconds(player.currentTime())
+                            if seconds.isFinite && seconds >= 0 {
+                                let ms = Int64(seconds * 1000)
+                                if ms != self.currentPositionMs {
+                                    self.currentPositionMs = ms
+                                }
+                            }
+                            if let duration = player.currentItem?.duration {
+                                let durationSeconds = CMTimeGetSeconds(duration)
+                                if durationSeconds.isFinite && durationSeconds > 0 {
+                                    let ms = Int64(durationSeconds * 1000)
+                                    if abs(ms - self.durationMs) > 250 {
+                                        self.durationMs = ms
+                                    }
+                                }
                             }
                         }
-                    } else if let file = self.activeFile {
+                    } else if let file = self.activeFile, self.activeDeckScheduled {
                         let deck = self.activeDeckIsA ? self.deckA : self.deckB
                         if let nodeTime = deck.lastRenderTime,
-                           let playerTime = deck.playerTime(forNodeTime: nodeTime) {
+                           nodeTime.isSampleTimeValid,
+                           let playerTime = deck.playerTime(forNodeTime: nodeTime),
+                           playerTime.sampleTime >= 0 {
                             let frame = self.activeStartFrame + playerTime.sampleTime
-                            let seconds = Double(max(0, frame)) / file.processingFormat.sampleRate
-                            self.currentPositionMs = Int64(seconds * 1000)
+                            let sampleRate = file.processingFormat.sampleRate
+                            if sampleRate > 0 {
+                                self.currentPositionMs = Int64((Double(max(0, frame)) / sampleRate) * 1000.0)
+                            }
                         }
                     }
-                    self.updateNowPlayingElapsed()
+                    self.nowPlayingElapsedCounter += 1
+                    if self.nowPlayingElapsedCounter >= 10 {
+                        self.nowPlayingElapsedCounter = 0
+                        self.updateNowPlayingElapsed()
+                    }
                 }
-                try? await Task.sleep(nanoseconds: 100_000_000)
+                do {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                } catch {
+                    break
+                }
             }
         }
     }
@@ -606,16 +971,44 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 guard let self, let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
                 switch type {
                 case .began:
+                    self.wasPlayingBeforeInterruption = self.isPlaying
                     self.pause()
                 case .ended:
                     let opts = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
-                    if opts.contains(.shouldResume) {
+                    if opts.contains(.shouldResume), self.wasPlayingBeforeInterruption {
+                        self.wasPlayingBeforeInterruption = false
                         self.resume()
                     }
                 @unknown default:
                     break
                 }
             }
+        }
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleEngineConfigurationChange()
+            }
+        }
+    }
+
+    private func handleEngineConfigurationChange() {
+        refreshActiveRoute()
+        guard !isUsingStreamingPlayer, let file = activeFile, isPlaying else { return }
+        setupAudioSession(preferredSampleRate: nil)
+        isPlaying = false
+        let startFrame = framePosition(forMs: currentPositionMs, in: file)
+        do {
+            try ensureEngineRunning()
+            if scheduleActiveDeck(file: file, startFrame: startFrame) {
+                isPlaying = true
+                (activeDeckIsA ? deckA : deckB).play()
+            }
+        } catch {
+            reportLocalFailure(error)
         }
     }
 
@@ -629,7 +1022,14 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         center.changePlaybackPositionCommand.isEnabled = true
 
         center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in self?.resume() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.hasActiveMedia {
+                    self.resume()
+                } else if let callback = self.onRemoteCommand {
+                    await callback(.playPause)
+                }
+            }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
@@ -663,43 +1063,66 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
+    // MARK: Now Playing
+
     private func updateNowPlaying(track: PlayableTrack, stream: ResolvedAudioStream) {
+        let totalMs = max(durationMs, track.durationMs ?? 0)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
-            MPMediaItemPropertyPlaybackDuration: Double(max(durationMs, track.durationMs ?? 0)) / 1000.0,
+            MPMediaItemPropertyPlaybackDuration: Double(totalMs) / 1000.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(currentPositionMs) / 1000.0,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? effects.rate : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(clampedRate(effects.rate)) : 0.0
         ]
-        if let album = track.album {
+        if let album = track.album, !album.isEmpty {
             info[MPMediaItemPropertyAlbumTitle] = album
+        }
+        if let key = track.artworkUrl, let cached = nowPlayingArtwork, nowPlayingArtworkKey == key {
+            info[MPMediaItemPropertyArtwork] = cached
         }
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
-
-        if let artworkString = track.artworkUrl, let artworkURL = URL(string: artworkString) {
-            Task.detached(priority: .utility) {
-                guard let (data, _) = try? await URLSession.shared.data(from: artworkURL) else { return }
-                #if canImport(UIKit)
-                guard let image = UIImage(data: data) else { return }
-                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                await MainActor.run {
-                    var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-                    updated[MPMediaItemPropertyArtwork] = artwork
-                    MPNowPlayingInfoCenter.default().nowPlayingInfo = updated
-                }
-                #endif
-            }
-        }
+        nowPlayingElapsedCounter = 0
+        loadNowPlayingArtworkIfNeeded(track: track)
         _ = stream
     }
 
+    private func loadNowPlayingArtworkIfNeeded(track: PlayableTrack) {
+        guard let artworkString = track.artworkUrl,
+              !artworkString.isEmpty,
+              let artworkURL = URL(string: artworkString) else {
+            nowPlayingArtworkKey = nil
+            nowPlayingArtwork = nil
+            return
+        }
+        if nowPlayingArtworkKey == artworkString, nowPlayingArtwork != nil { return }
+        nowPlayingArtworkKey = artworkString
+        nowPlayingArtwork = nil
+        let trackID = track.id
+        Task.detached(priority: .utility) { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: artworkURL), !Task.isCancelled else { return }
+            #if canImport(UIKit)
+            guard let image = UIImage(data: data) else { return }
+            await MainActor.run {
+                guard let self,
+                      self.nowPlayingArtworkKey == artworkString,
+                      self.currentTrack?.id == trackID else { return }
+                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                self.nowPlayingArtwork = artwork
+                guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+                updated[MPMediaItemPropertyArtwork] = artwork
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = updated
+            }
+            #endif
+        }
+    }
+
     private func updateNowPlayingElapsed() {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(currentPositionMs) / 1000.0
-        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? effects.rate : 0.0
         let center = MPNowPlayingInfoCenter.default()
+        guard var info = center.nowPlayingInfo else { return }
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(currentPositionMs) / 1000.0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(clampedRate(effects.rate)) : 0.0
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
     }

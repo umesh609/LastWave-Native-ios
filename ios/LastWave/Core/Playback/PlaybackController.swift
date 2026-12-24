@@ -66,6 +66,13 @@ public final class PlaybackController: PlaybackControllerProtocol {
         audioEngine.onSeekCommand = { [weak self] ms in
             await self?.seek(toMs: ms)
         }
+        audioEngine.onPlaybackError = { [weak self] message in
+            guard let self else { return }
+            self.state.isPlaying = false
+            self.state.isBuffering = false
+            self.state.errorMessage = message
+            self.publishWidgetSnapshot()
+        }
 
         PlaybackIntentBridge.shared.registerHandler { [weak self] cmd in
             await self?.handleCommand(cmd)
@@ -121,9 +128,14 @@ public final class PlaybackController: PlaybackControllerProtocol {
         if state.isPlaying {
             audioEngine.pause()
             state.isPlaying = false
-        } else {
+        } else if audioEngine.hasActiveMedia {
             audioEngine.resume()
-            state.isPlaying = true
+            state.isPlaying = audioEngine.isPlaying
+        } else if state.currentTrack != nil {
+            // Nothing live on the engine (first launch, restored session, or a prior stream failure):
+            // resolve and start the current queue item instead of calling play() on an idle deck.
+            await startCurrentTrack()
+            return
         }
         await broadcastExternalPresence()
         publishWidgetSnapshot()
@@ -324,7 +336,9 @@ public final class PlaybackController: PlaybackControllerProtocol {
             while !Task.isCancelled {
                 guard let self else { break }
                 self.state.positionMs = self.audioEngine.currentPositionMs
-                self.state.durationMs = max(self.state.durationMs, self.audioEngine.durationMs)
+                if self.audioEngine.durationMs > 0 {
+                    self.state.durationMs = self.audioEngine.durationMs
+                }
                 self.state.isPlaying = self.audioEngine.isPlaying
                 self.state.outputRouteName = self.audioEngine.activeRoute?.name ?? "Speaker"
 

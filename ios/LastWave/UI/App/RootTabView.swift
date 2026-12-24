@@ -10,6 +10,8 @@ struct RootTabView: View {
     @Environment(DevicePreferencesStore.self) private var devicePrefs
     @Environment(LastWaveAppModel.self) private var appModel
 
+    @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
+
     private var playbackState: PlaybackState {
         appModel.playback.state
     }
@@ -93,7 +95,14 @@ struct RootTabView: View {
         }
         .preferredColorScheme(theme.colorScheme)
         .tint(theme.accent)
+        .sheet(item: $syncCoordinator.prompt, onDismiss: {
+            syncCoordinator.handleSheetDismissed()
+        }) { prompt in
+            DesktopPlaybackSyncSheet(prompt: prompt, coordinator: syncCoordinator)
+        }
         .task {
+            syncCoordinator.bind(appModel: appModel)
+            RemoteDesktopManager.shared.startMonitoring()
             await appModel.bootstrap()
             if !appModel.hasLoadedHome {
                 await appModel.loadHome()

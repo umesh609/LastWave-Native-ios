@@ -26,6 +26,8 @@ final class RemoteDesktopManager {
     private(set) var searchResults: [CompanionSearchTrack] = []
     var connectionError: String?
     var actionError: String?
+    /// Set by `RemoteDesktopView` while it is on screen so background polling can slow down.
+    var isRemoteScreenVisible = false
 
     var isPaired: Bool { address != nil }
     var canControl: Bool { isOnline && !isCommanding }
@@ -36,6 +38,8 @@ final class RemoteDesktopManager {
     private let credentialsKey = "desktop-companion.credentials.v1"
     private var client: CompanionClient?
     private var isRefreshing = false
+    private var monitorTask: Task<Void, Never>?
+    private var queuedCommands: [[String: Any]] = []
 
     private init() {}
 
@@ -51,14 +55,33 @@ final class RemoteDesktopManager {
         activate(credentials)
     }
 
-    /// Runs while the Remote Desktop screen is visible: polls state (1 s online, 3 s while reconnecting).
-    func monitor() async {
+    /// Starts the app-lifetime polling loop once. It refreshes every second while the Remote
+    /// Desktop screen is open, every two seconds while desktop playback sync is enabled, and
+    /// stays idle otherwise. Pairing triggers its own immediate refresh.
+    func startMonitoring() {
+        guard monitorTask == nil else { return }
+        monitorTask = Task { @MainActor [weak self] in
+            await self?.monitorLoop()
+        }
+    }
+
+    private func monitorLoop() async {
         await prepare()
         while !Task.isCancelled {
-            if client != nil {
+            let visible = isRemoteScreenVisible
+            let wantsSync = DesktopPlaybackSyncCoordinator.shared.needsDesktopPolling
+            var delay: Duration = .seconds(3)
+            if client == nil {
+                delay = .seconds(3)
+            } else if visible {
                 await refresh()
+                delay = (address != nil && !isOnline) ? .seconds(2) : .seconds(1)
+            } else if wantsSync {
+                await refresh()
+                delay = (address != nil && !isOnline) ? .seconds(4) : .seconds(2)
+            } else {
+                delay = .seconds(6)
             }
-            let delay: Duration = (address != nil && !isOnline) ? .seconds(3) : .seconds(1)
             do {
                 try await Task.sleep(for: delay)
             } catch {
@@ -76,6 +99,7 @@ final class RemoteDesktopManager {
             snapshot = nil
             isOnline = false
             connectionError = nil
+            queuedCommands.removeAll()
         } catch {
             actionError = "The saved desktop pairing couldn't be read. Pair again."
         }
@@ -138,6 +162,7 @@ final class RemoteDesktopManager {
         searchResults = []
         librarySyncComplete = false
         connectionError = nil
+        queuedCommands.removeAll()
         let store = credentialStore
         let key = credentialsKey
         Task {
@@ -186,6 +211,14 @@ final class RemoteDesktopManager {
         sendCommand(["action": snapshot.isPlaying ? "pause" : "play"])
     }
 
+    func play() {
+        sendCommand(["action": "play"])
+    }
+
+    func pause() {
+        sendCommand(["action": "pause"])
+    }
+
     func previous() {
         sendCommand(["action": "previous"])
     }
@@ -217,13 +250,27 @@ final class RemoteDesktopManager {
     }
 
     private func sendCommand(_ payload: [String: Any]) {
-        guard let client, isOnline, !isCommanding else { return }
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        guard isOnline else { return }
+        guard !isCommanding else {
+            // Commands such as "play" followed immediately by "seek" are queued instead of dropped.
+            if queuedCommands.count < 8 {
+                queuedCommands.append(payload)
+            }
+            return
+        }
+        guard let client, let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
         isCommanding = true
         actionError = nil
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isCommanding = false }
+            defer {
+                self.isCommanding = false
+                if self.client === client {
+                    self.drainQueuedCommands()
+                } else {
+                    self.queuedCommands.removeAll()
+                }
+            }
             do {
                 try await client.sendCommand(body: body)
                 guard self.client === client else { return }
@@ -239,6 +286,15 @@ final class RemoteDesktopManager {
                 }
             }
         }
+    }
+
+    private func drainQueuedCommands() {
+        guard isOnline, client != nil, !queuedCommands.isEmpty else {
+            queuedCommands.removeAll()
+            return
+        }
+        let next = queuedCommands.removeFirst()
+        sendCommand(next)
     }
 
     private func fail(client: CompanionClient, error: Error) {
