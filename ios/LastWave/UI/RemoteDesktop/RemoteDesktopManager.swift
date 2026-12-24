@@ -21,6 +21,7 @@ final class RemoteDesktopManager {
     private(set) var hasSearched = false
     private(set) var isSyncingLibrary = false
     private(set) var librarySyncComplete = false
+    private(set) var isTransferringToDesktop = false
     private(set) var address: String?
     private(set) var snapshot: CompanionSnapshot?
     private(set) var searchResults: [CompanionSearchTrack] = []
@@ -247,6 +248,206 @@ final class RemoteDesktopManager {
 
     func addSearchResult(_ track: CompanionSearchTrack) {
         sendCommand(["action": "add", "id": track.id])
+    }
+
+    // MARK: Continuity Handoff (iPhone → Desktop)
+
+    /// Transfers the iPhone's current playback to LastWave Desktop using the companion's own
+    /// command semantics: search → add → select → play/pause → seek. Waits for the desktop to
+    /// load the selected stream before seeking so the position lands on the new player.
+    @discardableResult
+    func continuePlaybackOnDesktop(track: PlayableTrack, positionMs: Int64, shouldPlay: Bool) async -> Bool {
+        guard let client, isOnline, !isTransferringToDesktop else { return false }
+        isTransferringToDesktop = true
+        actionError = nil
+        defer { isTransferringToDesktop = false }
+        do {
+            let results = try await client.search(query: Self.desktopSearchQuery(for: track))
+            guard let match = Self.bestDesktopMatch(for: track, in: results) else {
+                actionError = "LastWave Desktop couldn't find “\(track.title)” in YouTube Music."
+                return false
+            }
+
+            let before = try await client.snapshot(previous: nil)
+            guard self.client === client else { return false }
+            snapshot = before
+            let beforeCount = before.queue?.count ?? 0
+
+            try await client.sendCommand(body: try Self.commandBody(["action": "add", "id": match.id]))
+
+            // Wait for the desktop queue to include the added track and capture its new version.
+            var queued: CompanionSnapshot?
+            var addedIndex: Int?
+            for _ in 0..<40 {
+                if Task.isCancelled { return false }
+                try await Task.sleep(for: .milliseconds(120))
+                let next = try await client.snapshot(previous: nil)
+                guard self.client === client else { return false }
+                self.snapshot = next
+                if let queue = next.queue, queue.count > beforeCount,
+                   let index = Self.indexOfAddedTrack(match, in: queue) {
+                    queued = next
+                    addedIndex = index
+                    break
+                }
+            }
+            guard let queued, let addedIndex else {
+                actionError = "LastWave Desktop didn't add the track to its queue. Try again."
+                return false
+            }
+
+            try await client.sendCommand(body: try Self.commandBody([
+                "action": "select",
+                "index": addedIndex,
+                "queueVersion": queued.queueVersion,
+                "session": queued.session
+            ]))
+
+            // Wait until the desktop has selected the added track as its current item.
+            var selected = queued
+            var didSelect = false
+            for _ in 0..<40 {
+                if Task.isCancelled { return false }
+                try await Task.sleep(for: .milliseconds(150))
+                let next = try await client.snapshot(previous: nil)
+                guard self.client === client else { return false }
+                self.snapshot = next
+                if next.session == queued.session, next.currentIndex == addedIndex,
+                   let current = next.current, Self.track(current, matches: match) {
+                    selected = next
+                    didSelect = true
+                    break
+                }
+            }
+            guard didSelect else {
+                actionError = "LastWave Desktop couldn't switch to “\(track.title)”. Try again."
+                return false
+            }
+
+            if shouldPlay {
+                if !selected.isPlaying || selected.isBuffering {
+                    try await client.sendCommand(body: try Self.commandBody(["action": "play"]))
+                }
+            } else if selected.isPlaying {
+                try await client.sendCommand(body: try Self.commandBody(["action": "pause"]))
+            }
+
+            // Wait for the desktop player to finish opening the stream so a seek lands on the
+            // new player instead of the previous one.
+            if shouldPlay {
+                for _ in 0..<50 {
+                    if Task.isCancelled { return false }
+                    try await Task.sleep(for: .milliseconds(150))
+                    let next = try await client.snapshot(previous: nil)
+                    guard self.client === client else { return false }
+                    self.snapshot = next
+                    if next.isPlaying, !next.isBuffering { break }
+                }
+            }
+
+            let durationMs = selected.durationMs > 0 ? selected.durationMs : match.durationMs
+            let targetMs = Self.clampedPosition(positionMs, durationMs: durationMs)
+            if targetMs > 500 {
+                for attempt in 0..<2 {
+                    try await client.sendCommand(body: try Self.commandBody(["action": "seek", "positionMs": targetMs]))
+                    try await Task.sleep(for: .milliseconds(350))
+                    let next = try await client.snapshot(previous: nil)
+                    guard self.client === client else { return false }
+                    self.snapshot = next
+                    if abs(next.positionMs - targetMs) < 2_500 { break }
+                    if attempt == 1 { break }
+                }
+            }
+
+            return true
+        } catch {
+            if Task.isCancelled { return false }
+            if let clientError = error as? CompanionClientError {
+                switch clientError {
+                case .httpStatus(401):
+                    handleRevocation()
+                case .httpStatus(409):
+                    actionError = "LastWave Desktop changed its queue before the handoff arrived. Try again."
+                default:
+                    actionError = Self.message(for: error)
+                }
+            } else {
+                actionError = Self.message(for: error)
+            }
+            return false
+        }
+    }
+
+    private static func desktopSearchQuery(for track: PlayableTrack) -> String {
+        let raw = "\(track.title) \(track.artist)".trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = ""
+        var bytes = 0
+        for character in raw {
+            let size = String(character).utf8.count
+            if bytes + size > 300 { break }
+            result.append(character)
+            bytes += size
+        }
+        return result.isEmpty ? track.title : result
+    }
+
+    private static func bestDesktopMatch(for track: PlayableTrack, in results: [CompanionSearchTrack]) -> CompanionSearchTrack? {
+        guard !results.isEmpty else { return nil }
+        let wanted = DesktopSyncTrack(track: track)
+        var best: (track: CompanionSearchTrack, score: Int)?
+        for candidate in results {
+            let summary = DesktopSyncTrack(
+                id: candidate.id,
+                title: candidate.title,
+                artist: candidate.artist,
+                album: candidate.album,
+                durationMs: candidate.durationMs
+            )
+            guard wanted.matches(summary) else { continue }
+            var score = wanted.normalizedTitle == summary.normalizedTitle ? 6 : 3
+            if !wanted.normalizedArtist.isEmpty {
+                score += wanted.normalizedArtist == summary.normalizedArtist ? 3 : 1
+            }
+            if let wantedDuration = track.durationMs, wantedDuration > 0, candidate.durationMs > 0,
+               abs(wantedDuration - candidate.durationMs) < 5_000 {
+                score += 2
+            }
+            if score > (best?.score ?? -1) {
+                best = (candidate, score)
+            }
+        }
+        return best?.track ?? results.first
+    }
+
+    private static func indexOfAddedTrack(_ match: CompanionSearchTrack, in queue: [CompanionTrack]) -> Int? {
+        let summary = DesktopSyncTrack(companion: match.asTrack)
+        for index in stride(from: queue.count - 1, through: 0, by: -1) {
+            let candidate = queue[index]
+            if DesktopSyncTrack(companion: candidate).matches(summary)
+                || (candidate.title == match.title && candidate.artist == match.artist) {
+                return index
+            }
+        }
+        return nil
+    }
+
+    private static func track(_ current: CompanionTrack, matches match: CompanionSearchTrack) -> Bool {
+        DesktopSyncTrack(companion: current).matches(DesktopSyncTrack(companion: match.asTrack))
+            || (current.title == match.title && current.artist == match.artist)
+    }
+
+    private static func clampedPosition(_ positionMs: Int64, durationMs: Int64) -> Int64 {
+        let position = max(0, positionMs)
+        guard durationMs > 2_000 else { return durationMs > 0 ? min(position, durationMs) : position }
+        return min(position, durationMs - 1_000)
+    }
+
+    private static func commandBody(_ payload: [String: Any]) throws -> Data {
+        do {
+            return try JSONSerialization.data(withJSONObject: payload)
+        } catch {
+            throw CompanionClientError.invalidResponse
+        }
     }
 
     private func sendCommand(_ payload: [String: Any]) {

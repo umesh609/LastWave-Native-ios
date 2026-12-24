@@ -81,6 +81,12 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     public func play(tracks: [PlayableTrack], startIndex: Int, sourceLabel: String = "LastWave") async {
+        await play(tracks: tracks, startIndex: startIndex, sourceLabel: sourceLabel, startAtMs: 0)
+    }
+
+    /// Starts a queue at `startAtMs`. Used by Desktop continuity handoff so the stream opens
+    /// directly at the other device's position instead of starting at zero and seeking after.
+    public func play(tracks: [PlayableTrack], startIndex: Int, sourceLabel: String, startAtMs: Int64) async {
         guard !tracks.isEmpty, tracks.indices.contains(startIndex) else { return }
         state.queue = QueueState(
             items: tracks,
@@ -91,7 +97,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
             sourceLabel: sourceLabel,
             isEndlessRadio: false
         )
-        await startCurrentTrack()
+        await startCurrentTrack(startAtMs: max(0, startAtMs))
     }
 
     public func enqueueNext(_ track: PlayableTrack) {
@@ -229,12 +235,12 @@ public final class PlaybackController: PlaybackControllerProtocol {
 
     // MARK: - Track Activation Pipeline
 
-    private func startCurrentTrack() async {
+    private func startCurrentTrack(startAtMs: Int64 = 0) async {
         guard let track = state.queue.currentTrack else { return }
         state.currentTrack = track
         state.isBuffering = true
         state.errorMessage = nil
-        state.positionMs = 0
+        state.positionMs = max(0, startAtMs)
         state.durationMs = track.durationMs ?? 0
         didScrobbleCurrent = false
         trackStartedAt = Date()
@@ -247,7 +253,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
 
         do {
             let stream = try await resolveBestStream(for: track)
-            try await audioEngine.loadAndPlay(stream: stream, track: track, startPositionMs: 0)
+            try await audioEngine.loadAndPlay(stream: stream, track: track, startPositionMs: max(0, startAtMs))
             state.isPlaying = true
             state.isBuffering = false
             state.playingQualityTier = stream.qualityTier
@@ -299,12 +305,97 @@ public final class PlaybackController: PlaybackControllerProtocol {
             return try await innerTube.resolveStream(videoId: videoId)
         }
 
-        // 5. Search InnerTube by title/artist for imported Spotify / Apple Music tracks.
+        // 5. Search InnerTube by title/artist for imported / desktop-continuity tracks.
+        // Rank every hit against the wanted title + artist instead of trusting the first result
+        // (search often puts covers, live versions or shorts ahead of the actual song), then
+        // try the best few playable candidates.
         let hits = try await innerTube.search(query: "\(track.title) \(track.artist)")
-        guard let vid = hits.first?.videoId else {
+        let ranked = Self.rankSearchHits(hits, title: track.title, artist: track.artist)
+        guard !ranked.isEmpty else {
             throw LastWaveError.notFound("No stream found for \(track.title).")
         }
-        return try await innerTube.resolveStream(videoId: vid)
+        var lastError: Error?
+        for hit in ranked.prefix(3) {
+            guard let vid = hit.videoId, !vid.isEmpty else { continue }
+            do {
+                return try await innerTube.resolveStream(videoId: vid)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? LastWaveError.notFound("No stream found for \(track.title).")
+    }
+
+    // MARK: - Search Hit Ranking
+
+    private static func rankSearchHits(_ hits: [PlayableTrack], title: String, artist: String) -> [PlayableTrack] {
+        let wantedTitle = normalizeForMatch(title)
+        let wantedArtist = normalizeForMatch(artist)
+        let scored: [(hit: PlayableTrack, score: Int, order: Int)] = hits.enumerated().compactMap { order, hit -> (hit: PlayableTrack, score: Int, order: Int)? in
+            guard let videoId = hit.videoId, !videoId.isEmpty else { return nil }
+            let hitTitle = normalizeForMatch(hit.title)
+            let hitArtist = normalizeForMatch(hit.artist)
+            var score = 0
+            if !wantedTitle.isEmpty, !hitTitle.isEmpty {
+                if hitTitle == wantedTitle {
+                    score += 6
+                } else if min(hitTitle.count, wantedTitle.count) >= 4,
+                          hitTitle.contains(wantedTitle) || wantedTitle.contains(hitTitle) {
+                    score += 3
+                } else {
+                    return nil
+                }
+            }
+            if !wantedArtist.isEmpty, !hitArtist.isEmpty {
+                if hitArtist == wantedArtist {
+                    score += 3
+                } else if hitArtist.contains(wantedArtist) || wantedArtist.contains(hitArtist) {
+                    score += 2
+                } else {
+                    score -= 2
+                }
+            }
+            return (hit, score, order)
+        }
+        let sorted = scored.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.order < rhs.order
+        }
+        var seen = Set<String>()
+        var result: [PlayableTrack] = []
+        for entry in sorted {
+            guard let videoId = entry.hit.videoId, seen.insert(videoId).inserted else { continue }
+            result.append(entry.hit)
+        }
+        return result
+    }
+
+    private static func normalizeForMatch(_ raw: String) -> String {
+        var text = raw.lowercased()
+        for token in ["(official video)", "[official video]", "(official audio)", "[official audio]",
+                      "(lyric video)", "[lyric video]", "(lyrics)", "[lyrics]", "(audio)", "[audio]",
+                      "(visualizer)", "[visualizer]", "(mv)", "[mv]", "(hd)", "[hd]", "(explicit)", "[explicit]"] {
+            text = text.replacingOccurrences(of: token, with: " ")
+        }
+        if let regex = try? NSRegularExpression(pattern: "[\\(\\[\\{].*?[\\)\\]\\}]", options: []) {
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+        }
+        for marker in ["feat.", "feat ", "ft.", " & ", " x "] {
+            if let range = text.range(of: marker) {
+                text = String(text[..<range.lowerBound])
+            }
+        }
+        let allowed = CharacterSet.alphanumerics
+        var cleaned = ""
+        for scalar in text.unicodeScalars {
+            if allowed.contains(scalar) {
+                cleaned.unicodeScalars.append(scalar)
+            } else {
+                cleaned.append(" ")
+            }
+        }
+        return cleaned.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private func fetchSidecarMetadata(for track: PlayableTrack) async {

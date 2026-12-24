@@ -246,6 +246,15 @@ public final class LastWaveAppModel {
         await afterTrackStart()
     }
 
+    /// Plays an explicit queue/index at a given position. Used by Remote Desktop continuity so the
+    /// desktop's queue keeps going on this iPhone from the exact spot it left off.
+    public func play(tracks: [PlayableTrack], startIndex: Int, source: String = "LastWave", startAtMs: Int64 = 0) async {
+        guard !tracks.isEmpty else { return }
+        let safeIndex = max(0, min(startIndex, tracks.count - 1))
+        await playback.play(tracks: tracks, startIndex: safeIndex, sourceLabel: source, startAtMs: max(0, startAtMs))
+        await afterTrackStart()
+    }
+
     public func playSection(_ section: BrowseSection, startIndex: Int = 0) async {
         guard !section.items.isEmpty else { return }
         let safeIndex = max(0, min(startIndex, section.items.count - 1))

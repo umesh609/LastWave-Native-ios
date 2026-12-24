@@ -614,6 +614,8 @@ struct RemoteDesktopView: View {
     private var playbackSyncCard: some View {
         let sync = syncCoordinator
         let isSyncing = sync.mode == .followDesktop || sync.followDesktopActive
+        let canContinueOnPhone = remote.isOnline && remote.snapshot?.current != nil && !sync.isTransferring
+        let canContinueOnDesktop = remote.isOnline && appModel.playback.state.currentTrack != nil && !sync.isTransferring && !remote.isTransferringToDesktop
 
         return SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 12) {
@@ -636,7 +638,12 @@ struct RemoteDesktopView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    if isSyncing {
+                    if sync.isTransferring {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(theme.accent)
+                            .accessibilityLabel("Transferring playback")
+                    } else if isSyncing {
                         StatusBadge(text: "Synced", symbol: "checkmark.circle.fill", tint: .green)
                     }
                 }
@@ -674,6 +681,55 @@ struct RemoteDesktopView: View {
                     )
                 }
 
+                VStack(spacing: 8) {
+                    Button {
+                        sync.continueOnPhoneNow()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "iphone")
+                            Text("Continue Desktop on iPhone")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.left")
+                                .font(.system(size: 11, weight: .bold))
+                                .opacity(0.75)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                    .disabled(!canContinueOnPhone)
+                    .opacity(canContinueOnPhone ? 1 : 0.55)
+                    .accessibilityLabel("Continue the desktop song on this iPhone")
+                    .accessibilityHint("Loads the desktop's current song and queue on this iPhone at the same position and keeps them in sync")
+
+                    Button {
+                        sync.continueOnDesktop()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "desktopcomputer")
+                            Text("Continue iPhone on Desktop")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .opacity(0.75)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                    .disabled(!canContinueOnDesktop)
+                    .opacity(canContinueOnDesktop ? 1 : 0.55)
+                    .accessibilityLabel("Continue this iPhone's song on LastWave Desktop")
+                    .accessibilityHint("Finds the same song on the desktop, adds it to the desktop queue, jumps to the same position and pauses this iPhone")
+                }
+
+                Text("Continuity transfers the current song, its queue and exact position between this iPhone and LastWave Desktop — pick up on either device where you left off.")
+                    .font(.system(.caption))
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 Button {
                     sync.promptNow()
                 } label: {
@@ -682,7 +738,7 @@ struct RemoteDesktopView: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 .disabled(!remote.isOnline || sync.mode == .independent)
                 .opacity(remote.isOnline && sync.mode != .independent ? 1 : 0.55)
                 .accessibilityLabel("Compare the songs on this iPhone and LastWave Desktop and choose how to sync")
