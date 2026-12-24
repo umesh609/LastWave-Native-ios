@@ -37,6 +37,9 @@ struct LibraryView: View {
 
     @State private var segment: LibrarySegment = .favorites
     @State private var expandedPlaylistID: String?
+    @State private var fullyExpandedPlaylistIDs: Set<String> = []
+    @State private var showClearHistoryConfirm = false
+    @State private var pendingDownloadRemoval: PlayableTrack?
 
     var body: some View {
         let metrics = layout.metrics
@@ -57,6 +60,39 @@ struct LibraryView: View {
         .task(id: "library-refresh") {
             if appModel.favorites.isEmpty && appModel.history.isEmpty && appModel.syncedPlaylists.isEmpty {
                 await appModel.refreshLibrary()
+            }
+        }
+        .confirmationDialog(
+            "Clear listening history?",
+            isPresented: $showClearHistoryConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Clear History", role: .destructive) {
+                Task { @MainActor in await appModel.clearHistory() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your favorites and offline downloads are kept.")
+        }
+        .confirmationDialog(
+            "Remove download?",
+            isPresented: Binding(
+                get: { pendingDownloadRemoval != nil },
+                set: { if !$0 { pendingDownloadRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Download", role: .destructive) {
+                let track = pendingDownloadRemoval
+                pendingDownloadRemoval = nil
+                if let track {
+                    Task { @MainActor in await appModel.removeDownload(track) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingDownloadRemoval = nil }
+        } message: {
+            if let track = pendingDownloadRemoval {
+                Text("“\(track.title)” will be removed from this iPhone. You can download it again anytime.")
             }
         }
     }
@@ -159,7 +195,7 @@ struct LibraryView: View {
                             if !appModel.playback.state.queue.shuffleEnabled {
                                 appModel.playback.toggleShuffle()
                             }
-                            await appModel.playback.play(tracks: appModel.favorites, startIndex: start, sourceLabel: "Favorites")
+                            await appModel.play(tracks: appModel.favorites, startIndex: start, source: "Favorites")
                         }
                     } label: {
                         Label("Shuffle", systemImage: "shuffle")
@@ -179,7 +215,7 @@ struct LibraryView: View {
                             isFavorite: true,
                             onPlay: {
                                 Task { @MainActor in
-                                    await appModel.playback.play(tracks: appModel.favorites, startIndex: index, sourceLabel: "Favorites")
+                                    await appModel.play(track: track, in: appModel.favorites, source: "Favorites")
                                 }
                             },
                             onFavorite: {
@@ -190,6 +226,33 @@ struct LibraryView: View {
                                 appModel.showToast("Added “\(track.title)” to play next")
                             }
                         )
+                        .contextMenu {
+                            Button {
+                                appModel.playback.enqueueNext(track)
+                                appModel.showToast("Added “\(track.title)” to play next")
+                            } label: {
+                                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                            Button {
+                                appModel.playback.enqueueEnd(track)
+                                appModel.showToast("Added “\(track.title)” to queue")
+                            } label: {
+                                Label("Add to Queue", systemImage: "text.badge.plus")
+                            }
+                            if appModel.downloads.contains(where: { $0.id == track.id }) {
+                                Button(role: .destructive) {
+                                    pendingDownloadRemoval = track
+                                } label: {
+                                    Label("Remove Download", systemImage: "trash")
+                                }
+                            } else {
+                                Button {
+                                    appModel.downloadTrack(track)
+                                } label: {
+                                    Label("Download for Offline", systemImage: "arrow.down.circle")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -217,7 +280,7 @@ struct LibraryView: View {
                     Button {
                         Task { @MainActor in
                             guard !appModel.downloads.isEmpty else { return }
-                            await appModel.playback.play(tracks: appModel.downloads, startIndex: 0, sourceLabel: "Downloads")
+                            await appModel.play(tracks: appModel.downloads, startIndex: 0, source: "Downloads")
                         }
                     } label: {
                         Label("Play All", systemImage: "play.fill")
@@ -235,13 +298,35 @@ struct LibraryView: View {
                             trailingText: "Offline",
                             onPlay: {
                                 Task { @MainActor in
-                                    await appModel.playback.play(tracks: appModel.downloads, startIndex: index, sourceLabel: "Downloads")
+                                    await appModel.play(track: track, in: appModel.downloads, source: "Downloads")
                                 }
                             },
                             onFavorite: {
                                 Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                            },
+                            onMore: {
+                                pendingDownloadRemoval = track
                             }
                         )
+                        .contextMenu {
+                            Button {
+                                appModel.playback.enqueueNext(track)
+                                appModel.showToast("Added “\(track.title)” to play next")
+                            } label: {
+                                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                            Button {
+                                appModel.playback.enqueueEnd(track)
+                                appModel.showToast("Added “\(track.title)” to queue")
+                            } label: {
+                                Label("Add to Queue", systemImage: "text.badge.plus")
+                            }
+                            Button(role: .destructive) {
+                                pendingDownloadRemoval = track
+                            } label: {
+                                Label("Remove Download", systemImage: "trash")
+                            }
+                        }
                     }
                 }
             }
@@ -259,27 +344,58 @@ struct LibraryView: View {
                 message: "Tracks you play appear here so you can jump back into any session."
             )
         } else {
-            LazyVStack(spacing: 8) {
-                ForEach(Array(appModel.history.enumerated()), id: \.element.id) { index, track in
-                    TrackRow(
-                        track: track,
-                        index: index + 1,
-                        isCurrent: appModel.playback.state.currentTrack?.id == track.id,
-                        isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
-                        isFavorite: appModel.isFavorite(trackId: track.id),
-                        onPlay: {
-                            Task { @MainActor in
-                                await appModel.playback.play(tracks: appModel.history, startIndex: index, sourceLabel: "History")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    StatusBadge(text: "\(appModel.history.count) recent", symbol: "clock.fill", tint: theme.accent)
+                    Spacer()
+                    Button {
+                        showClearHistoryConfirm = true
+                    } label: {
+                        Label("Clear History", systemImage: "trash")
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+                }
+                LazyVStack(spacing: 8) {
+                    ForEach(Array(appModel.history.enumerated()), id: \.element.id) { index, track in
+                        TrackRow(
+                            track: track,
+                            index: index + 1,
+                            isCurrent: appModel.playback.state.currentTrack?.id == track.id,
+                            isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
+                            isFavorite: appModel.isFavorite(trackId: track.id),
+                            onPlay: {
+                                Task { @MainActor in
+                                    await appModel.play(track: track, in: appModel.history, source: "History")
+                                }
+                            },
+                            onFavorite: {
+                                Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                            },
+                            onMore: {
+                                appModel.playback.enqueueEnd(track)
+                                appModel.showToast("Added “\(track.title)” to queue")
                             }
-                        },
-                        onFavorite: {
-                            Task { @MainActor in await appModel.toggleFavorite(for: track) }
-                        },
-                        onMore: {
-                            appModel.playback.enqueueEnd(track)
-                            appModel.showToast("Added “\(track.title)” to queue")
+                        )
+                        .contextMenu {
+                            Button {
+                                appModel.playback.enqueueNext(track)
+                                appModel.showToast("Added “\(track.title)” to play next")
+                            } label: {
+                                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                            Button {
+                                appModel.playback.enqueueEnd(track)
+                                appModel.showToast("Added “\(track.title)” to queue")
+                            } label: {
+                                Label("Add to Queue", systemImage: "text.badge.plus")
+                            }
+                            Button(role: .destructive) {
+                                Task { @MainActor in await appModel.removeFromHistory(track) }
+                            } label: {
+                                Label("Remove from History", systemImage: "clock.badge.xmark")
+                            }
                         }
-                    )
+                    }
                 }
             }
         }
@@ -309,6 +425,8 @@ struct LibraryView: View {
 
     private func playlistCard(_ playlist: SyncedPlaylist) -> some View {
         let expanded = expandedPlaylistID == playlist.id
+        let showsAll = fullyExpandedPlaylistIDs.contains(playlist.id)
+        let visibleTracks = showsAll ? playlist.tracks : Array(playlist.tracks.prefix(25))
         let tint: Color = playlist.provider == .spotify ? Color.green : (playlist.provider == .youtubeMusic ? Color.red : theme.accent)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
@@ -367,7 +485,7 @@ struct LibraryView: View {
                         .foregroundStyle(theme.secondaryText)
                 } else {
                     VStack(spacing: 6) {
-                        ForEach(Array(playlist.tracks.prefix(25).enumerated()), id: \.element.id) { index, track in
+                        ForEach(Array(visibleTracks.enumerated()), id: \.element.id) { index, track in
                             TrackRow(
                                 track: track,
                                 index: index + 1,
@@ -379,14 +497,29 @@ struct LibraryView: View {
                                 },
                                 onFavorite: {
                                     Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                                },
+                                onMore: {
+                                    appModel.playback.enqueueNext(track)
+                                    appModel.showToast("Added “\(track.title)” to play next")
                                 }
                             )
                         }
                         if playlist.tracks.count > 25 {
-                            Text("+ \(playlist.tracks.count - 25) more tracks")
-                                .font(.system(.caption, weight: .semibold))
-                                .foregroundStyle(theme.secondaryText)
-                                .padding(.top, 2)
+                            Button {
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                    if showsAll {
+                                        fullyExpandedPlaylistIDs.remove(playlist.id)
+                                    } else {
+                                        fullyExpandedPlaylistIDs.insert(playlist.id)
+                                    }
+                                }
+                            } label: {
+                                Text(showsAll ? "Show Fewer Tracks" : "Show All \(playlist.tracks.count) Tracks")
+                                    .font(.system(.caption, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.top, 2)

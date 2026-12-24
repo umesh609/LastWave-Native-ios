@@ -30,6 +30,7 @@ struct RootTabView: View {
     @Environment(DevicePreferencesStore.self) private var devicePrefs
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
     @State private var tabFrames: [AppTab: CGRect] = [:]
@@ -146,6 +147,11 @@ struct RootTabView: View {
                 await appModel.loadHome()
             }
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active {
+                appModel.persistSessionSnapshot()
+            }
+        }
     }
 
     // MARK: Mini-Player Pill
@@ -174,10 +180,27 @@ struct RootTabView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(1)
-                    Text(track.artist)
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryText)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(track.artist)
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                        if playbackState.sleepTimerEndOfTrack {
+                            Image(systemName: "timer")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(theme.accent)
+                                .accessibilityLabel("Sleep timer: end of track")
+                        } else if let remaining = playbackState.sleepTimerRemainingSeconds {
+                            HStack(spacing: 2) {
+                                Image(systemName: "timer")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(formatSleepCountdown(remaining))
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                            }
+                            .foregroundStyle(theme.accent)
+                            .accessibilityLabel("Sleep timer: \(formatSleepCountdown(remaining)) remaining")
+                        }
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -301,6 +324,11 @@ struct RootTabView: View {
         guard duration > 0 else { return 0 }
         let fraction = Double(playbackState.positionMs) / Double(duration)
         return CGFloat(min(max(fraction, 0), 1))
+    }
+
+    private func formatSleepCountdown(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        return String(format: "%d:%02d", clamped / 60, clamped % 60)
     }
 
     // MARK: Bottom Floating Pill Dock

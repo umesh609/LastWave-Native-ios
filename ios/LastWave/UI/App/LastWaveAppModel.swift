@@ -51,10 +51,16 @@ public final class LastWaveAppModel {
     public let lastFM: LastFMScrobbler
     public let discord: DiscordPresenceService
     public let jam: JamSessionService
+    public let downloadManager: DownloadManager
+
+    private static let recentSearchesKey = "search.recent.v1"
 
     private var modelContainer: ModelContainer?
     private var toastTask: Task<Void, Never>?
     private var toastToken = 0
+    private var searchGeneration = 0
+    @ObservationIgnored private var sessionSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionSaveGeneration = 0
 
     // MARK: Navigation & presentation
 
@@ -80,6 +86,7 @@ public final class LastWaveAppModel {
     public var isSearching = false
     public var searchError: String?
     public var hasSearched = false
+    public var recentSearches: [String] = []
 
     // MARK: Library
 
@@ -130,12 +137,16 @@ public final class LastWaveAppModel {
         self.lastFM = .shared
         self.discord = .shared
         self.jam = .shared
+        self.downloadManager = .shared
         if let playback {
             self.playback = playback
         } else {
             self.playback = PlaybackController(cacheStore: cache)
         }
         self.playback.preferredQuality = .maxHiRes192
+        self.playback.onSessionChanged = { [weak self] in
+            self?.persistSessionSnapshot()
+        }
         hydrateFormDefaults()
     }
 
@@ -162,6 +173,7 @@ public final class LastWaveAppModel {
         if let savedName = defaults.string(forKey: "jam.display_name"), !savedName.isEmpty {
             jamDisplayName = savedName
         }
+        recentSearches = defaults.stringArray(forKey: Self.recentSearchesKey) ?? []
     }
 
     // MARK: - Bootstrap
@@ -187,10 +199,16 @@ public final class LastWaveAppModel {
         guard playback.state.currentTrack == nil else { return }
         guard let snapshot = try? await cache.loadSession(), !snapshot.queue.isEmpty else { return }
         let index = max(0, min(snapshot.currentIndex, snapshot.queue.count - 1))
+        var order = Array(snapshot.queue.indices)
+        if snapshot.shuffleEnabled {
+            order.removeAll { $0 == index }
+            order.shuffle()
+            order.insert(index, at: 0)
+        }
         playback.state.queue = QueueState(
             items: snapshot.queue,
             currentIndex: index,
-            shuffleOrder: Array(snapshot.queue.indices),
+            shuffleOrder: order,
             shuffleEnabled: snapshot.shuffleEnabled,
             repeatMode: snapshot.repeatMode,
             sourceLabel: snapshot.sourceLabel,
@@ -205,8 +223,20 @@ public final class LastWaveAppModel {
 
     public func persistSessionSnapshot() {
         guard let cache else { return }
+        sessionSaveGeneration += 1
+        let generation = sessionSaveGeneration
+        let previous = sessionSaveTask
         let queue = playback.state.queue
-        guard !queue.items.isEmpty else { return }
+
+        if queue.items.isEmpty {
+            sessionSaveTask = Task { [weak self] in
+                _ = await previous?.value
+                guard let self, generation == self.sessionSaveGeneration else { return }
+                try? await cache.clearSession()
+            }
+            return
+        }
+
         let snapshot = PersistedSessionSnapshot(
             queue: queue.items,
             currentIndex: max(0, queue.currentIndex),
@@ -215,7 +245,11 @@ public final class LastWaveAppModel {
             repeatMode: queue.repeatMode,
             sourceLabel: queue.sourceLabel
         )
-        Task { try? await cache.saveSession(snapshot) }
+        sessionSaveTask = Task { [weak self] in
+            _ = await previous?.value
+            guard let self, generation == self.sessionSaveGeneration else { return }
+            try? await cache.saveSession(snapshot)
+        }
     }
 
     // MARK: - Toast
@@ -351,34 +385,85 @@ public final class LastWaveAppModel {
     public func submitSearch() async {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
-            searchResults = []
-            searchError = nil
-            hasSearched = false
+            clearSearchState()
             return
         }
+        searchQuery = query
         await runSearch(query)
     }
 
     public func search(suggestion: String) async {
-        searchQuery = suggestion
-        await runSearch(suggestion)
+        let query = suggestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        searchQuery = query
+        await runSearch(query)
+    }
+
+    /// Resets results immediately when the field is emptied so stale results don't linger.
+    public func searchQueryChanged(_ newValue: String) {
+        searchQuery = newValue
+        if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            clearSearchState(resetQuery: false)
+        }
+    }
+
+    public func clearSearchState(resetQuery: Bool = true) {
+        searchGeneration += 1
+        isSearching = false
+        searchResults = []
+        searchError = nil
+        hasSearched = false
+        if resetQuery { searchQuery = "" }
     }
 
     private func runSearch(_ query: String) async {
+        searchGeneration += 1
+        let generation = searchGeneration
         isSearching = true
         searchError = nil
         hasSearched = true
+        recordRecentSearch(query)
         do {
             let results = try await innerTube.search(query: query)
+            guard generation == searchGeneration else { return }
             searchResults = results
             if results.isEmpty {
                 searchError = "No songs found for “\(query)”."
             }
+            isSearching = false
         } catch {
+            guard generation == searchGeneration else { return }
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                isSearching = false
+                return
+            }
             searchResults = []
             searchError = error.localizedDescription
+            isSearching = false
         }
-        isSearching = false
+    }
+
+    // MARK: Recent Searches
+
+    public func recordRecentSearch(_ raw: String) {
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        recentSearches.removeAll { $0.caseInsensitiveCompare(query) == .orderedSame }
+        recentSearches.insert(query, at: 0)
+        if recentSearches.count > 8 {
+            recentSearches = Array(recentSearches.prefix(8))
+        }
+        AppGroupSync.shared.defaults.set(recentSearches, forKey: Self.recentSearchesKey)
+    }
+
+    public func removeRecentSearch(_ query: String) {
+        recentSearches.removeAll { $0 == query }
+        AppGroupSync.shared.defaults.set(recentSearches, forKey: Self.recentSearchesKey)
+    }
+
+    public func clearRecentSearches() {
+        recentSearches = []
+        AppGroupSync.shared.defaults.removeObject(forKey: Self.recentSearchesKey)
     }
 
     // MARK: - Library
@@ -409,6 +494,87 @@ public final class LastWaveAppModel {
 
     public func removeSyncedPlaylist(id: String) {
         syncedPlaylists.removeAll { $0.id == id }
+    }
+
+    // MARK: History, Downloads & Storage
+
+    public func clearHistory() async {
+        if let cache {
+            try? await cache.clearHistory()
+        }
+        history = []
+        showToast("Listening history cleared")
+    }
+
+    public func removeFromHistory(_ track: PlayableTrack) async {
+        if let cache {
+            try? await cache.removeHistoryEntry(trackId: track.id)
+        }
+        history.removeAll { $0.id == track.id }
+    }
+
+    public func downloadTrack(_ track: PlayableTrack) {
+        guard let cache else {
+            showToast("Offline storage is unavailable")
+            return
+        }
+        let trackId = track.id
+        if downloads.contains(where: { $0.id == trackId }) {
+            showToast("“\(track.title)” is already downloaded")
+            return
+        }
+        if let status = downloadManager.statusByTrackId[trackId] {
+            switch status {
+            case .queued, .downloading, .tagging:
+                showToast("Already downloading “\(track.title)”")
+                return
+            case .completed:
+                showToast("“\(track.title)” is already downloaded")
+                return
+            case .failed:
+                break
+            }
+        }
+        downloadManager.enqueue(track: track, preferredQuality: playback.preferredQuality, cacheStore: cache)
+        showToast("Downloading “\(track.title)”…")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for _ in 0..<900 {
+                try? await Task.sleep(for: .milliseconds(300))
+                if Task.isCancelled { return }
+                guard let status = self.downloadManager.statusByTrackId[trackId] else { return }
+                switch status {
+                case .queued, .downloading, .tagging:
+                    continue
+                case .completed:
+                    await self.refreshLibrary()
+                    self.showToast("Downloaded “\(track.title)”")
+                    return
+                case .failed(let message):
+                    self.showToast("Download failed: \(message)")
+                    return
+                }
+            }
+        }
+    }
+
+    public func removeDownload(_ track: PlayableTrack) async {
+        if let cache {
+            try? await cache.removeLocalDownload(trackId: track.id)
+        }
+        downloadManager.clearStatus(trackId: track.id)
+        await refreshLibrary()
+        showToast("Removed download “\(track.title)”")
+    }
+
+    public func downloadStorageBytes() async -> Int64 {
+        guard let cache else { return 0 }
+        return await cache.downloadStorageBytes()
+    }
+
+    public func clearArtworkCache() {
+        ArtworkImageCache.shared.clear()
+        showToast("Artwork cache cleared")
     }
 
     // MARK: - Spotify

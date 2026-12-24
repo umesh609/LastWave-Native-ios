@@ -304,6 +304,57 @@ public actor OfflineCacheStore {
         return try modelContext.fetch(descriptor).map { $0.toPlayableTrack() }
     }
 
+    /// Clears listening history while keeping favorites and offline downloads intact.
+    public func clearHistory() throws {
+        let descriptor = FetchDescriptor<CachedTrackEntity>(
+            predicate: #Predicate { $0.lastPlayedAt != nil }
+        )
+        let tracks = try modelContext.fetch(descriptor)
+        for track in tracks {
+            track.lastPlayedAt = nil
+        }
+        try modelContext.save()
+    }
+
+    public func removeHistoryEntry(trackId: String) throws {
+        var descriptor = FetchDescriptor<CachedTrackEntity>(predicate: #Predicate { $0.trackId == trackId })
+        descriptor.fetchLimit = 1
+        if let existing = try modelContext.fetch(descriptor).first {
+            existing.lastPlayedAt = nil
+            try modelContext.save()
+        }
+    }
+
+    /// Deletes the downloaded audio file for a track and keeps its metadata/favorite status.
+    public func removeLocalDownload(trackId: String) throws {
+        var descriptor = FetchDescriptor<CachedTrackEntity>(predicate: #Predicate { $0.trackId == trackId })
+        descriptor.fetchLimit = 1
+        guard let existing = try modelContext.fetch(descriptor).first else { return }
+        if let path = existing.localFilePath {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        existing.localFilePath = nil
+        try modelContext.save()
+    }
+
+    /// Total byte size of offline audio files stored in the download directory.
+    public func downloadStorageBytes() -> Int64 {
+        let dir = downloadDirectoryURL()
+        guard let enumerator = FileManager.default.enumerator(
+            at: dir,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        while let url = enumerator.nextObject() as? URL {
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            if values?.isRegularFile == true {
+                total += Int64(values?.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
     public func savePlaylist(_ playlist: SyncedPlaylist) throws {
         for track in playlist.tracks {
             try upsertTrack(track)
@@ -379,6 +430,16 @@ public actor OfflineCacheStore {
             ))
         }
         try modelContext.save()
+    }
+
+    public func clearSession() throws {
+        let key = "active"
+        var descriptor = FetchDescriptor<CachedPlaybackSessionEntity>(predicate: #Predicate { $0.key == key })
+        descriptor.fetchLimit = 1
+        if let existing = try modelContext.fetch(descriptor).first {
+            modelContext.delete(existing)
+            try modelContext.save()
+        }
     }
 
     public func loadSession() throws -> PersistedSessionSnapshot? {

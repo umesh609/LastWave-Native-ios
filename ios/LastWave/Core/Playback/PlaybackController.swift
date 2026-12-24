@@ -25,6 +25,8 @@ public final class PlaybackController: PlaybackControllerProtocol {
     private let cacheStore: OfflineCacheStore?
 
     public var preferredQuality: AudioQualityTier = .maxHiRes192
+    /// Called whenever queue/transport state changes so the app can persist the session.
+    @ObservationIgnored public var onSessionChanged: (@MainActor () -> Void)?
     private var activeSponsorSegments: [SponsorBlockSegment] = []
     private var trackStartedAt: Date?
     private var didScrobbleCurrent = false
@@ -58,7 +60,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
 
         audioEngine.attachHapticsEngine(hapticsEngine)
         audioEngine.onTrackEnded = { [weak self] in
-            await self?.skipNext()
+            await self?.handleTrackEnded()
         }
         audioEngine.onRemoteCommand = { [weak self] cmd in
             await self?.handleCommand(cmd)
@@ -72,6 +74,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
             self.state.isBuffering = false
             self.state.errorMessage = message
             self.publishWidgetSnapshot()
+            self.notifySessionChanged()
         }
 
         PlaybackIntentBridge.shared.registerHandler { [weak self] cmd in
@@ -88,11 +91,16 @@ public final class PlaybackController: PlaybackControllerProtocol {
     /// directly at the other device's position instead of starting at zero and seeking after.
     public func play(tracks: [PlayableTrack], startIndex: Int, sourceLabel: String, startAtMs: Int64) async {
         guard !tracks.isEmpty, tracks.indices.contains(startIndex) else { return }
+        defer { notifySessionChanged() }
+        let shuffleEnabled = state.queue.shuffleEnabled
+        let order = shuffleEnabled
+            ? Self.makeShuffleOrder(count: tracks.count, startingAt: startIndex)
+            : Array(tracks.indices)
         state.queue = QueueState(
             items: tracks,
             currentIndex: startIndex,
-            shuffleOrder: Array(tracks.indices),
-            shuffleEnabled: state.queue.shuffleEnabled,
+            shuffleOrder: order,
+            shuffleEnabled: shuffleEnabled,
             repeatMode: state.queue.repeatMode,
             sourceLabel: sourceLabel,
             isEndlessRadio: false
@@ -101,36 +109,85 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     public func enqueueNext(_ track: PlayableTrack) {
+        defer { notifySessionChanged() }
         guard !state.queue.items.isEmpty else {
             state.queue.items = [track]
             state.queue.currentIndex = 0
+            state.queue.shuffleOrder = [0]
             return
         }
-        let insertIndex = min(state.queue.items.count, state.queue.currentIndex + 1)
+        let shuffleEnabled = state.queue.shuffleEnabled
+        let oldOrder = shuffleEnabled ? normalizedShuffleOrder() : []
+        let oldCurrent = state.queue.currentIndex
+        let insertIndex = min(state.queue.items.count, oldCurrent + 1)
         state.queue.items.insert(track, at: insertIndex)
+        if shuffleEnabled {
+            var mapped = oldOrder.map { $0 >= insertIndex ? $0 + 1 : $0 }
+            if let pos = mapped.firstIndex(of: oldCurrent) {
+                mapped.insert(insertIndex, at: pos + 1)
+            } else {
+                mapped.append(insertIndex)
+            }
+            state.queue.shuffleOrder = mapped
+        } else {
+            state.queue.shuffleOrder = Array(state.queue.items.indices)
+        }
     }
 
     public func enqueueEnd(_ track: PlayableTrack) {
+        defer { notifySessionChanged() }
+        let shuffleEnabled = state.queue.shuffleEnabled
+        let oldOrder = shuffleEnabled ? normalizedShuffleOrder() : []
         state.queue.items.append(track)
+        let newIndex = state.queue.items.count - 1
+        if shuffleEnabled {
+            state.queue.shuffleOrder = oldOrder + [newIndex]
+        } else {
+            state.queue.shuffleOrder = Array(state.queue.items.indices)
+        }
     }
 
     public func removeFromQueue(at index: Int) {
         guard state.queue.items.indices.contains(index) else { return }
+        defer { notifySessionChanged() }
+        let shuffleEnabled = state.queue.shuffleEnabled
+        var order = shuffleEnabled ? normalizedShuffleOrder() : []
         state.queue.items.remove(at: index)
         if index < state.queue.currentIndex {
             state.queue.currentIndex -= 1
+        }
+        if state.queue.currentIndex >= state.queue.items.count {
+            state.queue.currentIndex = state.queue.items.count - 1
+        }
+        if shuffleEnabled {
+            order.removeAll { $0 == index }
+            state.queue.shuffleOrder = order.map { $0 > index ? $0 - 1 : $0 }
+        } else {
+            state.queue.shuffleOrder = Array(state.queue.items.indices)
         }
     }
 
     public func moveQueueItem(from source: Int, to destination: Int) {
         guard state.queue.items.indices.contains(source),
               destination >= 0, destination <= state.queue.items.count else { return }
+        defer { notifySessionChanged() }
+        let shuffleEnabled = state.queue.shuffleEnabled
+        let order = shuffleEnabled ? normalizedShuffleOrder() : []
+        let oldCount = state.queue.items.count
         let moved = state.queue.items.remove(at: source)
-        let target = destination > source ? destination - 1 : destination
-        state.queue.items.insert(moved, at: max(0, min(state.queue.items.count, target)))
+        let target = max(0, min(state.queue.items.count, destination > source ? destination - 1 : destination))
+        state.queue.items.insert(moved, at: target)
+        if shuffleEnabled {
+            state.queue.shuffleOrder = order.map {
+                Self.mapIndexAfterMove($0, from: source, to: target, oldCount: oldCount)
+            }
+        } else {
+            state.queue.shuffleOrder = Array(state.queue.items.indices)
+        }
     }
 
     public func togglePlayPause() async {
+        defer { notifySessionChanged() }
         if state.isPlaying {
             audioEngine.pause()
             state.isPlaying = false
@@ -139,8 +196,11 @@ public final class PlaybackController: PlaybackControllerProtocol {
             state.isPlaying = audioEngine.isPlaying
         } else if state.currentTrack != nil {
             // Nothing live on the engine (first launch, restored session, or a prior stream failure):
-            // resolve and start the current queue item instead of calling play() on an idle deck.
-            await startCurrentTrack()
+            // resolve and start the current queue item from the saved position.
+            let duration = state.durationMs
+            let saved = max(0, state.positionMs)
+            let resumeMs = (duration > 1_500 && saved >= duration - 1_000) ? 0 : saved
+            await startCurrentTrack(startAtMs: resumeMs)
             return
         }
         await broadcastExternalPresence()
@@ -148,6 +208,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     public func seek(toMs positionMs: Int64) async {
+        defer { notifySessionChanged() }
         audioEngine.seek(toMs: positionMs)
         state.positionMs = positionMs
         await broadcastExternalPresence()
@@ -156,11 +217,33 @@ public final class PlaybackController: PlaybackControllerProtocol {
 
     public func skipNext() async {
         guard !state.queue.items.isEmpty else { return }
+        defer { notifySessionChanged() }
         if state.queue.repeatMode == .one {
             await seek(toMs: 0)
             return
         }
-        let nextIndex = state.queue.currentIndex + 1
+        let count = state.queue.items.count
+        let current = state.queue.currentIndex
+        if state.queue.shuffleEnabled {
+            let order = normalizedShuffleOrder()
+            guard let pos = order.firstIndex(of: current) else {
+                // Current item vanished from the shuffle order: rebuild from the current track.
+                state.queue.shuffleOrder = Self.makeShuffleOrder(count: count, startingAt: current)
+                return
+            }
+            if pos + 1 < order.count {
+                state.queue.currentIndex = order[pos + 1]
+                await startCurrentTrack()
+            } else if state.queue.repeatMode == .all {
+                // Finished a full pass through the shuffled queue: reshuffle and start again.
+                let first = Self.makeShuffleOrder(count: count, startingAt: nil, avoiding: current).first ?? 0
+                state.queue.shuffleOrder = Self.makeShuffleOrder(count: count, startingAt: first)
+                state.queue.currentIndex = first
+                await startCurrentTrack()
+            }
+            return
+        }
+        let nextIndex = current + 1
         if state.queue.items.indices.contains(nextIndex) {
             state.queue.currentIndex = nextIndex
             await startCurrentTrack()
@@ -171,11 +254,24 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     public func skipPrevious() async {
+        defer { notifySessionChanged() }
         if state.positionMs > 3_500 {
             await seek(toMs: 0)
             return
         }
-        let prevIndex = state.queue.currentIndex - 1
+        let count = state.queue.items.count
+        let current = state.queue.currentIndex
+        if state.queue.shuffleEnabled, count > 0 {
+            let order = normalizedShuffleOrder()
+            if let pos = order.firstIndex(of: current), pos > 0 {
+                state.queue.currentIndex = order[pos - 1]
+                await startCurrentTrack()
+                return
+            }
+            await seek(toMs: 0)
+            return
+        }
+        let prevIndex = current - 1
         if state.queue.items.indices.contains(prevIndex) {
             state.queue.currentIndex = prevIndex
             await startCurrentTrack()
@@ -185,18 +281,72 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     public func toggleShuffle() {
+        defer { notifySessionChanged() }
         state.queue.shuffleEnabled.toggle()
+        let count = state.queue.items.count
         if state.queue.shuffleEnabled {
-            var order = Array(state.queue.items.indices)
-            order.shuffle()
-            state.queue.shuffleOrder = order
+            state.queue.shuffleOrder = Self.makeShuffleOrder(count: count, startingAt: state.queue.currentIndex)
         } else {
-            state.queue.shuffleOrder = Array(state.queue.items.indices)
+            state.queue.shuffleOrder = Array(0..<count)
         }
     }
 
     public func cycleRepeatMode() {
+        defer { notifySessionChanged() }
         state.queue.repeatMode = state.queue.repeatMode.next
+    }
+
+    // MARK: - Shuffle Order Helpers
+
+    /// Builds a play order with `first` at position 0 and every other index shuffled after it.
+    private static func makeShuffleOrder(count: Int, startingAt first: Int?, avoiding avoided: Int? = nil) -> [Int] {
+        guard count > 0 else { return [] }
+        var remaining = Array(0..<count)
+        if let first, first >= 0, first < count {
+            remaining.removeAll { $0 == first }
+            remaining.shuffle()
+            return [first] + remaining
+        }
+        if let avoided, avoided >= 0, avoided < count, count > 1 {
+            remaining.removeAll { $0 == avoided }
+            remaining.shuffle()
+            if let next = remaining.first {
+                remaining.removeAll { $0 == next }
+                remaining.shuffle()
+                return [next] + remaining
+            }
+        }
+        remaining.shuffle()
+        return remaining
+    }
+
+    /// Drops stale/duplicate indices from the shuffle order and appends any queue items that
+    /// were added before shuffle was enabled.
+    @discardableResult
+    private func normalizedShuffleOrder() -> [Int] {
+        let count = state.queue.items.count
+        var seen = Set<Int>()
+        var result: [Int] = []
+        for index in state.queue.shuffleOrder where index >= 0 && index < count && seen.insert(index).inserted {
+            result.append(index)
+        }
+        for index in 0..<count where seen.insert(index).inserted {
+            result.append(index)
+        }
+        if result != state.queue.shuffleOrder {
+            state.queue.shuffleOrder = result
+        }
+        return result
+    }
+
+    private static func mapIndexAfterMove(_ index: Int, from source: Int, to target: Int, oldCount: Int) -> Int {
+        if index == source { return target }
+        if source < target {
+            if index > source && index <= target { return index - 1 }
+        } else if target < source {
+            if index >= target && index < source { return index + 1 }
+        }
+        return max(0, min(oldCount - 1, index))
     }
 
     public func toggleFavoriteCurrent() async {
@@ -211,26 +361,91 @@ public final class PlaybackController: PlaybackControllerProtocol {
     public func setSleepTimer(seconds: Int?) {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
-        state.sleepTimerRemainingSeconds = seconds
-        guard let seconds, seconds > 0 else { return }
+        state.sleepTimerEndOfTrack = false
+        let total = (seconds ?? 0) > 0 ? seconds : nil
+        state.sleepTimerRemainingSeconds = total
+        state.sleepTimerTotalSeconds = total
+        notifySessionChanged()
+        guard let seconds = total else { return }
         sleepTimerTask = Task { @MainActor [weak self] in
             var remaining = seconds
-            while remaining > 0 && !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+            while remaining > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(1))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
                 remaining -= 1
-                self?.state.sleepTimerRemainingSeconds = remaining
+                guard let self, !Task.isCancelled else { return }
+                self.state.sleepTimerRemainingSeconds = remaining
             }
-            if !Task.isCancelled, let self {
-                self.audioEngine.pause()
-                self.state.isPlaying = false
-                self.state.sleepTimerRemainingSeconds = nil
-                self.publishWidgetSnapshot()
-            }
+            guard let self, !Task.isCancelled else { return }
+            self.audioEngine.pause()
+            self.state.isPlaying = false
+            self.state.sleepTimerRemainingSeconds = nil
+            self.state.sleepTimerTotalSeconds = nil
+            self.state.sleepTimerEndOfTrack = false
+            self.publishWidgetSnapshot()
+            self.notifySessionChanged()
         }
+    }
+
+    /// Stops playback once the current track finishes instead of advancing the queue.
+    public func setSleepTimerAtEndOfTrack() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        state.sleepTimerRemainingSeconds = nil
+        state.sleepTimerTotalSeconds = nil
+        state.sleepTimerEndOfTrack = true
+        notifySessionChanged()
+    }
+
+    public func clearSleepTimer() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        state.sleepTimerRemainingSeconds = nil
+        state.sleepTimerTotalSeconds = nil
+        state.sleepTimerEndOfTrack = false
+        notifySessionChanged()
     }
 
     public func clearError() {
         state.errorMessage = nil
+    }
+
+    // MARK: - Track End & Session Persistence
+
+    /// Handles natural track completion (or repeat-one): honours an end-of-track sleep timer,
+    /// restarts the current song for repeat-one, otherwise advances the queue safely.
+    private func handleTrackEnded() async {
+        state.isPlaying = false
+        state.isBuffering = false
+        if state.durationMs > 0 {
+            state.positionMs = state.durationMs
+        }
+        hapticsEngine.stop()
+        if state.sleepTimerEndOfTrack {
+            clearSleepTimer()
+            publishWidgetSnapshot()
+            return
+        }
+        guard !state.queue.items.isEmpty else {
+            notifySessionChanged()
+            publishWidgetSnapshot()
+            return
+        }
+        if state.queue.repeatMode == .one {
+            await seek(toMs: 0)
+            await togglePlayPause()
+            return
+        }
+        await skipNext()
+        publishWidgetSnapshot()
+    }
+
+    private func notifySessionChanged() {
+        onSessionChanged?()
     }
 
     // MARK: - Track Activation Pipeline
@@ -426,12 +641,24 @@ public final class PlaybackController: PlaybackControllerProtocol {
         syncTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
-                self.state.positionMs = self.audioEngine.currentPositionMs
-                if self.audioEngine.durationMs > 0 {
-                    self.state.durationMs = self.audioEngine.durationMs
+                // Only publish values that actually changed so SwiftUI views observing
+                // `PlaybackState` are not invalidated on every 250 ms telemetry tick.
+                let enginePosition = self.audioEngine.currentPositionMs
+                if self.state.positionMs != enginePosition {
+                    self.state.positionMs = enginePosition
                 }
-                self.state.isPlaying = self.audioEngine.isPlaying
-                self.state.outputRouteName = self.audioEngine.activeRoute?.name ?? "Speaker"
+                let engineDuration = self.audioEngine.durationMs
+                if engineDuration > 0, self.state.durationMs != engineDuration {
+                    self.state.durationMs = engineDuration
+                }
+                let engineIsPlaying = self.audioEngine.isPlaying
+                if self.state.isPlaying != engineIsPlaying {
+                    self.state.isPlaying = engineIsPlaying
+                }
+                let routeName = self.audioEngine.activeRoute?.name ?? "Speaker"
+                if self.state.outputRouteName != routeName {
+                    self.state.outputRouteName = routeName
+                }
 
                 // SponsorBlock auto-skip
                 if self.addonsState.sponsorBlockEnabled, self.state.isPlaying {
@@ -447,7 +674,10 @@ public final class PlaybackController: PlaybackControllerProtocol {
                 // Active lyrics line highlight
                 if let lines = self.lyricsState.current?.lines, !lines.isEmpty {
                     let pos = self.state.positionMs
-                    self.lyricsState.activeLineIndex = lines.lastIndex(where: { $0.startMs <= pos })
+                    let activeLine = lines.lastIndex(where: { $0.startMs <= pos })
+                    if self.lyricsState.activeLineIndex != activeLine {
+                        self.lyricsState.activeLineIndex = activeLine
+                    }
                 }
 
                 // Last.fm scrobble threshold (>= 50% or >= 240s)

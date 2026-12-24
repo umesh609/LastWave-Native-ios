@@ -21,6 +21,7 @@ public final class DownloadManager {
     private let innerTube: InnerTubeService
     private let tagEditor = AudioTagEditor()
     private var activeTasks: [String: Task<Void, Never>] = [:]
+    private var taskTokens: [String: UUID] = [:]
 
     public init(
         http: HTTPClient = .shared,
@@ -39,29 +40,52 @@ public final class DownloadManager {
     ) {
         let trackId = track.id
         if activeTasks[trackId] != nil { return }
+        let token = UUID()
+        taskTokens[trackId] = token
         statusByTrackId[trackId] = .queued
 
         activeTasks[trackId] = Task { [weak self] in
             guard let self else { return }
-            defer { self.activeTasks[trackId] = nil }
-            await self.performDownload(track: track, preferredQuality: preferredQuality, cacheStore: cacheStore)
+            await self.performDownload(
+                track: track,
+                preferredQuality: preferredQuality,
+                cacheStore: cacheStore,
+                token: token
+            )
+            guard !Task.isCancelled else { return }
+            if self.taskTokens[trackId] == token {
+                self.taskTokens[trackId] = nil
+                self.activeTasks[trackId] = nil
+            }
         }
     }
 
     public func cancel(trackId: String) {
         activeTasks[trackId]?.cancel()
         activeTasks[trackId] = nil
+        taskTokens[trackId] = nil
+        statusByTrackId[trackId] = nil
+    }
+
+    /// Clears any queued/finished status for a track (e.g. after its download is deleted).
+    public func clearStatus(trackId: String) {
+        activeTasks[trackId]?.cancel()
+        activeTasks[trackId] = nil
+        taskTokens[trackId] = nil
         statusByTrackId[trackId] = nil
     }
 
     private func performDownload(
         track: PlayableTrack,
         preferredQuality: AudioQualityTier,
-        cacheStore: OfflineCacheStore
+        cacheStore: OfflineCacheStore,
+        token: UUID
     ) async {
         let trackId = track.id
+        guard isCurrent(token, trackId: trackId) else { return }
         statusByTrackId[trackId] = .downloading(progress: 0.05)
 
+        var writtenFile: URL?
         do {
             let stream: ResolvedAudioStream
             if let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
@@ -76,11 +100,18 @@ public final class DownloadManager {
                 stream = try await innerTube.resolveStream(videoId: vid)
             }
 
+            guard isCurrent(token, trackId: trackId) else { return }
+
             let ext = stream.isLossless ? "flac" : (stream.mimeType.contains("mpeg") ? "mp3" : "m4a")
             let safeName = trackId.replacingOccurrences(of: #"[^A-Za-z0-9._-]"#, with: "_", options: .regularExpression)
             let dir = await cacheStore.downloadDirectoryURL()
             let destination = dir.appendingPathComponent("\(safeName).\(ext)")
 
+            guard isCurrent(token, trackId: trackId) else { return }
+
+            // Track the destination before writing so a failed or cancelled chunked download
+            // also cleans up any partial file left behind.
+            writtenFile = destination
             if stream.isChunkedRangeRequired {
                 _ = try await http.downloadChunked(url: stream.url, to: destination, headers: stream.headers)
             } else {
@@ -91,12 +122,21 @@ public final class DownloadManager {
                 try resp.data.write(to: destination, options: .atomic)
             }
 
+            guard isCurrent(token, trackId: trackId) else {
+                try? FileManager.default.removeItem(at: destination)
+                return
+            }
+
             statusByTrackId[trackId] = .tagging
             if ext == "flac" || ext == "mp3" {
                 var coverData: Data?
                 if let artStr = track.artworkUrl, let artURL = URL(string: artStr),
                    let artResp = try? await http.send(url: artURL, timeout: 10), artResp.isSuccess {
                     coverData = artResp.data
+                }
+                guard isCurrent(token, trackId: trackId) else {
+                    try? FileManager.default.removeItem(at: destination)
+                    return
                 }
                 let tag = LocalAudioTag(
                     title: track.title,
@@ -111,12 +151,26 @@ public final class DownloadManager {
                 try? tagEditor.writeTags(tag, to: destination)
             }
 
+            guard isCurrent(token, trackId: trackId) else {
+                try? FileManager.default.removeItem(at: destination)
+                return
+            }
             try await cacheStore.setLocalDownload(track: track, fileURL: destination, qualityTier: stream.qualityTier)
+            writtenFile = nil
+            guard isCurrent(token, trackId: trackId) else { return }
             statusByTrackId[trackId] = .completed(localURL: destination)
             DiagnosticsLog.shared.record(category: "download", level: "info", message: "Saved \(track.title) (\(ext))")
         } catch {
+            if let writtenFile {
+                try? FileManager.default.removeItem(at: writtenFile)
+            }
+            guard isCurrent(token, trackId: trackId) else { return }
             statusByTrackId[trackId] = .failed(message: error.localizedDescription)
             DiagnosticsLog.shared.record(category: "download", level: "error", message: "\(track.title): \(error.localizedDescription)")
         }
+    }
+
+    private func isCurrent(_ token: UUID, trackId: String) -> Bool {
+        !Task.isCancelled && taskTokens[trackId] == token
     }
 }

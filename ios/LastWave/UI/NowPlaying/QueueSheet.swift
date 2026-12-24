@@ -8,6 +8,7 @@ struct QueueSheet: View {
     @Environment(LastWaveAppModel.self) private var appModel
 
     @State private var isEditing = false
+    @State private var pendingRemovalIndex: Int?
 
     private var queueState: QueueState {
         appModel.playback.state.queue
@@ -67,8 +68,7 @@ struct QueueSheet: View {
                                         Task { await appModel.toggleFavorite(for: track) }
                                     },
                                     onMore: {
-                                        // Option to delete
-                                        appModel.playback.removeFromQueue(at: index)
+                                        pendingRemovalIndex = index
                                     }
                                 )
                                 .listRowBackground(
@@ -78,7 +78,8 @@ struct QueueSheet: View {
                                 )
                             }
                             .onDelete { offsets in
-                                for index in offsets {
+                                // Remove from the highest index down so earlier removals don't shift later offsets.
+                                for index in offsets.sorted(by: >) {
                                     appModel.playback.removeFromQueue(at: index)
                                 }
                             }
@@ -109,6 +110,26 @@ struct QueueSheet: View {
                 footerControls
             }
         }
+        .confirmationDialog(
+            "Remove from queue?",
+            isPresented: Binding(
+                get: { pendingRemovalIndex != nil },
+                set: { if !$0 { pendingRemovalIndex = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Track", role: .destructive) {
+                if let index = pendingRemovalIndex {
+                    appModel.playback.removeFromQueue(at: index)
+                }
+                pendingRemovalIndex = nil
+            }
+            Button("Cancel", role: .cancel) { pendingRemovalIndex = nil }
+        } message: {
+            if let index = pendingRemovalIndex, queueState.items.indices.contains(index) {
+                Text("Remove “\(queueState.items[index].title)” from Up Next?")
+            }
+        }
     }
 
     // MARK: Sleep Timer Card
@@ -121,7 +142,13 @@ struct QueueSheet: View {
                         .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     Spacer()
-                    if let remaining = appModel.playback.state.sleepTimerRemainingSeconds {
+                    if appModel.playback.state.sleepTimerEndOfTrack {
+                        StatusBadge(
+                            text: "End of Track",
+                            symbol: "music.note",
+                            tint: theme.accent
+                        )
+                    } else if let remaining = appModel.playback.state.sleepTimerRemainingSeconds {
                         StatusBadge(
                             text: formatCountdown(remaining),
                             symbol: "clock.fill",
@@ -132,7 +159,22 @@ struct QueueSheet: View {
 
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        sleepChip(label: "Off", seconds: nil)
+                        ChoiceChip(
+                            title: "Off",
+                            systemImage: "slash.circle",
+                            isSelected: appModel.playback.state.sleepTimerRemainingSeconds == nil && !appModel.playback.state.sleepTimerEndOfTrack,
+                            tint: theme.accent
+                        ) {
+                            appModel.playback.clearSleepTimer()
+                        }
+                        ChoiceChip(
+                            title: "End of Track",
+                            systemImage: "music.note",
+                            isSelected: appModel.playback.state.sleepTimerEndOfTrack,
+                            tint: theme.accent
+                        ) {
+                            appModel.playback.setSleepTimerAtEndOfTrack()
+                        }
                         sleepChip(label: "5m", seconds: 300)
                         sleepChip(label: "10m", seconds: 600)
                         sleepChip(label: "15m", seconds: 900)
@@ -148,10 +190,10 @@ struct QueueSheet: View {
     }
 
     private func sleepChip(label: String, seconds: Int?) -> some View {
-        let isSelected = appModel.playback.state.sleepTimerRemainingSeconds != nil && seconds != nil
+        let isSelected = seconds != nil && appModel.playback.state.sleepTimerTotalSeconds == seconds
         return ChoiceChip(
             title: label,
-            systemImage: seconds == nil ? "slash.circle" : "clock",
+            systemImage: "clock",
             isSelected: isSelected,
             tint: theme.accent
         ) {

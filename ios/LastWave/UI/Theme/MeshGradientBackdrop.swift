@@ -47,6 +47,13 @@ final class ArtworkImageCache {
             return nil
         }
     }
+
+    /// Drops in-memory artwork plus the disk/memory URL cache used for cover art.
+    func clear() {
+        cache.removeAllObjects()
+        session.configuration.urlCache?.removeAllCachedResponses()
+        URLCache.shared.removeAllCachedResponses()
+    }
 }
 
 // MARK: - ArtworkImage

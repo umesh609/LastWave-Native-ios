@@ -7,6 +7,7 @@ struct SearchView: View {
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.lastWaveBottomClearance) private var bottomClearance
+    @State private var pendingDownloadRemoval: PlayableTrack?
 
     private let suggestions = [
         "Lo-fi beats", "K-Pop", "Bollywood", "Jazz", "Phonk",
@@ -33,6 +34,27 @@ struct SearchView: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
+        .confirmationDialog(
+            "Remove download?",
+            isPresented: Binding(
+                get: { pendingDownloadRemoval != nil },
+                set: { if !$0 { pendingDownloadRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Download", role: .destructive) {
+                let track = pendingDownloadRemoval
+                pendingDownloadRemoval = nil
+                if let track {
+                    Task { @MainActor in await appModel.removeDownload(track) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingDownloadRemoval = nil }
+        } message: {
+            if let track = pendingDownloadRemoval {
+                Text("“\(track.title)” will be removed from this iPhone. You can download it again anytime.")
+            }
+        }
     }
 
     private var header: some View {
@@ -52,7 +74,7 @@ struct SearchView: View {
             placeholder: "What do you want to listen to?",
             text: Binding(
                 get: { appModel.searchQuery },
-                set: { appModel.searchQuery = $0 }
+                set: { appModel.searchQueryChanged($0) }
             ),
             onSubmit: {
                 Task { @MainActor in await appModel.submitSearch() }
@@ -64,6 +86,26 @@ struct SearchView: View {
 
     private var discoverContent: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if !appModel.recentSearches.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "Recent Searches", subtitle: "Tap to search again", actionTitle: "Clear") {
+                        appModel.clearRecentSearches()
+                    }
+                    FlowLayout(spacing: 9) {
+                        ForEach(appModel.recentSearches, id: \.self) { recent in
+                            ChoiceChip(
+                                title: recent,
+                                systemImage: "clock.arrow.circlepath",
+                                isSelected: appModel.searchQuery == recent,
+                                tint: theme.accent
+                            ) {
+                                Task { @MainActor in await appModel.search(suggestion: recent) }
+                            }
+                        }
+                    }
+                }
+            }
+
             SectionHeader(title: "Explore", subtitle: "Tap a mood to search instantly")
             FlowLayout(spacing: 9) {
                 ForEach(suggestions, id: \.self) { suggestion in
@@ -141,10 +183,7 @@ struct SearchView: View {
                 message: "Try a different spelling, an artist name, or one of the suggestions.",
                 actionTitle: "Clear Search"
             ) {
-                appModel.searchQuery = ""
-                appModel.hasSearched = false
-                appModel.searchResults = []
-                appModel.searchError = nil
+                appModel.clearSearchState()
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
@@ -167,7 +206,7 @@ struct SearchView: View {
                                 appModel.playback.toggleShuffle()
                             }
                             let start = Int.random(in: 0..<results.count)
-                            await appModel.playback.play(tracks: results, startIndex: start, sourceLabel: "Search · \(appModel.searchQuery)")
+                            await appModel.play(tracks: results, startIndex: start, source: "Search · \(appModel.searchQuery)")
                         }
                     } label: {
                         Label("Shuffle", systemImage: "shuffle")
@@ -179,7 +218,7 @@ struct SearchView: View {
                     Task { @MainActor in
                         let results = appModel.searchResults
                         guard !results.isEmpty else { return }
-                        await appModel.playback.play(tracks: results, startIndex: 0, sourceLabel: "Search · \(appModel.searchQuery)")
+                        await appModel.play(tracks: results, startIndex: 0, source: "Search · \(appModel.searchQuery)")
                     }
                 } label: {
                     Label("Play All", systemImage: "play.fill")
@@ -209,6 +248,33 @@ struct SearchView: View {
                                 appModel.showToast("“\(track.title)” plays next")
                             }
                         )
+                        .contextMenu {
+                            Button {
+                                appModel.playback.enqueueNext(track)
+                                appModel.showToast("“\(track.title)” plays next")
+                            } label: {
+                                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                            }
+                            Button {
+                                appModel.playback.enqueueEnd(track)
+                                appModel.showToast("Added “\(track.title)” to queue")
+                            } label: {
+                                Label("Add to Queue", systemImage: "text.badge.plus")
+                            }
+                            if appModel.downloads.contains(where: { $0.id == track.id }) {
+                                Button(role: .destructive) {
+                                    pendingDownloadRemoval = track
+                                } label: {
+                                    Label("Remove Download", systemImage: "trash")
+                                }
+                            } else {
+                                Button {
+                                    appModel.downloadTrack(track)
+                                } label: {
+                                    Label("Download for Offline", systemImage: "arrow.down.circle")
+                                }
+                            }
+                        }
                     }
                 }
             }

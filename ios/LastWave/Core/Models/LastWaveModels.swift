@@ -348,6 +348,8 @@ public final class PlaybackState {
     public var playingQualityTier: AudioQualityTier?
     public var isQualityUpgradePending: Bool = false
     public var sleepTimerRemainingSeconds: Int?
+    public var sleepTimerTotalSeconds: Int?
+    public var sleepTimerEndOfTrack: Bool = false
     public var isCrossfading: Bool = false
     public var automixTelemetry: AutomixTelemetry = .idle
     public var errorMessage: String?

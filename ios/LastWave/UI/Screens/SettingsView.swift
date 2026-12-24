@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State private var showListenTogetherSheet = false
     @State private var showRemoteDesktopSheet = false
     @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
+    @State private var storageBytes: Int64?
+    @State private var showClearHistoryConfirm = false
 
     var body: some View {
         ScreenScaffold(
@@ -64,6 +66,24 @@ struct SettingsView: View {
             NavigationStack {
                 RemoteDesktopView()
             }
+        }
+        .task {
+            await refreshStorageStats()
+        }
+        .confirmationDialog(
+            "Clear listening history?",
+            isPresented: $showClearHistoryConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Clear History", role: .destructive) {
+                Task { @MainActor in
+                    await appModel.clearHistory()
+                    await refreshStorageStats()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your favorites and offline downloads are kept.")
         }
     }
 
@@ -507,12 +527,27 @@ struct SettingsView: View {
                     Text("Downloaded Tracks")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(theme.primaryText)
-                    Text("\(appModel.downloads.count) tracks stored locally")
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryText)
+                    if let storageBytes {
+                        Text("\(appModel.downloads.count) tracks stored locally · \(formattedBytes(storageBytes))")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                    } else {
+                        Text("\(appModel.downloads.count) tracks stored locally")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                    }
                 }
                 Spacer()
+                Button {
+                    Task { @MainActor in await refreshStorageStats() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(SurfaceIconButtonStyle(size: 34))
+                .accessibilityLabel("Refresh storage usage")
             }
+
+            rowDivider()
 
             Button {
                 Task { await appModel.clearCanvasCache() }
@@ -521,7 +556,35 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+
+            Button {
+                appModel.clearArtworkCache()
+            } label: {
+                Label("Clear Artwork Cache", systemImage: "photo.on.rectangle.angled")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+
+            Button {
+                showClearHistoryConfirm = true
+            } label: {
+                Label("Clear Listening History", systemImage: "clock.arrow.circlepath")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
         }
+    }
+
+    @MainActor
+    private func refreshStorageStats() async {
+        storageBytes = await appModel.downloadStorageBytes()
+    }
+
+    private func formattedBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        return formatter.string(fromByteCount: bytes)
     }
 
     // MARK: About

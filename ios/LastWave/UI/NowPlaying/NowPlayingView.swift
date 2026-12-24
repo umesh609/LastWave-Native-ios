@@ -281,6 +281,24 @@ struct NowPlayingView: View {
                     } label: {
                         Label("Share Lyric Card", systemImage: "quote.bubble")
                     }
+
+                    downloadMenuItems
+                }
+
+                Menu {
+                    ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                        Button {
+                            appModel.updateEffects { $0.rate = Float(rate) }
+                        } label: {
+                            if abs(appModel.playback.audioEngine.effects.rate - Float(rate)) < 0.01 {
+                                Label(speedLabel(rate), systemImage: "checkmark")
+                            } else {
+                                Text(speedLabel(rate))
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Playback Speed", systemImage: "speedometer")
                 }
 
                 Button {
@@ -290,7 +308,16 @@ struct NowPlayingView: View {
                 }
 
                 Menu("Sleep Timer") {
-                    Button("Off") { appModel.playback.setSleepTimer(seconds: nil) }
+                    Button("Off") { appModel.playback.clearSleepTimer() }
+                    Button {
+                        appModel.playback.setSleepTimerAtEndOfTrack()
+                    } label: {
+                        Label(
+                            "End of Track",
+                            systemImage: appModel.playback.state.sleepTimerEndOfTrack ? "checkmark" : "music.note"
+                        )
+                    }
+                    Divider()
                     Button("15 Minutes") { appModel.playback.setSleepTimer(seconds: 900) }
                     Button("30 Minutes") { appModel.playback.setSleepTimer(seconds: 1800) }
                     Button("45 Minutes") { appModel.playback.setSleepTimer(seconds: 2700) }
@@ -526,10 +553,88 @@ struct NowPlayingView: View {
                         isActive: true
                     )
                 }
+
+                if playbackState.sleepTimerEndOfTrack {
+                    Button {
+                        showQueueSheet = true
+                    } label: {
+                        stageCapsuleLabel("Sleep · End of Track", symbol: "timer", isActive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Sleep timer active: end of track")
+                } else if let remaining = playbackState.sleepTimerRemainingSeconds {
+                    Button {
+                        showQueueSheet = true
+                    } label: {
+                        stageCapsuleLabel("Sleep · \(formatSleepCountdown(remaining))", symbol: "timer", isActive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Sleep timer active: \(formatSleepCountdown(remaining)) remaining")
+                }
             }
             .padding(.vertical, 2)
         }
         .scrollIndicators(.hidden)
+    }
+
+    // MARK: Options Menu Helpers
+
+    @ViewBuilder
+    private var downloadMenuItems: some View {
+        if let track = currentTrack {
+            let isDownloaded = appModel.downloads.contains(where: { $0.id == track.id })
+            let status = appModel.downloadManager.statusByTrackId[track.id]
+            switch status {
+            case .some(.queued), .some(.downloading), .some(.tagging):
+                Button {
+                    appModel.downloadManager.cancel(trackId: track.id)
+                } label: {
+                    Label("Cancel Download", systemImage: "xmark.circle")
+                }
+            case .some(.failed):
+                Button {
+                    appModel.downloadTrack(track)
+                } label: {
+                    Label("Retry Download", systemImage: "arrow.clockwise.circle")
+                }
+            case .some(.completed):
+                Button {
+                    Task { await appModel.removeDownload(track) }
+                } label: {
+                    Label("Remove Download", systemImage: "trash")
+                }
+            case .none:
+                if isDownloaded {
+                    Button {
+                        Task { await appModel.removeDownload(track) }
+                    } label: {
+                        Label("Remove Download", systemImage: "trash")
+                    }
+                } else {
+                    Button {
+                        appModel.downloadTrack(track)
+                    } label: {
+                        Label("Download for Offline", systemImage: "arrow.down.circle")
+                    }
+                }
+            }
+        }
+    }
+
+    private func speedLabel(_ rate: Double) -> String {
+        switch rate {
+        case 0.75: return "0.75×"
+        case 1.0: return "1×"
+        case 1.25: return "1.25×"
+        case 1.5: return "1.5×"
+        case 2.0: return "2×"
+        default: return String(format: "%.2fx", rate)
+        }
+    }
+
+    private func formatSleepCountdown(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        return String(format: "%d:%02d", clamped / 60, clamped % 60)
     }
 
     private func stageCapsuleLabel(_ title: String, symbol: String, isActive: Bool) -> some View {
