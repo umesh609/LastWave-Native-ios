@@ -52,14 +52,23 @@ jobs:
             exit 1
           fi
 
-      - name: Select latest Xcode 16+
+      - name: Select Xcode 26
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n1 || true)
-          if [ -n "$XCODE_APP" ]; then
-            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ] \
+            && /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -version 2>/dev/null | grep -q "Xcode 26"; then
+            XCODE_APP=/Applications/Xcode.app
           fi
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode 26 installation found. Available Xcode apps:"
+            ls -d /Applications/Xcode*.app 2>/dev/null || true
+            exit 1
+          fi
+          echo "Using $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           xcodebuild -version
           swift --version
+          xcrun -sdk iphoneos swiftc --version
 
       - name: Ensure Metal Toolchain is installed
         run: |
