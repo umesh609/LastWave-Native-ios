@@ -12,7 +12,7 @@ struct ScreenScaffold<Content: View>: View {
 
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
-    @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.lastWaveBottomClearance) private var bottomClearance
 
     var body: some View {
         let metrics = layout.metrics
@@ -22,12 +22,12 @@ struct ScreenScaffold<Content: View>: View {
                     VStack(alignment: .leading, spacing: 4) {
                         if let title {
                             Text(title)
-                                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                                .font(.system(.largeTitle, weight: .bold))
                                 .foregroundStyle(theme.primaryText)
                         }
                         if let subtitle {
                             Text(subtitle)
-                                .font(.system(.subheadline, design: .rounded))
+                                .font(.system(.subheadline))
                                 .foregroundStyle(theme.secondaryText)
                         }
                     }
@@ -37,14 +37,14 @@ struct ScreenScaffold<Content: View>: View {
             }
             .padding(.horizontal, metrics.screenPadding)
             .padding(.top, 8)
-            .padding(.bottom, metrics.miniPlayerHeight + 116)
+            .padding(.bottom, bottomClearance + 12)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         .background {
             if showsBackdrop {
-                AppBackdrop(accentColors: appModel.artworkMeshColors.isEmpty ? nil : appModel.artworkMeshColors, transitionKey: "screen-\(appModel.selectedTab.rawValue)")
+                AppBackdrop()
             }
         }
     }
@@ -64,18 +64,18 @@ struct SectionHeader: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .font(.system(.title3, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(.caption, design: .rounded))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                 }
             }
             Spacer(minLength: 12)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .font(.system(.footnote, design: .rounded, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundStyle(theme.accent)
             }
         }
@@ -99,7 +99,7 @@ struct SearchInputField: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(isFocused ? theme.accent : theme.secondaryText)
             TextField(placeholder, text: $text)
-                .font(.system(.body, design: .rounded))
+                .font(.system(.body))
                 .foregroundStyle(theme.primaryText)
                 .focused($isFocused)
                 .submitLabel(submitLabel)
@@ -135,7 +135,7 @@ struct InputField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
             Group {
                 if isSecure {
@@ -144,7 +144,7 @@ struct InputField: View {
                     TextField(placeholder, text: $text)
                 }
             }
-            .font(.system(.subheadline, design: .rounded))
+            .font(.system(.subheadline))
             .foregroundStyle(theme.primaryText)
             .keyboardType(keyboard)
             .autocorrectionDisabled()
@@ -153,7 +153,7 @@ struct InputField: View {
             .padding(.vertical, 11)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(theme.mode == .light ? Color.white.opacity(0.55) : Color.white.opacity(0.07))
+                    .fill(theme.surfaceElevated)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -173,7 +173,7 @@ struct TextEditorField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
             TextEditor(text: $text)
                 .font(.system(.footnote, design: .monospaced))
@@ -183,7 +183,7 @@ struct TextEditorField: View {
                 .padding(10)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(theme.mode == .light ? Color.white.opacity(0.55) : Color.black.opacity(0.28))
+                        .fill(theme.surfaceElevated)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -205,26 +205,27 @@ struct ChoiceChip: View {
     @Environment(ThemeController.self) private var theme
 
     var body: some View {
+        let activeTint = tint ?? theme.accent
         let label = HStack(spacing: 5) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .font(.system(size: 11, weight: .semibold))
             }
             Text(title)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .lineLimit(1)
         }
-        .foregroundStyle(isSelected ? Color.white : theme.primaryText)
+        .foregroundStyle(isSelected ? activeTint.contrastingForeground : theme.primaryText)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background {
             if isSelected {
                 Capsule(style: .continuous)
-                    .fill(LinearGradient(colors: [tint ?? theme.accent, (tint ?? theme.accentSecondary).opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [activeTint, activeTint.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing))
             } else {
                 Capsule(style: .continuous)
-                    .fill(theme.mode == .light ? Color.white.opacity(0.5) : Color.white.opacity(0.08))
-                    .overlay(Capsule(style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.7))
+                    .fill(theme.subtleFill)
+                    .overlay(Capsule(style: .continuous).strokeBorder(theme.hairlineBorder, lineWidth: 0.7))
             }
         }
 
@@ -250,7 +251,7 @@ struct StatusBadge: View {
             Image(systemName: symbol)
                 .font(.system(size: 10, weight: .bold))
             Text(text)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(size: 10, weight: .bold))
                 .lineLimit(1)
         }
         .foregroundStyle(color)
@@ -283,10 +284,10 @@ struct EmptyStateCard: View {
                     .foregroundStyle(.white)
             }
             Text(title)
-                .font(.system(.headline, design: .rounded, weight: .bold))
+                .font(.system(.headline, weight: .bold))
                 .foregroundStyle(theme.primaryText)
             Text(message)
-                .font(.system(.footnote, design: .rounded))
+                .font(.system(.footnote))
                 .foregroundStyle(theme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -315,12 +316,12 @@ struct ErrorBanner: View {
                 .foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 6) {
                 Text(message)
-                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .font(.system(.footnote, weight: .medium))
                     .foregroundStyle(theme.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if let retryTitle, let onRetry {
                     Button(retryTitle, action: onRetry)
-                        .font(.system(.footnote, design: .rounded, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
                         .foregroundStyle(theme.accent)
                 }
             }
@@ -342,7 +343,7 @@ struct LoadingShimmerCard: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(theme.mode == .light ? Color.white.opacity(0.45) : Color.white.opacity(0.06))
+            .fill(theme.surfaceElevated)
             .frame(height: height)
             .overlay {
                 GeometryReader { proxy in
@@ -378,7 +379,7 @@ struct ToastOverlay: View {
                 Image(systemName: "sparkles")
                     .foregroundStyle(theme.accent)
                 Text(message)
-                    .font(.system(.footnote, design: .rounded, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(2)
             }
@@ -413,11 +414,11 @@ struct ToggleRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .font(.system(.subheadline, weight: .semibold))
                     .foregroundStyle(theme.primaryText)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(.caption, design: .rounded))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -445,11 +446,11 @@ struct SheetHeader: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+                    .font(.system(.title3, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(.caption, design: .rounded))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                 }
             }

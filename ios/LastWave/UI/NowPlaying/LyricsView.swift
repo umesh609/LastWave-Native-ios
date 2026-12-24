@@ -43,7 +43,7 @@ struct LyricsView: View {
                 lyricsState.current?.providerName ?? "Synced Lyrics",
                 systemImage: "quote.bubble.fill"
             )
-            .font(.system(.footnote, design: .rounded, weight: .bold))
+            .font(.system(.footnote, weight: .bold))
             .foregroundStyle(theme.primaryText)
 
             if let syncType = lyricsState.current?.syncType {
@@ -63,7 +63,7 @@ struct LyricsView: View {
                 }
             } label: {
                 Text("Romaji")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.system(size: 11, weight: .bold))
             }
             .buttonStyle(SurfaceCapsuleButtonStyle(tint: lyricsState.showRomanization ? theme.accent : nil, prominent: lyricsState.showRomanization))
 
@@ -86,7 +86,7 @@ struct LyricsView: View {
                     Image(systemName: "translate")
                         .font(.system(size: 11, weight: .bold))
                     Text(lyricsState.translationLanguage?.uppercased() ?? "Translate")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 11, weight: .bold))
                 }
             }
             .buttonStyle(SurfaceCapsuleButtonStyle(tint: lyricsState.translationLanguage != nil ? theme.accent : nil, prominent: lyricsState.translationLanguage != nil))
@@ -149,7 +149,7 @@ struct LyricsView: View {
                 .tint(theme.accent)
                 .scaleEffect(1.2)
             Text("Fetching synced lyrics…")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
         }
         .frame(maxWidth: .infinity, minHeight: 180)
@@ -161,10 +161,10 @@ struct LyricsView: View {
                 .font(.system(size: 32, weight: .semibold))
                 .foregroundStyle(theme.accent.opacity(0.7))
             Text("No Synced Lyrics Available")
-                .font(.system(.headline, design: .rounded, weight: .bold))
+                .font(.system(.headline, weight: .bold))
                 .foregroundStyle(theme.primaryText)
             Text("Search or install a lyrics addon to resolve synced words.")
-                .font(.system(.caption, design: .rounded))
+                .font(.system(.caption))
                 .foregroundStyle(theme.secondaryText)
                 .multilineTextAlignment(.center)
         }
@@ -198,14 +198,14 @@ private struct LineRow: View {
                 // Romanized Text Row
                 if showRomanization, let romaji = line.romanizedText, !romaji.isEmpty {
                     Text(romaji)
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
+                        .font(.system(.subheadline, weight: .medium))
                         .foregroundStyle(isActive ? theme.accent.opacity(0.9) : theme.secondaryText.opacity(0.8))
                 }
 
                 // Translated Text Row
                 if let translated = line.translatedText, !translated.isEmpty {
                     Text(translated)
-                        .font(.system(.subheadline, design: .rounded, weight: .regular))
+                        .font(.system(.subheadline, weight: .regular))
                         .foregroundStyle(isActive ? Color.white.opacity(0.85) : theme.secondaryText.opacity(0.7))
                         .italic()
                 }
@@ -219,7 +219,7 @@ private struct LineRow: View {
 
     private var plainLine: some View {
         Text(line.text)
-            .font(.system(isActive ? .title2 : .title3, design: .rounded, weight: isActive ? .bold : .semibold))
+            .font(.system(isActive ? .title2 : .title3, weight: isActive ? .bold : .semibold))
             .foregroundStyle(isActive ? Color.white : theme.secondaryText.opacity(0.65))
             .shadow(color: isActive ? theme.accent.opacity(0.75) : .clear, radius: 12)
             .multilineTextAlignment(.leading)
@@ -234,7 +234,7 @@ private struct LineRow: View {
                     let isWordPast = currentPositionMs > syllable.endMs
 
                     Text(syllable.text)
-                        .font(.system(isActive ? .title2 : .title3, design: .rounded, weight: (isActive || isWordActive) ? .bold : .semibold))
+                        .font(.system(isActive ? .title2 : .title3, weight: (isActive || isWordActive) ? .bold : .semibold))
                         .foregroundStyle(
                             isWordActive ? Color.white : (isWordPast ? Color.white.opacity(0.85) : theme.secondaryText.opacity(0.5))
                         )

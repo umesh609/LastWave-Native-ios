@@ -70,10 +70,10 @@ struct EqualizerView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Studio")
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .font(.system(size: 30, weight: .heavy))
                     .foregroundStyle(theme.primaryText)
                 Text("Hi-Res EQ, DSP, output route and Music Haptics")
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
             }
             Spacer()
@@ -130,7 +130,7 @@ struct EqualizerView: View {
                     }
                     HStack(spacing: 8) {
                         Text("Preamp")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                         Slider(
                             value: Binding(
@@ -173,7 +173,7 @@ struct EqualizerView: View {
                             }
                             appModel.showToast("EQ flattened")
                         }
-                        .font(.system(.caption, design: .rounded, weight: .bold))
+                        .font(.system(.caption, weight: .bold))
                         .foregroundStyle(theme.accent)
                     }
 
@@ -285,13 +285,13 @@ struct EqualizerView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
                             Text("Applied \(sample.name) · preamp \(String(format: "%.1f", sample.preampDb)) dB · \(sample.bands.filter { $0.gainDb != 0 }.count) active bands")
-                                .font(.system(.caption2, design: .rounded, weight: .semibold))
+                                .font(.system(.caption2, weight: .semibold))
                                 .foregroundStyle(theme.secondaryText)
                         }
                     }
                     if let error = autoEQError {
                         Text(error)
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .foregroundStyle(.orange)
                     }
                 }
@@ -330,7 +330,7 @@ struct EqualizerView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Label("Signal Path", systemImage: "point.3.connected.trianglepath.dotted")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Spacer()
                         if state.audioSpecs?.isHiRes == true {
@@ -350,11 +350,11 @@ struct EqualizerView: View {
                         specRow(label: "Port", value: route.portType)
                         specRow(label: "Max rate", value: "\(Int(route.maxSampleRateHz)) Hz")
                         Text("Play a track to inspect its live codec, bit depth and signal path.")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                     } else {
                         Text("No active route yet. Play a track to inspect the lossless signal path.")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                     }
                     HStack(spacing: 8) {
@@ -373,7 +373,7 @@ struct EqualizerView: View {
             SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Tempo & Pitch", systemImage: "metronome.fill")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     sliderRow(
                         title: "Playback Rate",
@@ -408,7 +408,7 @@ struct EqualizerView: View {
             SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Transitions & Loudness", systemImage: "waveform.path")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     ToggleRow(
                         title: "Gapless Playback",
@@ -510,7 +510,7 @@ struct EqualizerView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Label("Live Spectrum", systemImage: "chart.bar.fill")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Spacer()
                         if state.automixTelemetry.isBlending {
@@ -521,7 +521,7 @@ struct EqualizerView: View {
                         .frame(height: 56)
                     if state.automixTelemetry.isBlending {
                         Text(automixDescription(state.automixTelemetry))
-                            .font(.system(.caption2, design: .rounded, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                             .foregroundStyle(theme.secondaryText)
                     }
                 }
@@ -578,11 +578,11 @@ struct EqualizerView: View {
     private func specRow(label: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
                 .frame(width: 110, alignment: .leading)
             Text(value)
-                .font(.system(.caption, design: .rounded, weight: .bold))
+                .font(.system(.caption, weight: .bold))
                 .foregroundStyle(theme.primaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -601,14 +601,14 @@ struct EqualizerView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.secondaryText)
                 Spacer()
                 Text(valueText)
                     .font(.system(.caption, design: .monospaced, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 Button(resetTitle, action: onReset)
-                    .font(.system(.caption2, design: .rounded, weight: .heavy))
+                    .font(.system(.caption2, weight: .heavy))
                     .foregroundStyle(theme.accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -642,10 +642,10 @@ struct EqualizerView: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Music Haptics")
-                                .font(.system(.headline, design: .rounded, weight: .bold))
+                                .font(.system(.headline, weight: .bold))
                                 .foregroundStyle(theme.primaryText)
                             Text(haptics.activeBackendLabel)
-                                .font(.system(.caption, design: .rounded, weight: .medium))
+                                .font(.system(.caption, weight: .medium))
                                 .foregroundStyle(theme.secondaryText)
                         }
                         Spacer(minLength: 6)
@@ -674,7 +674,7 @@ struct EqualizerView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Intensity Preset")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                         FlowLayout(spacing: 8) {
                             ForEach(MusicHapticsPreset.allCases, id: \.self) { preset in
@@ -695,7 +695,7 @@ struct EqualizerView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Haptic Focus")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                         FlowLayout(spacing: 8) {
                             ForEach(MusicHapticsMode.allCases, id: \.self) { mode in
@@ -715,7 +715,7 @@ struct EqualizerView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Engine Backend")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                         FlowLayout(spacing: 8) {
                             ForEach(MusicHapticsEngineMode.allCases, id: \.self) { mode in
@@ -751,7 +751,7 @@ struct EqualizerView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Live Bass Energy")
-                                .font(.system(.caption, design: .rounded, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundStyle(theme.secondaryText)
                             GeometryReader { proxy in
                                 ZStack(alignment: .leading) {
@@ -775,7 +775,7 @@ struct EqualizerView: View {
             }
 
             Text("Music Haptics uses CoreHaptics with continuous transient pulses driven by a 3-band FFT (bass 28–165 Hz, vocals 260 Hz–2.4 kHz, hi-hat 2.4–8.5 kHz). If CoreHaptics stops, LastWave switches to Taptic fallback automatically.")
-                .font(.system(.caption2, design: .rounded))
+                .font(.system(.caption2))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -867,7 +867,7 @@ struct EQCurveView: View {
             let size = proxy.size
             ZStack {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(theme.mode == .light ? Color.white.opacity(0.4) : Color.black.opacity(0.24))
+                    .fill(theme.surfaceElevated)
 
                 // Grid lines
                 Path { path in
@@ -900,7 +900,7 @@ struct EQCurveView: View {
                         .opacity(0.8)
                 } else {
                     Text("EQ bypassed")
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(theme.secondaryText)
                 }
             }
@@ -936,7 +936,7 @@ struct EQBandColumn: View {
                 let centerX = geo.size.width / 2
                 ZStack {
                     Capsule()
-                        .fill(theme.mode == .light ? Color.white.opacity(0.55) : Color.white.opacity(0.08))
+                        .fill(theme.subtleFill)
                         .frame(width: 8, height: geo.size.height)
                         .position(x: centerX, y: half)
                     Capsule()
@@ -991,7 +991,7 @@ struct EQBandColumn: View {
 
             Button(action: onBypassToggle) {
                 Text(bandLabel(band.frequencyHz))
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(band.isBypassed ? theme.secondaryText.opacity(0.5) : theme.secondaryText)
                     .strikethrough(band.isBypassed)
                     .frame(width: 34)

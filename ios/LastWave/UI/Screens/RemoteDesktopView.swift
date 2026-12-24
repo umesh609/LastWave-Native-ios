@@ -152,10 +152,10 @@ struct RemoteDesktopView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Remote Desktop")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .heavy))
                 .foregroundStyle(theme.primaryText)
             Text("Control LastWave Desktop's playback, queue and library over local Wi-Fi.")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -169,7 +169,7 @@ struct RemoteDesktopView: View {
                 ProgressView()
                     .tint(theme.accent)
                 Text("Checking saved desktop pairing...")
-                    .font(.system(.subheadline, design: .rounded, weight: .medium))
+                    .font(.system(.subheadline, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
                 Spacer(minLength: 0)
             }
@@ -192,10 +192,10 @@ struct RemoteDesktopView: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Pair LastWave Desktop")
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text("Open Settings in LastWave Desktop, choose Desktop remote, and show its pairing QR code.")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -218,7 +218,7 @@ struct RemoteDesktopView: View {
                         .fill(theme.hairline)
                         .frame(height: 1)
                     Text("or paste the pairing code")
-                        .font(.system(.caption2, design: .rounded, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: true, vertical: false)
                     Rectangle()
@@ -261,7 +261,7 @@ struct RemoteDesktopView: View {
         SurfaceCard(cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Before you pair", systemImage: "info.circle.fill")
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundStyle(theme.primaryText)
 
                 guidanceRow(
@@ -283,12 +283,12 @@ struct RemoteDesktopView: View {
     private func guidanceRow(number: String, text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(number)
-                .font(.system(.caption, design: .rounded, weight: .heavy))
+                .font(.system(.caption, weight: .heavy))
                 .foregroundStyle(theme.accent)
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(theme.accent.opacity(0.16)))
             Text(text)
-                .font(.system(.footnote, design: .rounded, weight: .medium))
+                .font(.system(.footnote, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -311,7 +311,7 @@ struct RemoteDesktopView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text("LastWave Desktop")
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text(remote.address ?? "Paired desktop")
                             .font(.system(.caption, design: .monospaced, weight: .medium))
@@ -443,7 +443,7 @@ struct RemoteDesktopView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 8) {
                     Text("Now Playing")
-                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .font(.system(.headline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     Spacer(minLength: 8)
                     if snapshot.isBuffering {
@@ -465,16 +465,16 @@ struct RemoteDesktopView: View {
                         )
                         VStack(alignment: .leading, spacing: 3) {
                             Text(current.title)
-                                .font(.system(.headline, design: .rounded, weight: .bold))
+                                .font(.system(.headline, weight: .bold))
                                 .foregroundStyle(theme.primaryText)
                                 .lineLimit(2)
                             Text(current.artist)
-                                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                .font(.system(.subheadline, weight: .medium))
                                 .foregroundStyle(theme.secondaryText)
                                 .lineLimit(1)
                             if !current.album.isEmpty {
                                 Text(current.album)
-                                    .font(.system(.caption, design: .rounded))
+                                    .font(.system(.caption))
                                     .foregroundStyle(theme.secondaryText)
                                     .lineLimit(1)
                             }
@@ -493,10 +493,10 @@ struct RemoteDesktopView: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Nothing playing")
-                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .font(.system(.subheadline, weight: .semibold))
                                 .foregroundStyle(theme.primaryText)
                             Text("Start playback on LastWave Desktop or pick a track from its queue below.")
-                                .font(.system(.caption, design: .rounded))
+                                .font(.system(.caption))
                                 .foregroundStyle(theme.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -628,10 +628,10 @@ struct RemoteDesktopView: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Playback Sync")
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text(sync.statusText)
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -657,7 +657,7 @@ struct RemoteDesktopView: View {
                 }
 
                 Text(sync.mode.detail)
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(.caption))
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -732,17 +732,17 @@ struct RemoteDesktopView: View {
                         PlayingBarsView(isAnimating: snapshot.isPlaying, color: theme.accent, barCount: 3)
                     } else {
                         Text("\(index + 1)")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .font(.system(.subheadline, weight: .semibold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(1)
                     Text(track.artist)
-                        .font(.system(.caption, design: .rounded))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
                 }
@@ -860,7 +860,7 @@ struct RemoteDesktopView: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(remote.searchResults.count) results for “\(lastSubmittedQuery)”")
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(2)
                     ForEach(remote.searchResults) { track in
@@ -884,11 +884,11 @@ struct RemoteDesktopView: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .font(.system(.subheadline, weight: .semibold))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(.caption))
                     .foregroundStyle(theme.secondaryText)
                     .lineLimit(1)
             }
@@ -931,10 +931,10 @@ struct RemoteDesktopView: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Library Sync")
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text("Two-way sync with LastWave Desktop: favorites and playlists travel both ways. Large libraries are split into batches automatically.")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }

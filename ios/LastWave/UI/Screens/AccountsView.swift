@@ -53,7 +53,7 @@ struct AccountsView: View {
                 HStack(spacing: 6) {
                     ProgressView().tint(theme.accent)
                     Text("Syncing…")
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(theme.secondaryText)
                 }
             }
@@ -63,10 +63,10 @@ struct AccountsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Account Connections")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .heavy))
                 .foregroundStyle(theme.primaryText)
             Text("Sync libraries, scrobble to Last.fm, show Discord Rich Presence and import from Apple Music. Credentials stay in the iOS Keychain or the App Group.")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -124,7 +124,7 @@ struct AccountsView: View {
                     HStack(spacing: 8) {
                         Rectangle().fill(theme.hairline).frame(height: 0.6)
                         Text("or import session")
-                            .font(.system(.caption2, design: .rounded, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                             .foregroundStyle(theme.secondaryText)
                             .fixedSize()
                         Rectangle().fill(theme.hairline).frame(height: 0.6)
@@ -204,7 +204,7 @@ struct AccountsView: View {
                     .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Text("Use a secondary account cookie. LastWave stores it in the Keychain and never sends it to any server other than Google.")
-                        .font(.system(.caption2, design: .rounded))
+                        .font(.system(.caption2))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -246,7 +246,7 @@ struct AccountsView: View {
                 .disabled(appleMusicBusy)
 
                 Text("Apple Music access is requested through MusicKit on first import. Imported playlists appear in Library → Playlists and stream through LastWave's lossless pipeline.")
-                    .font(.system(.caption2, design: .rounded))
+                    .font(.system(.caption2))
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -333,7 +333,7 @@ struct AccountsView: View {
                     .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.discordTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Text("Uses the official Gateway v10 WebSocket (`wss://gateway.discord.gg`). Presence updates automatically on play, pause and track change.")
-                        .font(.system(.caption2, design: .rounded))
+                        .font(.system(.caption2))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -357,10 +357,10 @@ struct AccountsView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Listen Together")
-                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .font(.system(.headline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     Text(active ? "Room \(appModel.playback.authState.jamRoomCode ?? "—") · \(appModel.playback.authState.jamParticipants.count) listener(s)" : "Create or join a Jam room to listen in sync")
-                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(2)
                 }
@@ -412,10 +412,10 @@ struct AccountsView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text(status)
-                            .font(.system(.caption, design: .rounded, weight: .medium))
+                            .font(.system(.caption, weight: .medium))
                             .foregroundStyle(theme.secondaryText)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -441,7 +441,7 @@ struct AccountsView: View {
                     HStack(spacing: 8) {
                         ProgressView().tint(theme.accent)
                         Text("Working…")
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                            .font(.system(.caption, weight: .semibold))
                             .foregroundStyle(theme.secondaryText)
                     }
                 }
@@ -466,11 +466,11 @@ struct AccountsView: View {
     private func infoRow(label: String, value: String) -> some View {
         HStack {
             Text(label)
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
             Spacer()
             Text(value)
-                .font(.system(.caption, design: .rounded, weight: .bold))
+                .font(.system(.caption, weight: .bold))
                 .foregroundStyle(theme.primaryText)
                 .lineLimit(1)
         }

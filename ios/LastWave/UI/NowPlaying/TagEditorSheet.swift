@@ -69,10 +69,10 @@ struct TagEditorSheet: View {
                                 .foregroundStyle(theme.accent)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("High-Resolution Audio File")
-                                    .font(.system(.footnote, design: .rounded, weight: .bold))
+                                    .font(.system(.footnote, weight: .bold))
                                     .foregroundStyle(theme.primaryText)
                                 Text("\(bitDepth)-bit / \(String(format: "%.1f", sampleRateHz / 1000.0)) kHz FLAC/AAC")
-                                    .font(.system(.caption, design: .rounded))
+                                    .font(.system(.caption))
                                     .foregroundStyle(theme.secondaryText)
                             }
                         }
@@ -83,7 +83,7 @@ struct TagEditorSheet: View {
                 SurfaceCard(cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Metadata")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
 
                         InputField(title: "Title", placeholder: "Track Title", text: $title)
@@ -104,7 +104,7 @@ struct TagEditorSheet: View {
                 SurfaceCard(cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Embedded Lyrics")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
 
                         TextEditorField(title: "Unsynced/LRC Lyrics", text: $lyrics, minHeight: 120)
@@ -140,7 +140,7 @@ struct TagEditorSheet: View {
             ProgressView()
                 .tint(theme.accent)
             Text("Checking local download cache…")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

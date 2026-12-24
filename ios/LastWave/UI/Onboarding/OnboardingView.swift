@@ -81,12 +81,12 @@ struct OnboardingView: View {
         GeometryReader { proxy in
             ZStack {
                 Circle()
-                    .fill(theme.accent.opacity(0.28))
+                    .fill(theme.accent.opacity(0.10))
                     .frame(width: proxy.size.width * 0.7)
                     .blur(radius: 90)
                     .offset(x: -proxy.size.width * 0.25, y: -proxy.size.height * 0.30)
                 Circle()
-                    .fill(theme.accentSecondary.opacity(0.24))
+                    .fill(theme.accentSecondary.opacity(0.08))
                     .frame(width: proxy.size.width * 0.65)
                     .blur(radius: 100)
                     .offset(x: proxy.size.width * 0.30, y: proxy.size.height * 0.28)
@@ -115,7 +115,7 @@ struct OnboardingView: View {
                 .buttonStyle(SurfaceIconButtonStyle(size: 38))
                 .accessibilityLabel(stepIndex > 0 ? "Previous step" : "Close")
                 Text("Device & Display")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .font(.system(.headline, weight: .bold))
                     .foregroundStyle(theme.primaryText)
             } else {
                 HStack(spacing: 8) {
@@ -123,14 +123,14 @@ struct OnboardingView: View {
                         .font(.system(size: 24))
                         .foregroundStyle(theme.accent)
                     Text("LastWave")
-                        .font(.system(.headline, design: .rounded, weight: .heavy))
+                        .font(.system(.headline, weight: .heavy))
                         .foregroundStyle(theme.primaryText)
                 }
             }
             Spacer()
             if !embedded {
                 Text("\(stepIndex + 1) / \(steps.count)")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.secondaryText)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -145,7 +145,7 @@ struct OnboardingView: View {
         HStack(spacing: 6) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, _ in
                 Capsule()
-                    .fill(index <= stepIndex ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(Color.white.opacity(0.16)))
+                    .fill(index <= stepIndex ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(theme.subtleFill))
                     .frame(height: 4)
             }
         }
@@ -190,10 +190,10 @@ struct OnboardingView: View {
                 .padding(.top, 18)
 
                 Text("LastWave")
-                    .font(.system(size: 42, weight: .heavy, design: .rounded))
+                    .font(.system(size: 42, weight: .heavy))
                     .foregroundStyle(theme.primaryText)
                 Text("Your music, beautifully.")
-                    .font(.system(.title3, design: .rounded, weight: .medium))
+                    .font(.system(.title3, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
             }
             .frame(maxWidth: .infinity)
@@ -227,10 +227,10 @@ struct OnboardingView: View {
                 .background(Circle().fill(theme.accent.opacity(0.16)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 Text(detail)
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(.caption))
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -243,10 +243,10 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(embedded ? "Device, Ratio & Density" : "Tune LastWave to your screen")
-                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .font(.system(.title, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 Text("Choose a device frame, aspect ratio and UI density. Everything previews live and applies instantly.")
-                    .font(.system(.subheadline, design: .rounded))
+                    .font(.system(.subheadline))
                     .foregroundStyle(theme.secondaryText)
             }
 
@@ -256,7 +256,7 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Device")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.secondaryText)
                     .textCase(.uppercase)
                 ScrollView(.horizontal) {
@@ -272,7 +272,7 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Screen Aspect Ratio")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.secondaryText)
                     .textCase(.uppercase)
                 FlowLayout(spacing: 8) {
@@ -294,7 +294,7 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("UI Density Scale")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.secondaryText)
                     .textCase(.uppercase)
                 HStack(spacing: 10) {
@@ -308,7 +308,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Label("Live layout metrics", systemImage: "ruler")
-                            .font(.system(.footnote, design: .rounded, weight: .bold))
+                            .font(.system(.footnote, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Spacer()
                         StatusBadge(text: layoutPrefs.effectiveBucket.rawValue.capitalized, symbol: "rectangle.inset.filled", tint: theme.accent)
@@ -337,7 +337,7 @@ struct OnboardingView: View {
             .animation(.spring(response: 0.45, dampingFraction: 0.82), value: layoutPrefs.density)
 
             Text("\(layoutPrefs.devicePreset.title) · \(ratioLabel) · \(layoutPrefs.density.label)")
-                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
         }
     }
@@ -372,11 +372,11 @@ struct OnboardingView: View {
                     }
                 }
                 Text(device.title)
-                    .font(.system(.footnote, design: .rounded, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                     .foregroundStyle(selected ? .white : theme.primaryText)
                     .lineLimit(1)
                 Text(device.subtitle)
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(selected ? Color.white.opacity(0.82) : theme.secondaryText)
                     .lineLimit(1)
             }
@@ -410,7 +410,7 @@ struct OnboardingView: View {
                 Image(systemName: density.symbol)
                     .font(.system(size: 15, weight: .bold))
                 Text(density.label)
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
             }
             .foregroundStyle(selected ? .white : theme.primaryText)
             .frame(maxWidth: .infinity)
@@ -431,7 +431,7 @@ struct OnboardingView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(theme.accent)
             Text(text)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -452,10 +452,10 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Connect your music")
-                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .font(.system(.title, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 Text("Bring your library from YouTube Music or Spotify, then dial in addons and haptics. You can change all of this later in Settings.")
-                    .font(.system(.subheadline, design: .rounded))
+                    .font(.system(.subheadline))
                     .foregroundStyle(theme.secondaryText)
             }
 
@@ -465,7 +465,7 @@ struct OnboardingView: View {
             SurfaceCard(cornerRadius: 26, padding: 16, animated: false) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Audio & Addons")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
 
                     ToggleRow(
@@ -514,10 +514,10 @@ struct OnboardingView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text("YouTube Music")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text(connected ? "Connected · two-way library sync" : "Search, Quick Picks, Moods & synced library")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                     }
                     Spacer(minLength: 6)
@@ -581,10 +581,10 @@ struct OnboardingView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Spotify")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .font(.system(.subheadline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text(connected ? "Connected · imported playlists & Canvas" : "Import Liked Songs, playlists & Canvas")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                     }
                     Spacer(minLength: 6)
@@ -624,7 +624,7 @@ struct OnboardingView: View {
                             HStack {
                                 Rectangle().fill(theme.hairline).frame(height: 0.6)
                                 Text("or import a token")
-                                    .font(.system(.caption2, design: .rounded))
+                                    .font(.system(.caption2))
                                     .foregroundStyle(theme.secondaryText)
                                 Rectangle().fill(theme.hairline).frame(height: 0.6)
                             }
@@ -684,7 +684,7 @@ struct OnboardingView: View {
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(theme.accent)
                     Text("Music Haptics")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     Spacer()
                     if haptics.state.isHardwareSupported {
@@ -724,10 +724,10 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("You're all set")
-                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .font(.system(.title, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 Text("LastWave is tuned to your device. Pick a look and jump in.")
-                    .font(.system(.subheadline, design: .rounded))
+                    .font(.system(.subheadline))
                     .foregroundStyle(theme.secondaryText)
             }
 
@@ -745,7 +745,7 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Appearance")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.secondaryText)
                     .textCase(.uppercase)
                 HStack(spacing: 10) {
@@ -757,7 +757,7 @@ struct OnboardingView: View {
                                 Image(systemName: mode.symbol)
                                     .font(.system(size: 16, weight: .semibold))
                                 Text(mode.label)
-                                    .font(.system(.caption, design: .rounded, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                             }
                             .foregroundStyle(theme.mode == mode ? .white : theme.primaryText)
                             .frame(maxWidth: .infinity)
@@ -791,7 +791,7 @@ struct OnboardingView: View {
                 }
                 .scrollIndicators(.hidden)
                 Text("Palette: \(theme.palette.name)")
-                    .font(.system(.caption, design: .rounded))
+                    .font(.system(.caption))
                     .foregroundStyle(theme.secondaryText)
             }
 
@@ -821,11 +821,11 @@ struct OnboardingView: View {
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(theme.accent.opacity(0.15)))
             Text(title)
-                .font(.system(.footnote, design: .rounded, weight: .semibold))
+                .font(.system(.footnote, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(.footnote, design: .rounded, weight: .bold))
+                .font(.system(.footnote, weight: .bold))
                 .foregroundStyle(theme.primaryText)
                 .multilineTextAlignment(.trailing)
                 .lineLimit(2)
@@ -911,7 +911,7 @@ struct ProminentButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.headline, design: .rounded, weight: .bold))
+            .font(.system(.headline, weight: .bold))
             .foregroundStyle(.white)
             .background(
                 ZStack {
@@ -1005,7 +1005,7 @@ struct MiniatureAppPreview: View {
                     // Status bar
                     HStack {
                         Text("9:41")
-                            .font(.system(size: max(6, 7 * scale), weight: .bold, design: .rounded))
+                            .font(.system(size: max(6, 7 * scale), weight: .bold))
                         Spacer()
                         HStack(spacing: 3) {
                             Image(systemName: "cellularbars")
@@ -1023,7 +1023,7 @@ struct MiniatureAppPreview: View {
                             .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
                             .frame(width: max(10, 12 * scale), height: max(10, 12 * scale))
                         Text("LastWave")
-                            .font(.system(size: max(8, 10 * scale), weight: .heavy, design: .rounded))
+                            .font(.system(size: max(8, 10 * scale), weight: .heavy))
                             .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
                         Spacer()
                         Image(systemName: "person.crop.circle")
@@ -1045,9 +1045,9 @@ struct MiniatureAppPreview: View {
                             .overlay(alignment: .bottomLeading) {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("Lossless Hi-Fi")
-                                        .font(.system(size: max(7, 9 * scale), weight: .heavy, design: .rounded))
+                                        .font(.system(size: max(7, 9 * scale), weight: .heavy))
                                     Text("Lossless · 24-bit / 192 kHz")
-                                        .font(.system(size: max(5, 6.5 * scale), weight: .semibold, design: .rounded))
+                                        .font(.system(size: max(5, 6.5 * scale), weight: .semibold))
                                         .opacity(0.85)
                                 }
                                 .foregroundStyle(.white)
@@ -1081,9 +1081,9 @@ struct MiniatureAppPreview: View {
                             .frame(width: max(16, miniH * 0.62), height: max(16, miniH * 0.62))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Midnight Drive")
-                                .font(.system(size: max(6, 7.5 * scale), weight: .bold, design: .rounded))
+                                .font(.system(size: max(6, 7.5 * scale), weight: .bold))
                             Text("LastWave Radio")
-                                .font(.system(size: max(5, 6 * scale), weight: .medium, design: .rounded))
+                                .font(.system(size: max(5, 6 * scale), weight: .medium))
                                 .opacity(0.7)
                         }
                         .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)

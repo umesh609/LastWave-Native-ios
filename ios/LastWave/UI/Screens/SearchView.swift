@@ -6,6 +6,7 @@ struct SearchView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.lastWaveBottomClearance) private var bottomClearance
 
     private let suggestions = [
         "Lo-fi beats", "K-Pop", "Bollywood", "Jazz", "Phonk",
@@ -26,7 +27,7 @@ struct SearchView: View {
             }
             .padding(.horizontal, metrics.screenPadding)
             .padding(.top, 6)
-            .padding(.bottom, metrics.miniPlayerHeight + 124)
+            .padding(.bottom, bottomClearance + 12)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -37,10 +38,10 @@ struct SearchView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Search")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .heavy))
                 .foregroundStyle(theme.primaryText)
             Text("Songs, artists and albums from YouTube Music")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
         }
         .padding(.top, 4)
@@ -84,11 +85,11 @@ struct SearchView: View {
                             .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(theme.accent)
                         Text("Lossless Search")
-                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .font(.system(.headline, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                     }
                     Text("Every search resolves through YouTube Music, then streams the best available quality — from 320 kbps AAC up to 24-bit / 192 kHz FLAC when addons are enabled.")
-                        .font(.system(.footnote, design: .rounded))
+                        .font(.system(.footnote))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
@@ -123,7 +124,7 @@ struct SearchView: View {
                 HStack(spacing: 8) {
                     ProgressView().tint(theme.accent)
                     Text("Searching YouTube Music…")
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(theme.secondaryText)
                 }
                 .padding(.top, -26)
@@ -150,10 +151,10 @@ struct SearchView: View {
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Top Results")
-                            .font(.system(.title3, design: .rounded, weight: .bold))
+                            .font(.system(.title3, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                         Text("\(appModel.searchResults.count) songs for “\(appModel.searchQuery)”")
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
                     }

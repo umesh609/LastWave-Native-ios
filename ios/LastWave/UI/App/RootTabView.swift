@@ -1,5 +1,25 @@
 import SwiftUI
 
+// MARK: - Dock Geometry Preference
+
+private struct TabFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [AppTab: CGRect] = [:]
+
+    static func reduce(value: inout [AppTab: CGRect], nextValue: () -> [AppTab: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private func dockSymbol(for tab: AppTab, isSelected: Bool) -> String {
+    if isSelected { return tab.symbol }
+    switch tab {
+    case .home: return "house"
+    case .search: return "magnifyingglass"
+    case .library: return "square.stack"
+    case .settings: return "gearshape"
+    }
+}
+
 // MARK: - Root Tab View
 
 struct RootTabView: View {
@@ -9,8 +29,10 @@ struct RootTabView: View {
     @Environment(LayoutPreferences.self) private var layout
     @Environment(DevicePreferencesStore.self) private var devicePrefs
     @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
+    @State private var tabFrames: [AppTab: CGRect] = [:]
 
     private var playbackState: PlaybackState {
         appModel.playback.state
@@ -20,13 +42,27 @@ struct RootTabView: View {
         playbackState.currentTrack
     }
 
+    /// Bottom safe clearance for scrollable content above the floating dock + playback bar.
+    private var bottomClearance: CGFloat {
+        let mini: CGFloat = currentTrack != nil ? layout.metrics.miniPlayerHeight + 10 : 0
+        return mini + 64 + 24
+    }
+
+    /// Shadow strength shared by both floating bars; reacts to playback activity.
+    private var barElevation: Double {
+        if playbackState.isBuffering { return 1.20 }
+        return playbackState.isPlaying ? 1.15 : 0.90
+    }
+
+    private var playbackGlow: Double {
+        playbackState.isPlaying ? 0.26 : 0.0
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            // Screen Level Dynamic Backdrop
-            AppBackdrop(
-                accentColors: appModel.artworkMeshColors.isEmpty ? nil : appModel.artworkMeshColors,
-                transitionKey: appModel.selectedTab.rawValue + (currentTrack?.id ?? "")
-            )
+            // iOS Settings-style grouped layer background (neutral gray → white / gray → black / AMOLED).
+            AppBackdrop()
+                .ignoresSafeArea()
 
             // Selected Tab Content
             Group {
@@ -42,31 +78,30 @@ struct RootTabView: View {
                 }
             }
             .transition(.opacity.animation(.easeInOut(duration: 0.2)))
-            .padding(.bottom, miniPlayerAndTabBarPadding)
 
-            // Floating Pill Mini-Player & Bottom Tab Bar
+            // Floating Liquid Glass playback bar + navigation dock
             if !appModel.isNowPlayingPresented {
                 VStack(spacing: 8) {
                     if currentTrack != nil {
                         miniPlayerPill
-                            .padding(.horizontal, layout.metrics.screenPadding)
+                            .frame(maxWidth: 560)
+                            .padding(.horizontal, max(layout.metrics.screenPadding, 12))
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
                     bottomTabBar
-                        .padding(.horizontal, layout.metrics.screenPadding)
-                        .padding(.bottom, 8)
+                        .padding(.horizontal, max(layout.metrics.screenPadding, 12))
+                        .padding(.bottom, 6)
                 }
+                .frame(maxWidth: .infinity)
+                .zIndex(10)
             }
 
             // Full-Screen Now Playing Overlay
             if appModel.isNowPlayingPresented {
                 NowPlayingView(namespace: playerNS)
                     .zIndex(100)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .scale(scale: 0.96)),
-                        removal: .opacity.combined(with: .scale(scale: 0.96))
-                    ))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             // Toast Overlay
@@ -93,8 +128,11 @@ struct RootTabView: View {
                 .transition(.opacity)
             }
         }
+        .environment(\.lastWaveBottomClearance, bottomClearance)
         .preferredColorScheme(theme.colorScheme)
         .tint(theme.accent)
+        .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: playbackState.isPlaying)
+        .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: appModel.isNowPlayingPresented)
         .sheet(item: $syncCoordinator.prompt, onDismiss: {
             syncCoordinator.handleSheetDismissed()
         }) { prompt in
@@ -110,25 +148,21 @@ struct RootTabView: View {
         }
     }
 
-    private var miniPlayerAndTabBarPadding: CGFloat {
-        let miniHeight = currentTrack != nil ? layout.metrics.miniPlayerHeight + 12 : 0
-        let barHeight: CGFloat = 64
-        return miniHeight + barHeight + 16
-    }
-
     // MARK: Mini-Player Pill
 
+    @ViewBuilder
     private var miniPlayerPill: some View {
-        Button {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
-                appModel.isNowPlayingPresented = true
-            }
-        } label: {
+        if let track = currentTrack {
+            let isPlaying = playbackState.isPlaying
+            let isBuffering = playbackState.isBuffering
+            let isFavorite = appModel.isFavorite(trackId: track.id)
+            let progress = progressFraction
+
             HStack(spacing: 12) {
                 // Miniature Artwork
                 ArtworkImage(
-                    url: currentTrack?.artworkUrl,
-                    cornerRadius: 12,
+                    url: track.artworkUrl,
+                    cornerRadius: LastWaveRadius.artworkThumb,
                     symbol: "music.note",
                     size: layout.metrics.miniArtworkSize
                 )
@@ -136,90 +170,215 @@ struct RootTabView: View {
 
                 // Track Title & Artist
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(currentTrack?.title ?? "Not Playing")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    Text(track.title)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(1)
-
-                    Text(currentTrack?.artist ?? "LastWave")
-                        .font(.system(.caption, design: .rounded, weight: .medium))
+                    Text(track.artist)
+                        .font(.caption)
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 4)
 
-                // Favorite Heart Button
-                if let track = currentTrack {
-                    Button {
-                        Task { await appModel.toggleFavorite(for: track) }
-                    } label: {
-                        Image(systemName: appModel.isFavorite(trackId: track.id) ? "heart.fill" : "heart")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(appModel.isFavorite(trackId: track.id) ? Color.red : theme.primaryText)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Favorite")
-                }
-
-                // Play / Pause Button
+                // Play / Pause
                 Button {
                     Task { await appModel.playback.togglePlayPause() }
                 } label: {
-                    Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(theme.primaryText)
+                    Group {
+                        if isBuffering {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(theme.accent)
+                        } else {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(theme.primaryText)
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(playbackState.isPlaying ? "Pause" : "Play")
+                .pressScaleFeedback(scale: 0.90)
+                .accessibilityLabel(isPlaying ? "Pause" : "Play")
+                .accessibilityHint("Toggle playback")
 
-                // Next Button
+                // Next Track
                 Button {
                     Task { await appModel.playback.skipNext() }
                 } label: {
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(theme.secondaryText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .pressScaleFeedback(scale: 0.90)
                 .accessibilityLabel("Next Track")
+                .accessibilityHint("Skip to the next song in queue")
             }
-            .padding(.horizontal, 14)
-            .frame(height: layout.metrics.miniPlayerHeight)
-            .cardSurface(cornerRadius: layout.metrics.miniPlayerHeight / 2, tint: theme.accent, intensity: 0.85, elevation: 0.6)
-            .matchedGeometryEffect(id: "playerSurface", in: playerNS)
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
+            .frame(minHeight: layout.metrics.miniPlayerHeight)
+            .overlay(alignment: .bottom) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(theme.primaryText.opacity(0.12))
+                            .frame(height: 2.5)
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [theme.accent, theme.accentSecondary],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(0, geo.size.width * progress), height: 2.5)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 1.5)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: LastWaveRadius.miniPlayer, style: .continuous))
+            .liquidGlassBar(
+                cornerRadius: LastWaveRadius.miniPlayer,
+                tint: theme.accent,
+                tintOpacity: 0.12,
+                elevation: barElevation,
+                glowOpacity: playbackGlow
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LastWaveRadius.miniPlayer, style: .continuous))
+            .onTapGesture {
+                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                    appModel.isNowPlayingPresented = true
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if abs(dx) > abs(dy) * 1.25 {
+                            if dx < -54 {
+                                Task { await appModel.playback.skipNext() }
+                            } else if dx > 54 {
+                                Task { await appModel.playback.skipPrevious() }
+                            }
+                        } else if dy < -36 && abs(dy) > abs(dx) {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                                appModel.isNowPlayingPresented = true
+                            }
+                        }
+                    }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Now playing: \(track.title) by \(track.artist)")
+            .accessibilityHint("Double-tap to open Now Playing, swipe left or right to skip tracks")
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: theme.accent)
+            .contextMenu {
+                Button {
+                    Task { await appModel.toggleFavorite(for: track) }
+                } label: {
+                    Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart")
+                }
+                Button {
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                        appModel.isNowPlayingPresented = true
+                    }
+                } label: {
+                    Label("Open Now Playing", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Now Playing: \(currentTrack?.title ?? "None") by \(currentTrack?.artist ?? "None")")
     }
 
-    // MARK: Bottom Floating Tab Bar
+    private var progressFraction: CGFloat {
+        let duration = playbackState.durationMs
+        guard duration > 0 else { return 0 }
+        let fraction = Double(playbackState.positionMs) / Double(duration)
+        return CGFloat(min(max(fraction, 0), 1))
+    }
+
+    // MARK: Bottom Floating Pill Dock
 
     private var bottomTabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 6) {
             ForEach(AppTab.allCases) { tab in
                 let isSelected = appModel.selectedTab == tab
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                    guard appModel.selectedTab != tab else { return }
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                         appModel.selectedTab = tab
                     }
                 } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 18, weight: isSelected ? .bold : .medium))
-                        Text(tab.title)
-                            .font(.system(size: 10, weight: isSelected ? .bold : .medium, design: .rounded))
+                    HStack(spacing: isSelected ? 7 : 0) {
+                        Image(systemName: dockSymbol(for: tab, isSelected: isSelected))
+                            .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
+                        if isSelected {
+                            Text(tab.title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .transition(.opacity.combined(with: .scale(scale: 0.86, anchor: .leading)))
+                        }
                     }
-                    .foregroundStyle(isSelected ? theme.accent : theme.secondaryText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(isSelected ? theme.accentOnSurface : theme.primaryText.opacity(0.68))
+                    .padding(.horizontal, isSelected ? 18 : 14)
+                    .frame(minWidth: 48, minHeight: 48)
+                    .background(
+                        isSelected ? theme.accent.opacity(theme.isDark ? 0.20 : 0.14) : Color.clear,
+                        in: Capsule(style: .continuous)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(isSelected ? theme.accentOnSurface.opacity(0.24) : Color.clear, lineWidth: 0.75)
+                    )
+                    .contentShape(Capsule(style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .pressScaleFeedback(scale: 0.96)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: TabFramePreferenceKey.self,
+                            value: [tab: geo.frame(in: .named("FloatingDockSpace"))]
+                        )
+                    }
+                )
                 .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityHint("Switch to \(tab.title) tab")
             }
         }
-        .frame(height: 56)
-        .cardSurface(cornerRadius: 28, tint: theme.accent, intensity: 0.9, elevation: 0.8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 520)
+        .liquidGlassBar(
+            cornerRadius: LastWaveRadius.dock,
+            tint: theme.accent,
+            tintOpacity: 0.12,
+            elevation: barElevation,
+            glowOpacity: playbackGlow * 0.6
+        )
+        .coordinateSpace(.named("FloatingDockSpace"))
+        .onPreferenceChange(TabFramePreferenceKey.self) { frames in
+            Task { @MainActor in
+                tabFrames = frames
+            }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10, coordinateSpace: .named("FloatingDockSpace"))
+                .onChanged { value in
+                    guard let hit = tabFrames.first(where: { $0.value.insetBy(dx: -8, dy: -8).contains(value.location) })?.key,
+                          hit != appModel.selectedTab else { return }
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                        appModel.selectedTab = hit
+                    }
+                }
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: theme.accent)
     }
 }

@@ -33,6 +33,7 @@ struct LibraryView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.lastWaveBottomClearance) private var bottomClearance
 
     @State private var segment: LibrarySegment = .favorites
     @State private var expandedPlaylistID: String?
@@ -47,7 +48,7 @@ struct LibraryView: View {
             }
             .padding(.horizontal, metrics.screenPadding)
             .padding(.top, 6)
-            .padding(.bottom, metrics.miniPlayerHeight + 124)
+            .padding(.bottom, bottomClearance + 12)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -66,10 +67,10 @@ struct LibraryView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Library")
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .font(.system(size: 30, weight: .heavy))
                     .foregroundStyle(theme.primaryText)
                 Text("\(appModel.favorites.count) favorites · \(appModel.downloads.count) offline · \(appModel.syncedPlaylists.count) playlists")
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
                     .lineLimit(2)
             }
@@ -314,16 +315,16 @@ struct LibraryView: View {
                 ArtworkImage(url: playlist.artworkUrl?.absoluteString, cornerRadius: 16, symbol: "music.note.list", size: 62)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(playlist.title)
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)
                     Text("\(playlist.trackCount) tracks · \(playlistSourceLabel(playlist))")
-                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
                     if let desc = playlist.description, !desc.isEmpty {
                         Text(desc)
-                            .font(.system(.caption2, design: .rounded))
+                            .font(.system(.caption2))
                             .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
                     }
@@ -362,7 +363,7 @@ struct LibraryView: View {
             if expanded {
                 if playlist.tracks.isEmpty {
                     Text("Tracks are synced when you refresh this playlist from Accounts.")
-                        .font(.system(.caption, design: .rounded))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                 } else {
                     VStack(spacing: 6) {
@@ -383,7 +384,7 @@ struct LibraryView: View {
                         }
                         if playlist.tracks.count > 25 {
                             Text("+ \(playlist.tracks.count - 25) more tracks")
-                                .font(.system(.caption, design: .rounded, weight: .semibold))
+                                .font(.system(.caption, weight: .semibold))
                                 .foregroundStyle(theme.secondaryText)
                                 .padding(.top, 2)
                         }

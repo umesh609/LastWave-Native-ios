@@ -35,8 +35,8 @@ public enum ThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
     public var isPureBlack: Bool { self == .amoled }
 }
 
-/// 19 curated color palettes. The first is LastWave's signature Cobalt;
-/// the rest cover the visual languages from the Android/Flutter reference designs.
+/// 19 curated accent palettes ported from the LastWave iOS reference design.
+/// The first is LastWave's signature lime-on-deep-teal scheme.
 public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable {
     case cobalt = 0
     case aurora
@@ -62,50 +62,75 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
 
     public var name: String {
         switch self {
-        case .cobalt: return "Cobalt"
-        case .aurora: return "Aurora"
-        case .sunset: return "Sunset"
+        case .cobalt: return "LastWave Signature"
+        case .aurora: return "Crimson"
+        case .sunset: return "Violet"
         case .ocean: return "Ocean"
-        case .forest: return "Forest"
-        case .lavender: return "Lavender"
-        case .roseQuartz: return "Rose Quartz"
-        case .cyberpunk: return "Cyberpunk"
-        case .midnightGold: return "Midnight Gold"
-        case .peach: return "Peach"
-        case .mint: return "Mint"
-        case .ruby: return "Ruby"
-        case .solar: return "Solar"
-        case .arctic: return "Arctic"
-        case .tropical: return "Tropical"
-        case .cherryBlossom: return "Cherry Blossom"
-        case .desert: return "Desert"
-        case .sage: return "Sage"
-        case .prism: return "Prism"
+        case .forest: return "Sage"
+        case .lavender: return "Amber"
+        case .roseQuartz: return "Rose"
+        case .cyberpunk: return "Vanilla Gold"
+        case .midnightGold: return "Monochrome"
+        case .peach: return "Oceanic Midnight"
+        case .mint: return "Emerald Silk"
+        case .ruby: return "After Hours Crimson"
+        case .solar: return "Ultramarine Cascade"
+        case .arctic: return "Cover Story"
+        case .tropical: return "Oceanic Jade"
+        case .cherryBlossom: return "Temporal Orbit"
+        case .desert: return "Night Rider Galaxy"
+        case .sage: return "Glass Archive"
+        case .prism: return "Theatrical Poster"
         }
     }
 
     /// Ordered `[primary, secondary, accent, highlight]` hex values.
     public var hexColors: [UInt32] {
         switch self {
-        case .cobalt: return [0x5E8BFF, 0xA855F7, 0x22D3EE, 0xF472B6]
-        case .aurora: return [0x00C6A7, 0x3B82F6, 0x8B5CF6, 0x34D399]
-        case .sunset: return [0xFF7A45, 0xF43F5E, 0xFBBF24, 0xA855F7]
-        case .ocean: return [0x0EA5E9, 0x2563EB, 0x06B6D4, 0x14B8A6]
-        case .forest: return [0x22C55E, 0x0F766E, 0x84CC16, 0xF59E0B]
-        case .lavender: return [0x8B5CF6, 0xA78BFA, 0xEC4899, 0x60A5FA]
-        case .roseQuartz: return [0xF472B6, 0xFB7185, 0xC084FC, 0xFDE68A]
-        case .cyberpunk: return [0xF0ABFC, 0x22D3EE, 0xFACC15, 0xE879F9]
-        case .midnightGold: return [0xD4AF37, 0x1E3A8A, 0xF59E0B, 0x64748B]
-        case .peach: return [0xFF9A76, 0xFFC3A0, 0xFF6B6B, 0xFFE29F]
-        case .mint: return [0x2DD4BF, 0x6EE7B7, 0x38BDF8, 0xFDE047]
-        case .ruby: return [0xE11D48, 0xF43F5E, 0xFB7185, 0xFCA5A5]
-        case .solar: return [0xF59E0B, 0xEF4444, 0xFDE047, 0xFB923C]
-        case .arctic: return [0xE0F2FE, 0x7DD3FC, 0x93C5FD, 0xA5F3FC]
-        case .tropical: return [0x10B981, 0x06B6D4, 0xFACC15, 0xF472B6]
-        case .cherryBlossom: return [0xFFB7C5, 0xF472B6, 0xF9A8D4, 0xC4B5FD]
-        case .desert: return [0xD97706, 0xB45309, 0xFBBF24, 0x92400E]
-        case .sage: return [0x8A9A5B, 0x6B8E6B, 0xA3B18A, 0xD4C5A9]
-        case .prism: return [0xFF3B30, 0xFF9500, 0x34C759, 0x5856D6]
+        case .cobalt: return [0xC9FB00, 0x38E5B7, 0x22D3EE, 0xF472B6]
+        case .aurora: return [0xE03030, 0xFF8A80, 0xFFB74D, 0xF472B6]
+        case .sunset: return [0x7C4DFF, 0xB388FF, 0x22D3EE, 0xF472B6]
+        case .ocean: return [0x2196C6, 0x67E8F9, 0x3B82F6, 0x34D399]
+        case .forest: return [0x6B9E6B, 0xA5D6A7, 0x84CC16, 0xFBBF24]
+        case .lavender: return [0xE0A030, 0xFFD54F, 0xFF8A45, 0xF43F5E]
+        case .roseQuartz: return [0xE0507A, 0xF48FB1, 0xFB7185, 0xC084FC]
+        case .cyberpunk: return [0xD9BD82, 0xFDE68A, 0xF59E0B, 0xFCD34D]
+        case .midnightGold: return [0x777777, 0xCBD5E1, 0x9CA3AF, 0xE4E4E7]
+        case .peach: return [0x67E8F9, 0x467D91, 0x818CF8, 0x22D3EE]
+        case .mint: return [0xB5DF8E, 0x147E70, 0x34D399, 0xFDE047]
+        case .ruby: return [0xF29B58, 0x8C252B, 0xF43F5E, 0xFBBF24]
+        case .solar: return [0x818CF8, 0x1D4ED8, 0x60A5FA, 0xA78BFA]
+        case .arctic: return [0xFDE68A, 0x3F1D24, 0xF59E0B, 0xF472B6]
+        case .tropical: return [0xA8DFCD, 0x467B79, 0x67E8F9, 0x34D399]
+        case .cherryBlossom: return [0xFEF3C7, 0xD97706, 0xF59E0B, 0xFDE68A]
+        case .desert: return [0xCBD5E1, 0x475569, 0x94A3B8, 0xE2E8F0]
+        case .sage: return [0xFDE68A, 0xF97316, 0xFB923C, 0xFACC15]
+        case .prism: return [0xD8B47A, 0x702B32, 0xB45309, 0xFCA5A5]
+        }
+    }
+
+    /// Deep tint paired with the accent in palette swatches.
+    public var surfaceHex: UInt32 {
+        switch self {
+        case .cobalt: return 0x012226
+        case .aurora: return 0x1A0A0B
+        case .sunset: return 0x110D1F
+        case .ocean: return 0x091820
+        case .forest: return 0x0D170E
+        case .lavender: return 0x1A1308
+        case .roseQuartz: return 0x1C0B12
+        case .cyberpunk: return 0x17140D
+        case .midnightGold: return 0x111113
+        case .peach: return 0x080F1C
+        case .mint: return 0x052E35
+        case .ruby: return 0x090E19
+        case .solar: return 0x0B1033
+        case .arctic: return 0x18181B
+        case .tropical: return 0x041826
+        case .cherryBlossom: return 0x090C18
+        case .desert: return 0x090C18
+        case .sage: return 0x0A0E18
+        case .prism: return 0x090D14
         }
     }
 
@@ -114,6 +139,8 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
     public var accent: Color { Color(hex: hexColors[0]) }
     public var secondary: Color { Color(hex: hexColors[1]) }
     public var tertiary: Color { Color(hex: hexColors[2]) }
+    public var surface: Color { Color(hex: surfaceHex) }
+    public var accentHex: String { String(format: "#%06X", hexColors[0]) }
 }
 
 // MARK: - Color Helpers
@@ -143,6 +170,44 @@ public extension Color {
             return SIMD3<Float>(Float(w), Float(w), Float(w))
         }
         return SIMD3<Float>(0.5, 0.5, 0.5)
+    }
+
+    /// WCAG 2.1 relative luminance.
+    var relativeLuminance: Double {
+        let rgb = resolvedRGB(in: .light)
+        func lin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(Double(rgb.x)) + 0.7152 * lin(Double(rgb.y)) + 0.0722 * lin(Double(rgb.z))
+    }
+
+    func contrastRatio(against other: Color) -> Double {
+        let l1 = relativeLuminance, l2 = other.relativeLuminance
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    /// Black or white, whichever reads better on top of this color.
+    var contrastingForeground: Color {
+        contrastRatio(against: .white) >= contrastRatio(against: .black) ? .white : .black
+    }
+
+    func mixed(with other: Color, fraction: Double) -> Color {
+        let t = min(1.0, max(0.0, fraction))
+        let u1 = UIColor(self)
+        let u2 = UIColor(other)
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 1
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 1
+        if !u1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1) {
+            var w: CGFloat = 0; u1.getWhite(&w, alpha: &a1); r1 = w; g1 = w; b1 = w
+        }
+        if !u2.getRed(&r2, green: &g2, blue: &b2, alpha: &a2) {
+            var w: CGFloat = 0; u2.getWhite(&w, alpha: &a2); r2 = w; g2 = w; b2 = w
+        }
+        return Color(
+            .sRGB,
+            red: Double(r1) + (Double(r2) - Double(r1)) * t,
+            green: Double(g1) + (Double(g2) - Double(g1)) * t,
+            blue: Double(b1) + (Double(b2) - Double(b1)) * t,
+            opacity: Double(a1) + (Double(a2) - Double(a1)) * t
+        )
     }
 }
 
@@ -176,10 +241,10 @@ public final class ThemeController {
         didSet { defaults.set(palette.rawValue, forKey: Self.paletteKey) }
     }
 
+    /// Drives the artwork-tinted Now Playing backdrop pulse/crossfade.
     public var animatedBackdrop: Bool {
         didSet { defaults.set(animatedBackdrop, forKey: Self.backdropKey) }
     }
-
 
     public init(defaults: UserDefaults = AppGroupSync.shared.defaults) {
         self.defaults = defaults
@@ -190,37 +255,58 @@ public final class ThemeController {
 
     public var colorScheme: ColorScheme { mode.colorScheme }
     public var isPureBlack: Bool { mode.isPureBlack }
+    public var isDark: Bool { mode != .light }
     public var accent: Color { palette.accent }
     public var accentSecondary: Color { palette.secondary }
+    public var accentHex: String { palette.accentHex }
 
-    /// Screen-level background gradient, respecting Light / Dark / Pure Black AMOLED.
+    // MARK: Neutral iOS-style layer backgrounds
+
+    /// Grouped background base: light gray in Light, near-black gray in Dark, pure black in AMOLED.
+    public var background: Color {
+        switch mode {
+        case .light: return Color(hex: 0xF2F2F7)
+        case .dark: return Color(hex: 0x161618)
+        case .amoled: return Color.black
+        }
+    }
+
+    /// Grouped cell surface: white in Light, charcoal in Dark/AMOLED (matches iOS Settings).
+    public var surface: Color {
+        switch mode {
+        case .light: return Color.white
+        case .dark: return Color(hex: 0x1C1C1E)
+        case .amoled: return Color(hex: 0x141416)
+        }
+    }
+
+    /// Raised controls inside a grouped cell (fills, thumbnails, secondary buttons).
+    public var surfaceElevated: Color {
+        switch mode {
+        case .light: return Color(hex: 0xE9E9EE)
+        case .dark: return Color(hex: 0x2C2C2E)
+        case .amoled: return Color(hex: 0x1F1F22)
+        }
+    }
+
+    /// Screen-level neutral gradient: light gray → white in Light, dark gray → black in Dark.
     public var backgroundGradient: LinearGradient {
         switch mode {
         case .light:
             return LinearGradient(
-                colors: [
-                    Color.white,
-                    palette.colors[0].opacity(0.16),
-                    palette.colors[1].opacity(0.12),
-                    Color(white: 0.96)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [Color(hex: 0xEDEDF2), Color(hex: 0xF7F7FA), Color.white],
+                startPoint: .top,
+                endPoint: .bottom
             )
         case .dark:
             return LinearGradient(
-                colors: [
-                    Color(hex: 0x080A12),
-                    Color(hex: 0x111528),
-                    palette.colors[0].opacity(0.22),
-                    Color(hex: 0x05060B)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [Color(hex: 0x222226), Color(hex: 0x121214), Color.black],
+                startPoint: .top,
+                endPoint: .bottom
             )
         case .amoled:
             return LinearGradient(
-                colors: [.black, .black, palette.colors[0].opacity(0.10), .black],
+                colors: [Color(hex: 0x0C0C0E), Color(hex: 0x050506), Color.black],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -228,38 +314,89 @@ public final class ThemeController {
     }
 
     public var primaryText: Color {
-        mode == .light ? Color(hex: 0x0B1020) : .white
+        mode == .light ? Color(hex: 0x000000) : .white
     }
 
     public var secondaryText: Color {
-        mode == .light ? Color(hex: 0x3B4256).opacity(0.72) : Color.white.opacity(0.64)
+        mode == .light ? Color(hex: 0x3C3C43, opacity: 0.68) : Color.white.opacity(0.62)
     }
 
     public var surfaceTint: Color {
         switch mode {
-        case .light: return Color.white.opacity(0.55)
-        case .dark: return Color.white.opacity(0.08)
-        case .amoled: return Color.white.opacity(0.05)
+        case .light: return Color.black.opacity(0.06)
+        case .dark: return Color.white.opacity(0.10)
+        case .amoled: return Color.white.opacity(0.08)
         }
     }
 
     public var hairline: Color {
-        mode == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.14)
+        mode == .light ? Color.black.opacity(0.12) : Color.white.opacity(0.14)
     }
 
-    /// Nine colors for the 3x3 MeshGradient backgrounds.
+    /// Hairline used on grouped cells and filled surfaces.
+    public var hairlineBorder: Color {
+        mode == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
+    }
+
+    /// Very subtle fill for secondary capsules and unselected chips.
+    public var subtleFill: Color {
+        mode == .light ? Color.black.opacity(0.055) : Color.white.opacity(0.085)
+    }
+
+    /// Text/glyph color for content placed on top of an accent fill.
+    public var accentForeground: Color { accent.contrastingForeground }
+
+    /// Accent shaded just enough to read as text/glyph on the grouped surface.
+    public var accentOnSurface: Color { readableAccent(against: surface) }
+
+    /// Accent shaded just enough to read as text/glyph on the screen background.
+    public var accentOnBackground: Color { readableAccent(against: background) }
+
+    /// Ensures accent-tinted text and glyphs meet WCAG AA contrast across Light, Dark, and AMOLED.
+    public func readableAccent(against bg: Color, minimumRatio: Double = 4.5) -> Color {
+        if accent.contrastRatio(against: bg) >= minimumRatio { return accent }
+        let ui = UIColor(accent)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else {
+            return bg.relativeLuminance > 0.5 ? Color(hex: 0x18181B) : Color(hex: 0xF4F4F5)
+        }
+        let lightBg = bg.relativeLuminance > 0.5
+        if lightBg {
+            var candB = b
+            var candS = min(1.0, max(s, s > 0.08 ? 0.58 : 0.0))
+            for _ in 0..<14 {
+                candB = max(0.14, candB - 0.065)
+                let candidate = Color(uiColor: UIColor(hue: h, saturation: candS, brightness: candB, alpha: 1.0))
+                if candidate.contrastRatio(against: bg) >= minimumRatio { return candidate }
+                candS = min(1.0, candS + 0.03)
+            }
+            return Color(uiColor: UIColor(hue: h, saturation: candS, brightness: 0.24, alpha: 1.0))
+        } else {
+            var candB = b
+            var candS = s
+            for _ in 0..<14 {
+                candB = min(1.0, candB + 0.07)
+                if candB >= 0.94 { candS = max(0.18, candS - 0.07) }
+                let candidate = Color(uiColor: UIColor(hue: h, saturation: candS, brightness: candB, alpha: 1.0))
+                if candidate.contrastRatio(against: bg) >= minimumRatio { return candidate }
+            }
+            return Color(uiColor: UIColor(hue: h, saturation: 0.24, brightness: 0.96, alpha: 1.0))
+        }
+    }
+
+    /// Nine colors for the artwork-derived 3x3 MeshGradient (Now Playing backdrop).
     public func meshColors(alpha: Double = 1.0) -> [Color] {
         let c = palette.colors
-        let base: Color = mode == .light ? Color.white : (mode == .amoled ? Color.black : Color(hex: 0x0A0D1A))
+        let base: Color = mode == .light ? Color(hex: 0xF2F2F7) : (mode == .amoled ? .black : Color(hex: 0x111113))
         return [
             base,
-            c[0].opacity(0.85 * alpha),
+            c[0].opacity(0.82 * alpha),
             base,
-            c[1].opacity(0.80 * alpha),
-            c[2].opacity(0.45 * alpha),
-            c[3].opacity(0.75 * alpha),
+            c[1].opacity(0.78 * alpha),
+            c[2].opacity(0.48 * alpha),
+            c[3].opacity(0.70 * alpha),
             base,
-            c[0].opacity(0.70 * alpha),
+            c[0].opacity(0.66 * alpha),
             base
         ]
     }

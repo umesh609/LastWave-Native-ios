@@ -52,10 +52,10 @@ struct AddonsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Addons Manager")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .heavy))
                 .foregroundStyle(theme.primaryText)
             Text("Modular lossless audio, lyrics, metadata and SponsorBlock providers. Addons race in parallel for the best stream up to 24-bit / 192 kHz FLAC.")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -71,7 +71,7 @@ struct AddonsView: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(theme.accent)
                     Text("Install Addon from URL")
-                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .font(.system(.headline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                 }
                 InputField(
@@ -103,18 +103,18 @@ struct AddonsView: View {
 
                 if let error = appModel.addonError {
                     Text(error)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let notice = appModel.addonNotice {
                     Text(notice)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(.green)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("LastWave reads the addon manifest (`addon.json` or `/manifest.json`), verifies its declared resources and stores it in the App Group so widgets and the app share state.")
-                    .font(.system(.caption2, design: .rounded))
+                    .font(.system(.caption2))
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -158,10 +158,10 @@ struct AddonsView: View {
                         .background(Circle().fill(theme.accent.opacity(0.16)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Preferred Quality Ceiling")
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .font(.system(.subheadline, weight: .semibold))
                             .foregroundStyle(theme.primaryText)
                         Text(appModel.playback.preferredQuality.displayName)
-                            .font(.system(.caption, design: .rounded))
+                            .font(.system(.caption))
                             .foregroundStyle(theme.secondaryText)
                     }
                     Spacer()
@@ -282,11 +282,11 @@ struct AddonsView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(addon.name)
-                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .font(.system(.headline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)
                     Text("v\(addon.version) · \(addon.baseURL.host ?? addon.baseURL.absoluteString)")
-                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
                 }

@@ -749,7 +749,7 @@ struct DesktopPlaybackSyncSheet: View {
                         )
                     }
                     Text("Both devices have the same song loaded. Choose where it should play — the other device pauses so the music follows your selection.")
-                        .font(.system(.footnote, design: .rounded, weight: .medium))
+                        .font(.system(.footnote, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -771,17 +771,17 @@ struct DesktopPlaybackSyncSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(output.title)
-                                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                    .font(.system(.subheadline, weight: .bold))
                                 if output == recommended {
                                     Text("Recommended")
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .font(.system(size: 10, weight: .bold))
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
                                         .background(Color.white.opacity(0.22), in: Capsule())
                                 }
                             }
                             Text(output.detail)
-                                .font(.system(.caption, design: .rounded))
+                                .font(.system(.caption))
                                 .opacity(0.8)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -837,7 +837,7 @@ struct DesktopPlaybackSyncSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("LastWave Desktop", systemImage: "desktopcomputer")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                         trackRow(desktop)
                         StatusBadge(
@@ -853,7 +853,7 @@ struct DesktopPlaybackSyncSheet: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Label("This iPhone", systemImage: "iphone")
-                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .font(.system(.caption, weight: .bold))
                             .foregroundStyle(theme.secondaryText)
                         if let phone {
                             trackRow(phone)
@@ -864,7 +864,7 @@ struct DesktopPlaybackSyncSheet: View {
                             )
                         } else {
                             Text("Nothing playing on this iPhone")
-                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .font(.system(.subheadline, weight: .semibold))
                                 .foregroundStyle(theme.secondaryText)
                         }
                     }
@@ -874,7 +874,7 @@ struct DesktopPlaybackSyncSheet: View {
             Text(phone == nil
                  ? "LastWave Desktop is playing something else. Bring it over to this iPhone and keep both devices in sync?"
                  : "Each device has a different song. Sync this iPhone to the desktop's song, or keep them independent?")
-                .font(.system(.footnote, design: .rounded, weight: .medium))
+                .font(.system(.footnote, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -936,16 +936,16 @@ struct DesktopPlaybackSyncSheet: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(2)
                 Text(track.artist)
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.system(.caption, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
                     .lineLimit(1)
                 if !track.album.isEmpty {
                     Text(track.album)
-                        .font(.system(.caption2, design: .rounded))
+                        .font(.system(.caption2))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
                 }

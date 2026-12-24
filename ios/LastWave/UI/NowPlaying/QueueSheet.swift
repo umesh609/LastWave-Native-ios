@@ -90,13 +90,13 @@ struct QueueSheet: View {
                         } header: {
                             HStack {
                                 Text("Up Next")
-                                    .font(.system(.caption, design: .rounded, weight: .bold))
+                                    .font(.system(.caption, weight: .bold))
                                     .foregroundStyle(theme.secondaryText)
                                 Spacer()
                                 Button(isEditing ? "Done" : "Reorder") {
                                     isEditing.toggle()
                                 }
-                                .font(.system(.caption, design: .rounded, weight: .bold))
+                                .font(.system(.caption, weight: .bold))
                                 .foregroundStyle(theme.accent)
                             }
                         }
@@ -118,7 +118,7 @@ struct QueueSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("Sleep Timer", systemImage: "timer")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     Spacer()
                     if let remaining = appModel.playback.state.sleepTimerRemainingSeconds {

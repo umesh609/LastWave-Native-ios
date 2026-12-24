@@ -56,10 +56,10 @@ struct ListenTogetherView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Listen Together")
-                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .heavy))
                 .foregroundStyle(theme.primaryText)
             Text("Create a Jam room and share the code. Everyone hears the same track, the same position, at the same time.")
-                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .font(.system(.subheadline, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -74,7 +74,7 @@ struct ListenTogetherView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("ROOM CODE")
-                                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                .font(.system(size: 10, weight: .heavy))
                                 .foregroundStyle(theme.accent)
                             Text(code)
                                 .font(.system(size: 38, weight: .heavy, design: .monospaced))
@@ -98,7 +98,7 @@ struct ListenTogetherView: View {
                     }
 
                     Text("Share this code with friends. They open Listen Together, enter the code and their name, then join.")
-                        .font(.system(.caption, design: .rounded))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -126,15 +126,15 @@ struct ListenTogetherView: View {
                                 .fill(LinearGradient(colors: [theme.accent.opacity(0.9), theme.accentSecondary.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .frame(width: 38, height: 38)
                             Text(String(participant.displayName.prefix(1)).uppercased())
-                                .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                                .font(.system(.subheadline, weight: .heavy))
                                 .foregroundStyle(.white)
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(participant.displayName)
-                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                .font(.system(.subheadline, weight: .bold))
                                 .foregroundStyle(theme.primaryText)
                             Text(participant.isHost ? "Host · playback leader" : "Listener")
-                                .font(.system(.caption2, design: .rounded, weight: .medium))
+                                .font(.system(.caption2, weight: .medium))
                                 .foregroundStyle(theme.secondaryText)
                         }
                         Spacer()
@@ -147,7 +147,7 @@ struct ListenTogetherView: View {
                 }
                 if appModel.playback.authState.jamParticipants.isEmpty {
                     Text("Waiting for listeners to join…")
-                        .font(.system(.footnote, design: .rounded, weight: .medium))
+                        .font(.system(.footnote, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .padding(.vertical, 6)
                 }
@@ -172,7 +172,7 @@ struct ListenTogetherView: View {
             SurfaceCard(cornerRadius: 28, padding: 16, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Your display name", systemImage: "person.fill")
-                        .font(.system(.footnote, design: .rounded, weight: .bold))
+                        .font(.system(.footnote, weight: .bold))
                         .foregroundStyle(theme.secondaryText)
                     InputField(
                         title: "Visible to other listeners",
@@ -204,7 +204,7 @@ struct ListenTogetherView: View {
             HStack(spacing: 8) {
                 Rectangle().fill(theme.hairline).frame(height: 0.6)
                 Text("or join with a code")
-                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .font(.system(.caption, weight: .semibold))
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize()
                 Rectangle().fill(theme.hairline).frame(height: 0.6)
@@ -247,7 +247,7 @@ struct ListenTogetherView: View {
         SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 Label("How Jam works", systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 jamStep(1, "The host creates a room and shares the 6-character code.")
                 jamStep(2, "Playback state (track, position, play/pause) is broadcast over WebSocket.")
@@ -263,12 +263,12 @@ struct ListenTogetherView: View {
     private func jamStep(_ index: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text("\(index)")
-                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .font(.system(size: 11, weight: .heavy))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(theme.accent))
             Text(text)
-                .font(.system(.caption, design: .rounded, weight: .medium))
+                .font(.system(.caption, weight: .medium))
                 .foregroundStyle(theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }

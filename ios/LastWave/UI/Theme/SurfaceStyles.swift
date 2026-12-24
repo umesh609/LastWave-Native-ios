@@ -1,9 +1,44 @@
 import SwiftUI
 
+// MARK: - Motion & Geometry Tokens
+
+/// Shared spring curves matching the iOS 26 expressive motion feel of the reference shell.
+public enum ExpressiveMotion {
+    public static let spring = Animation.spring(response: 0.36, dampingFraction: 0.78)
+    public static let gentle = Animation.spring(response: 0.55, dampingFraction: 0.86)
+    public static let snappy = Animation.spring(response: 0.26, dampingFraction: 0.72)
+}
+
+/// Unified geometric corner radius tokens across LastWave iOS surfaces.
+public enum LastWaveRadius {
+    public static let dock: CGFloat = 32
+    public static let miniPlayer: CGFloat = 26
+    public static let hero: CGFloat = 24
+    public static let card: CGFloat = 20
+    public static let row: CGFloat = 14
+    public static let chip: CGFloat = 12
+    public static let artworkHero: CGFloat = 28
+    public static let artworkMedium: CGFloat = 16
+    public static let artworkThumb: CGFloat = 10
+}
+
+private struct LastWaveBottomClearanceKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 160
+}
+
+public extension EnvironmentValues {
+    /// Clearance injected by `RootTabView` so scroll content can clear the floating dock + playback bar.
+    var lastWaveBottomClearance: CGFloat {
+        get { self[LastWaveBottomClearanceKey.self] }
+        set { self[LastWaveBottomClearanceKey.self] = newValue }
+    }
+}
+
 // MARK: - Rounded Surface Background
 
-/// Flat, theme-aware card surface: solid fill, optional tint wash, hairline border
-/// and a soft elevation shadow. No material blur or Metal shader layers.
+/// Flat, theme-aware grouped-cell surface following the iOS Settings palette:
+/// white cells on light gray (Light), charcoal cells on near-black (Dark),
+/// graphite cells on pure black (AMOLED). No material blur or glass layers.
 struct SurfaceBackground: View {
     var cornerRadius: CGFloat = 28
     var tint: Color? = nil
@@ -20,12 +55,12 @@ struct SurfaceBackground: View {
             .fill(Self.baseFill(for: theme.mode))
             .overlay {
                 if let tint {
-                    shape.fill(tint.opacity((colorScheme == .light ? 0.07 : 0.12) * min(max(intensity, 0.4), 1.4)))
+                    shape.fill(tint.opacity((colorScheme == .light ? 0.055 : 0.10) * min(max(intensity, 0.4), 1.4)))
                 }
             }
-            .overlay(shape.strokeBorder(theme.hairline, lineWidth: 0.8))
+            .overlay(shape.strokeBorder(theme.hairlineBorder, lineWidth: 0.8))
             .shadow(
-                color: .black.opacity((colorScheme == .light ? 0.08 : 0.28) * elevation),
+                color: .black.opacity((colorScheme == .light ? 0.07 : 0.26) * elevation),
                 radius: 14 * elevation,
                 x: 0,
                 y: 6 * elevation
@@ -34,15 +69,15 @@ struct SurfaceBackground: View {
 
     private static func baseFill(for mode: ThemeMode) -> Color {
         switch mode {
-        case .light: return Color.white.opacity(0.94)
-        case .dark: return Color(hex: 0x141827).opacity(0.94)
-        case .amoled: return Color(hex: 0x0C0E16)
+        case .light: return .white
+        case .dark: return Color(hex: 0x1C1C1E)
+        case .amoled: return Color(hex: 0x141416)
         }
     }
 }
 
 extension View {
-    /// Wraps the view in a flat, rounded themed panel.
+    /// Wraps the view in a flat, rounded grouped-card surface from the iOS Settings palette.
     func cardSurface(
         cornerRadius: CGFloat = 28,
         tint: Color? = nil,
@@ -51,6 +86,7 @@ extension View {
         elevation: Double = 1.0
     ) -> some View {
         self
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .background(
                 SurfaceBackground(
                     cornerRadius: cornerRadius,
@@ -60,22 +96,21 @@ extension View {
                     elevation: elevation
                 )
             )
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     /// Lighter inline capsule surface for chips, badges and small controls.
     func capsuleSurface(tint: Color? = nil, intensity: Double = 0.8) -> some View {
         self
+            .clipShape(Capsule(style: .continuous))
             .background(
                 SurfaceBackground(
                     cornerRadius: 999,
                     tint: tint,
                     intensity: intensity,
                     animated: false,
-                    elevation: 0.45
+                    elevation: 0.35
                 )
             )
-            .clipShape(Capsule(style: .continuous))
     }
 }
 
@@ -91,6 +126,138 @@ struct SurfaceCard<Content: View>: View {
         content()
             .padding(padding)
             .cardSurface(cornerRadius: cornerRadius, tint: tint, animated: animated)
+    }
+}
+
+// MARK: - Liquid Glass Bar Chrome
+
+/// Liquid-Glass-style chrome reserved exclusively for the two floating bars
+/// (the compact playback bar and the bottom navigation dock).
+///
+/// It emulates the reference `LiquidGlassModifier` using SwiftUI materials, a tint wash,
+/// top-light/bottom-dark refraction gradients, gradient hairline strokes and a dynamic shadow.
+/// No Metal shader is referenced, and Reduce Transparency falls back to a solid grouped surface.
+struct LiquidGlassBarModifier: ViewModifier {
+    var cornerRadius: CGFloat = LastWaveRadius.card
+    var enabled: Bool = true
+    var tint: Color? = nil
+    var tintOpacity: Double = 0.14
+    /// Dynamic elevation: animate this from the caller so the shadow responds to playback/scroll state.
+    var elevation: Double = 1.0
+    /// Accent glow that fades in while audio is actively playing.
+    var glowOpacity: Double = 0.0
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
+
+        if enabled && !reduceTransparency {
+            content
+                .background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        if let tint {
+                            shape.fill(tint.opacity(isDark ? tintOpacity : tintOpacity * 0.85))
+                        }
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.10 : 0.34),
+                                Color.white.opacity(isDark ? 0.02 : 0.08),
+                                Color.black.opacity(isDark ? 0.16 : 0.04),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .clipShape(shape)
+                    }
+                    .clipShape(shape)
+                }
+                .overlay(
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: isDark
+                                ? [.white.opacity(0.34), .white.opacity(0.10), .white.opacity(0.06)]
+                                : [.white.opacity(0.92), .white.opacity(0.42), .black.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.85
+                    )
+                )
+                .overlay(
+                    shape.inset(by: 0.8)
+                        .stroke(Color.black.opacity(isDark ? 0.24 : 0.04), lineWidth: 0.8)
+                )
+                .shadow(
+                    color: .black.opacity((isDark ? 0.40 : 0.13) * elevation),
+                    radius: 22 * elevation,
+                    x: 0,
+                    y: 11 * elevation
+                )
+                .shadow(color: (tint ?? .black).opacity(glowOpacity), radius: 20, x: 0, y: 7)
+        } else {
+            content
+                .background {
+                    ZStack {
+                        shape.fill(isDark ? Color(hex: 0x1C1C1E) : Color.white)
+                        if let tint {
+                            shape.fill(tint.opacity(isDark ? 0.10 : 0.06))
+                        }
+                    }
+                }
+                .overlay(
+                    shape.strokeBorder(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), lineWidth: 0.8)
+                )
+                .shadow(
+                    color: .black.opacity((isDark ? 0.30 : 0.08) * elevation),
+                    radius: 14 * elevation,
+                    x: 0,
+                    y: 7 * elevation
+                )
+                .shadow(color: (tint ?? .black).opacity(glowOpacity * 0.6), radius: 14, x: 0, y: 4)
+        }
+    }
+}
+
+extension View {
+    /// Applies Liquid Glass chrome. Only the floating playback bar and navigation dock should use this.
+    func liquidGlassBar(
+        cornerRadius: CGFloat = LastWaveRadius.card,
+        enabled: Bool = true,
+        tint: Color? = nil,
+        tintOpacity: Double = 0.14,
+        elevation: Double = 1.0,
+        glowOpacity: Double = 0.0
+    ) -> some View {
+        modifier(
+            LiquidGlassBarModifier(
+                cornerRadius: cornerRadius,
+                enabled: enabled,
+                tint: tint,
+                tintOpacity: tintOpacity,
+                elevation: elevation,
+                glowOpacity: glowOpacity
+            )
+        )
+    }
+
+    func pressScaleFeedback(scale: CGFloat = 0.95) -> some View {
+        buttonStyle(PressScaleButtonStyle(pressedScale: scale))
+    }
+}
+
+struct PressScaleButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var pressedScale: CGFloat = 0.95
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? (reduceMotion ? 0.99 : pressedScale) : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: configuration.isPressed)
     }
 }
 
@@ -115,16 +282,16 @@ struct SurfaceIconButtonStyle: ButtonStyle {
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(theme.primaryText)
                 .frame(width: size, height: size)
+                .clipShape(Circle())
                 .background(
                     SurfaceBackground(
                         cornerRadius: size / 2,
                         tint: tint ?? theme.accent,
                         intensity: 0.75,
                         animated: false,
-                        elevation: 0.5
+                        elevation: 0.45
                     )
                 )
-                .clipShape(Circle())
                 .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
                 .animation(.spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
         }
@@ -149,22 +316,22 @@ struct SurfaceCapsuleButtonStyle: ButtonStyle {
         var body: some View {
             let shape = Capsule(style: .continuous)
             configuration.label
-                .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                .foregroundStyle(prominent ? Color.white : theme.primaryText)
+                .font(.system(.subheadline, weight: .semibold))
+                .foregroundStyle(prominent ? theme.accent.contrastingForeground : theme.primaryText)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 11)
+                .clipShape(shape)
                 .background {
                     if prominent {
                         ZStack {
                             shape.fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                            shape.strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
                         }
-                        .shadow(color: theme.accent.opacity(scheme == .light ? 0.24 : 0.38), radius: 12, x: 0, y: 6)
+                        .shadow(color: theme.accent.opacity(scheme == .light ? 0.20 : 0.32), radius: 12, x: 0, y: 6)
                     } else {
-                        SurfaceBackground(cornerRadius: 999, tint: tint ?? theme.accent, intensity: 0.75, animated: false, elevation: 0.5)
+                        SurfaceBackground(cornerRadius: 999, tint: tint ?? theme.accent, intensity: 0.75, animated: false, elevation: 0.35)
                     }
                 }
-                .clipShape(shape)
                 .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
                 .opacity(configuration.isPressed ? 0.9 : 1.0)
                 .animation(.spring(response: 0.26, dampingFraction: 0.72), value: configuration.isPressed)
@@ -179,7 +346,7 @@ struct GlowText: View {
     var color: Color = .white
     var glow: Color = .white
     var radius: CGFloat = 12
-    var font: Font = .system(.title3, design: .rounded, weight: .bold)
+    var font: Font = .system(.title3, weight: .bold)
 
     var body: some View {
         Text(text)

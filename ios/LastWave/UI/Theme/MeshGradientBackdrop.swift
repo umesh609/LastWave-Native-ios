@@ -273,7 +273,11 @@ struct CrossfadingMeshBackdrop: View {
     }
 }
 
-/// Full-screen app background: theme gradient, optional crossfading MeshGradient and corner glow.
+/// Full-screen app layer background: neutral iOS Settings-style grouped gradient
+/// (light gray → white in Light, dark gray → black in Dark, pure black in AMOLED).
+///
+/// Artwork-tinted blur and mesh gradients are reserved for the Now Playing stage
+/// (`NowPlayingBackdrop`) and never tint the app-level layers.
 struct AppBackdrop: View {
     var accentColors: [Color]? = nil
     var transitionKey: String = "app"
@@ -283,22 +287,92 @@ struct AppBackdrop: View {
     var body: some View {
         ZStack {
             theme.backgroundGradient
-            if let accentColors {
-                CrossfadingMeshBackdrop(colors: accentColors, transitionKey: transitionKey)
-                    .opacity(theme.isPureBlack ? 0.55 : 0.9)
-            } else {
-                MeshBackdropLayer(colors: theme.meshColors(alpha: 0.85))
-                    .opacity(theme.isPureBlack ? 0.35 : 0.75)
-            }
             if !theme.isPureBlack {
                 RadialGradient(
-                    colors: [theme.accent.opacity(theme.colorScheme == .light ? 0.10 : 0.18), .clear],
-                    center: .topLeading,
-                    startRadius: 10,
-                    endRadius: 520
+                    colors: [theme.accent.opacity(theme.colorScheme == .light ? 0.04 : 0.07), .clear],
+                    center: .topTrailing,
+                    startRadius: 8,
+                    endRadius: 440
                 )
             }
         }
         .ignoresSafeArea()
+    }
+}
+
+// MARK: - Apple Music-Style Now Playing Backdrop
+
+/// Full-bleed Now Playing stage backdrop: heavily blurred album artwork layered with the
+/// artwork-derived 3x3 `MeshGradient` and dark scrims for white-on-dark legibility.
+/// Crossfades whenever the playing track (and therefore the artwork + mesh palette) changes.
+struct NowPlayingBackdrop: View {
+    var artworkUrl: String?
+    var meshColors: [Color]
+    var transitionKey: String
+
+    @State private var artworkImage: UIImage?
+    @State private var loadedUrl: String?
+
+    var body: some View {
+        ZStack {
+            Color.black
+
+            if let artworkImage {
+                GeometryReader { proxy in
+                    Image(uiImage: artworkImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(1.4)
+                        .blur(radius: 70, opaque: true)
+                        .saturation(1.35)
+                        .opacity(0.72)
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+
+            CrossfadingMeshBackdrop(colors: meshColors, transitionKey: transitionKey)
+                .opacity(artworkImage == nil ? 1.0 : 0.56)
+
+            Color.black.opacity(0.22)
+
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.46), location: 0.0),
+                    .init(color: .black.opacity(0.12), location: 0.30),
+                    .init(color: .black.opacity(0.24), location: 0.64),
+                    .init(color: .black.opacity(0.76), location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+        .task(id: artworkUrl) { await loadArtwork() }
+    }
+
+    private func loadArtwork() async {
+        guard let raw = artworkUrl, !raw.isEmpty, let url = URL(string: raw) else {
+            withAnimation(.easeOut(duration: 0.3)) {
+                artworkImage = nil
+                loadedUrl = nil
+            }
+            return
+        }
+        if loadedUrl == raw, artworkImage != nil { return }
+        if let hit = ArtworkImageCache.shared.cached(url) {
+            withAnimation(.easeOut(duration: 0.35)) {
+                artworkImage = hit
+                loadedUrl = raw
+            }
+            return
+        }
+        let loaded = await ArtworkImageCache.shared.load(url)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.45)) {
+            artworkImage = loaded
+            loadedUrl = raw
+        }
     }
 }

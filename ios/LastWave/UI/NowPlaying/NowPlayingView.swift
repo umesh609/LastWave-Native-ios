@@ -3,12 +3,16 @@ import UIKit
 
 // MARK: - Full-Screen Now Playing View
 
+/// Apple Music-style full player: blurred artwork stage, artwork-derived mesh gradient,
+/// hero cover with accent glow, double-tap ±10s seek, rounded scrubber, circular accent
+/// transport button and a compact capsule deck (Lyrics / Studio / Queue).
 struct NowPlayingView: View {
     let namespace: Namespace.ID
 
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isScrubbing = false
     @State private var scrubPositionMs: Double = 0
@@ -18,6 +22,9 @@ struct NowPlayingView: View {
     @State private var showTagEditorSheet = false
     @State private var showShareCardSheet = false
     @State private var showListenTogetherSheet = false
+    @State private var seekFlashText: String?
+    @State private var seekFlashIsForward = true
+    @State private var seekFlashTask: Task<Void, Never>?
 
     private var playbackState: PlaybackState {
         appModel.playback.state
@@ -27,59 +34,49 @@ struct NowPlayingView: View {
         playbackState.currentTrack
     }
 
+    /// Accent tuned to stay readable on the dark Now Playing stage across all 19 palettes.
+    private var stageAccent: Color {
+        theme.readableAccent(against: Color(hex: 0x141416))
+    }
+
     var body: some View {
-        ZStack {
-            // Background Canvas / Mesh Gradient
-            backgroundLayer
+        GeometryReader { geo in
+            let isSplit = geo.size.width > geo.size.height && (layout.metrics.isTablet || geo.size.width >= 540)
+            let isCompactHeight = geo.size.height < 600
 
-            // Scrim overlay for legibility
-            Color.black.opacity(theme.colorScheme == .light ? 0.25 : 0.45)
-                .ignoresSafeArea()
+            ZStack {
+                stageBackground(isSplit: isSplit)
 
-            VStack(spacing: 0) {
-                topBar
-                    .padding(.top, 12)
-
-                ScrollView {
-                    VStack(spacing: max(16, 24 * layout.metrics.densityScale)) {
-                        // Badges Row (Hi-Res DAC, Music Haptics, Automix)
-                        badgesRow
-                            .padding(.top, 8)
-
-                        // Artwork Frame or Lyrics View
-                        if showLyrics {
-                            SurfaceCard(cornerRadius: 32, padding: 12) {
-                                LyricsView(isExpanded: true) {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                                        showLyrics = false
-                                    }
-                                }
-                            }
-                            .frame(height: layout.metrics.heroArtworkSize * 1.35)
-                        } else {
-                            artworkCard
-                        }
-
-                        // Track Information & Favorite Button
-                        trackInfoRow
-
-                        // Seek Slider & Timers
-                        seekBar
-
-                        // Transport Controls
-                        transportRow
-
-                        // Secondary Action Quick Bar
-                        secondaryActionsRow
-                    }
-                    .padding(.horizontal, layout.metrics.screenPadding)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: layout.metrics.maxContentWidth)
-                    .frame(maxWidth: .infinity)
+                if isSplit {
+                    splitLayout(size: geo.size, compact: isCompactHeight)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    portraitLayout(size: geo.size, compact: isCompactHeight)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .scrollIndicators(.hidden)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .foregroundStyle(.white)
+        .task(id: currentTrack?.id) {
+            guard let track = currentTrack else { return }
+            let fallback = theme.meshColors(alpha: 0.95)
+            await appModel.refreshArtworkColors(for: track, fallback: fallback)
+        }
+        .onDisappear {
+            seekFlashTask?.cancel()
+            seekFlashTask = nil
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 36)
+                .onEnded { value in
+                    guard value.translation.height > 110,
+                          abs(value.translation.width) < 90 else { return }
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                        appModel.isNowPlayingPresented = false
+                    }
+                }
+        )
         .sheet(isPresented: $showQueueSheet) {
             QueueSheet()
         }
@@ -103,57 +100,161 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Background Layer
+    // MARK: Stage Background
 
-    private var backgroundLayer: some View {
+    @ViewBuilder
+    private func stageBackground(isSplit: Bool) -> some View {
         ZStack {
-            // Mesh gradient derived from artwork or theme
-            CrossfadingMeshBackdrop(
-                colors: appModel.artworkMeshColors.isEmpty
-                    ? theme.meshColors(alpha: 0.9)
-                    : appModel.artworkMeshColors,
-                transitionKey: currentTrack?.id ?? "np"
-            )
-
-            // Canvas Muted Video Layer
             if appModel.playback.canvasState.isEnabled,
                let canvas = appModel.playback.canvasState.current {
                 CanvasVideoView(url: canvas.videoURL, isEnabled: true)
                     .ignoresSafeArea()
-                    .transition(.opacity)
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.56), location: 0.0),
+                        .init(color: .black.opacity(0.14), location: 0.30),
+                        .init(color: .black.opacity(0.22), location: 0.55),
+                        .init(color: .black.opacity(0.84), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+            } else {
+                NowPlayingBackdrop(
+                    artworkUrl: currentTrack?.artworkUrl,
+                    meshColors: appModel.artworkMeshColors.isEmpty
+                        ? theme.meshColors(alpha: 0.95)
+                        : appModel.artworkMeshColors,
+                    transitionKey: currentTrack?.id ?? "np"
+                )
+            }
+
+            // Split layouts darken the trailing half slightly so the controls stay legible.
+            if isSplit {
+                LinearGradient(
+                    colors: [.black.opacity(0.05), .black.opacity(0.34)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .ignoresSafeArea()
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: appModel.playback.canvasState.isEnabled)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: currentTrack?.id)
+    }
+
+    // MARK: Layouts
+
+    private func portraitLayout(size: CGSize, compact: Bool) -> some View {
+        let widthBound = max(140, size.width - (layout.metrics.screenPadding * 2 + 16))
+        let heightFraction: CGFloat = compact ? 0.33 : 0.40
+        let artMax = min(layout.metrics.heroArtworkSize * (compact ? 1.06 : 1.22), min(widthBound, size.height * heightFraction))
+        let accent = stageAccent
+
+        return VStack(spacing: compact ? 8 : 12) {
+            topBar
+
+            Group {
+                if showLyrics {
+                    lyricsStage(compact: compact)
+                } else {
+                    artworkStage(maxDimension: max(150, artMax))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: compact ? 8 : 12) {
+                trackInfoRow(compact: compact)
+                badgesRow
+                    .padding(.horizontal, layout.metrics.screenPadding)
+                progressBar(accent: accent)
+                    .padding(.horizontal, layout.metrics.screenPadding)
+                transportRow(compact: compact, accent: accent)
+                    .padding(.horizontal, max(layout.metrics.screenPadding - 6, 10))
+                bottomDeckBar(accent: accent)
+                    .padding(.horizontal, layout.metrics.screenPadding)
+            }
+            .frame(maxWidth: layout.metrics.isTablet ? 560 : .infinity)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, compact ? 6 : 12)
+    }
+
+    private func splitLayout(size: CGSize, compact: Bool) -> some View {
+        let leftWidth = min(max(240, size.width * (layout.metrics.isTablet ? 0.44 : 0.42)), layout.metrics.isTablet ? 460 : 360)
+        let artMax = max(140, min(layout.metrics.heroArtworkSize * 1.15, min(leftWidth - 24, size.height - 150)))
+        let accent = stageAccent
+
+        return VStack(spacing: compact ? 4 : 8) {
+            topBar
+
+            HStack(spacing: compact ? 18 : 28) {
+                VStack(spacing: 8) {
+                    if showLyrics {
+                        lyricsStage(compact: true)
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        artworkStage(maxDimension: artMax)
+                    }
+                }
+                .frame(width: leftWidth)
+                .frame(maxHeight: .infinity)
+
+                VStack(spacing: compact ? 8 : 12) {
+                    Spacer(minLength: 0)
+                    trackInfoRow(compact: compact)
+                    badgesRow
+                    progressBar(accent: accent)
+                    transportRow(compact: compact, accent: accent)
+                    bottomDeckBar(accent: accent)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: layout.metrics.isTablet ? 440 : 400, maxHeight: .infinity)
+            }
+            .padding(.horizontal, max(layout.metrics.screenPadding, 16))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, compact ? 6 : 12)
     }
 
     // MARK: Top Bar
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button {
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                     appModel.isNowPlayingPresented = false
                 }
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.12), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+                    .contentShape(Circle())
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
-            .accessibilityLabel("Dismiss Now Playing")
+            .pressScaleFeedback(scale: 0.90)
+            .accessibilityLabel("Collapse Now Playing")
 
-            Spacer()
+            Spacer(minLength: 4)
 
             VStack(spacing: 2) {
                 Text("PLAYING FROM")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(theme.secondaryText)
-                    .tracking(1.2)
-                Text(playbackState.queue.sourceLabel)
-                    .font(.system(.footnote, design: .rounded, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.white.opacity(0.72))
+                Text(playbackState.queue.sourceLabel.uppercased())
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
+            .frame(maxWidth: 220)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Menu {
                 Button {
@@ -197,230 +298,424 @@ struct NowPlayingView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.12), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+                    .contentShape(Circle())
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
+            .buttonStyle(.plain)
+            .accessibilityLabel("More Options")
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, max(layout.metrics.screenPadding, 14))
     }
 
-    // MARK: Badges Row
+    // MARK: Artwork Stage
 
-    private var badgesRow: some View {
-        HStack(spacing: 8) {
-            // Quality / Hi-Res DAC Badge
-            if let specs = playbackState.audioSpecs {
-                StatusBadge(
-                    text: specs.isHiRes ? "Hi-Res DAC (\(Int(specs.outputSampleRateHz / 1000))kHz)" : (specs.isLossless ? "Lossless FLAC" : specs.sourceName),
-                    symbol: specs.isHiRes ? "waveform.badge.magnifyingglass" : "bolt.horizontal.fill",
-                    tint: specs.isHiRes ? .yellow : theme.accent
-                )
-            } else if let quality = playbackState.playingQualityTier {
-                StatusBadge(
-                    text: quality.displayName,
-                    symbol: "sparkles",
-                    tint: theme.accent
-                )
+    private func artworkStage(maxDimension: CGFloat) -> some View {
+        let isPlaying = playbackState.isPlaying
+        let pulseScale: CGFloat = (isPlaying && !reduceMotion) ? 1.012 : 1.0
+
+        return ArtworkImage(
+            url: currentTrack?.artworkUrl,
+            cornerRadius: LastWaveRadius.artworkHero,
+            symbol: "music.note",
+            size: maxDimension
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: LastWaveRadius.artworkHero, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.85)
+        )
+        .shadow(color: .black.opacity(0.50), radius: 30, x: 0, y: 18)
+        .shadow(color: stageAccent.opacity(isPlaying ? 0.30 : 0.10), radius: 36, x: 0, y: 10)
+        .scaleEffect(pulseScale)
+        .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: isPlaying)
+        .matchedGeometryEffect(id: "playerArtwork", in: namespace)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, layout.metrics.screenPadding)
+        .contentShape(Rectangle())
+        .overlay { doubleTapSeekOverlay }
+        .overlay { seekFlashOverlay }
+        .gesture(artworkSwipeSkipGesture)
+    }
+
+    private func lyricsStage(compact: Bool) -> some View {
+        LyricsView(isExpanded: true) {
+            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                showLyrics = false
             }
+        }
+        .padding(compact ? 8 : 12)
+        .background(
+            RoundedRectangle(cornerRadius: LastWaveRadius.hero, style: .continuous)
+                .fill(theme.surface.opacity(0.96))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: LastWaveRadius.hero, style: .continuous)
+                .strokeBorder(theme.hairlineBorder, lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 22, x: 0, y: 12)
+        .padding(.horizontal, layout.metrics.screenPadding)
+    }
 
-            // Music Haptics Pulse Badge
-            if appModel.playback.hapticsEngine.state.config.enabled {
-                Button {
-                    appModel.playback.hapticsEngine.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        PlayingBarsView(
-                            isAnimating: playbackState.isPlaying && appModel.playback.hapticsEngine.state.isActive,
-                            color: theme.accent,
-                            barCount: 3
-                        )
-                        Text("Haptics")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .capsuleSurface(tint: theme.accent, intensity: 0.8)
+    private var doubleTapSeekOverlay: some View {
+        HStack(spacing: 0) {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { triggerDoubleTapSeek(deltaMs: -10_000) }
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { triggerDoubleTapSeek(deltaMs: 10_000) }
+        }
+    }
+
+    private var artworkSwipeSkipGesture: some Gesture {
+        DragGesture(minimumDistance: 34)
+            .onEnded { value in
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                if value.translation.width < -65 {
+                    Task { await appModel.playback.skipNext() }
+                } else if value.translation.width > 65 {
+                    Task { await appModel.playback.skipPrevious() }
                 }
-                .buttonStyle(.plain)
             }
+    }
 
-            // Canvas Video Indicator Badge
-            if appModel.playback.canvasState.current != nil {
-                Button {
-                    appModel.playback.canvasState.isEnabled.toggle()
-                } label: {
-                    StatusBadge(
-                        text: "Canvas",
-                        symbol: appModel.playback.canvasState.isEnabled ? "video.fill" : "video.slash",
-                        tint: appModel.playback.canvasState.isEnabled ? .green : .gray
-                    )
+    private func triggerDoubleTapSeek(deltaMs: Int64) {
+        let duration = playbackState.durationMs
+        let raw = playbackState.positionMs + deltaMs
+        let target = duration > 0 ? max(0, min(duration, raw)) : max(0, raw)
+        Task { @MainActor in
+            await appModel.playback.seek(toMs: target)
+        }
+        seekFlashIsForward = deltaMs >= 0
+        withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8)) {
+            seekFlashText = deltaMs >= 0 ? "+10s" : "-10s"
+        }
+        seekFlashTask?.cancel()
+        seekFlashTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                seekFlashText = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var seekFlashOverlay: some View {
+        if let text = seekFlashText {
+            HStack {
+                if seekFlashIsForward { Spacer() }
+                VStack(spacing: 4) {
+                    Image(systemName: seekFlashIsForward ? "goforward.10" : "gobackward.10")
+                        .font(.title2.weight(.bold))
+                    Text(text)
+                        .font(.caption.weight(.bold).monospacedDigit())
                 }
-                .buttonStyle(.plain)
-            }
-
-            // Automix Telemetry Badge
-            if playbackState.automixTelemetry.isBlending {
-                StatusBadge(
-                    text: "Automix · \(playbackState.automixTelemetry.phaseLabel)",
-                    symbol: "arrow.triangle.2.circlepath",
-                    tint: .purple
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
                 )
+                .padding(.horizontal, 36)
+                if !seekFlashIsForward { Spacer() }
             }
+            .allowsHitTesting(false)
+            .transition(.opacity.combined(with: .scale(scale: 0.88)))
         }
     }
 
-    // MARK: Artwork Card
+    // MARK: Track Info & Badges
 
-    private var artworkCard: some View {
-        ZStack {
-            ArtworkImage(
-                url: currentTrack?.artworkUrl,
-                cornerRadius: layout.metrics.cardCornerRadius,
-                symbol: "music.note",
-                size: nil
-            )
-            .aspectRatio(1.0, contentMode: .fit)
-            .frame(maxWidth: layout.metrics.heroArtworkSize * 1.15)
-            .matchedGeometryEffect(id: "playerArtwork", in: namespace)
-            .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 14)
-
-        }
-        .padding(.vertical, 8)
-    }
-
-    // MARK: Track Info Row
-
-    private var trackInfoRow: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+    private func trackInfoRow(compact: Bool) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(currentTrack?.title ?? "Not Playing")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(theme.primaryText)
+                    .font(compact ? .title3.weight(.bold) : .title2.weight(.bold))
+                    .foregroundStyle(.white)
                     .lineLimit(2)
-
-                Text(currentTrack?.artist ?? "Select a track to start playback")
-                    .font(.system(.subheadline, design: .rounded, weight: .medium))
-                    .foregroundStyle(theme.secondaryText)
+                    .minimumScaleFactor(0.82)
+                Text(currentTrack?.artist ?? "Pick a song to start listening")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.78))
                     .lineLimit(1)
             }
-
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if let track = currentTrack {
+                let isFavorite = appModel.isFavorite(trackId: track.id)
                 Button {
                     Task { await appModel.toggleFavorite(for: track) }
                 } label: {
-                    Image(systemName: appModel.isFavorite(trackId: track.id) ? "heart.fill" : "heart")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(appModel.isFavorite(trackId: track.id) ? Color.red : theme.primaryText)
+                    Image(systemName: isFavorite ? "heart.fill" : "heart")
+                        .font(.title2)
+                        .foregroundStyle(isFavorite ? stageAccent : .white)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(SurfaceIconButtonStyle(size: 48, tint: appModel.isFavorite(trackId: track.id) ? .red : theme.accent))
-                .accessibilityLabel(appModel.isFavorite(trackId: track.id) ? "Remove from Favorites" : "Add to Favorites")
+                .pressScaleFeedback(scale: 0.88)
+                .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
             }
         }
+        .padding(.horizontal, layout.metrics.screenPadding)
     }
 
-    // MARK: Seek Bar
-
-    private var seekBar: some View {
-        let duration = Double(playbackState.durationMs)
-        let currentPos = isScrubbing ? scrubPositionMs : Double(playbackState.positionMs)
-
-        return VStack(spacing: 6) {
-            Slider(
-                value: Binding(
-                    get: { currentPos },
-                    set: { newValue in
-                        isScrubbing = true
-                        scrubPositionMs = newValue
-                    }
-                ),
-                in: 0...max(duration, 1),
-                onEditingChanged: { editing in
-                    if !editing {
-                        Task { @MainActor in
-                            await appModel.playback.seek(toMs: Int64(scrubPositionMs))
-                            isScrubbing = false
-                        }
-                    }
+    private var badgesRow: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                if let specs = playbackState.audioSpecs {
+                    let label = specs.isHiRes
+                        ? "Hi-Res DAC (\(Int(specs.outputSampleRateHz / 1000))kHz)"
+                        : (specs.isLossless ? "Lossless FLAC" : specs.sourceName)
+                    stageCapsuleLabel(
+                        label,
+                        symbol: specs.isHiRes ? "waveform.badge.magnifyingglass" : "bolt.horizontal.fill",
+                        isActive: specs.isHiRes || specs.isLossless
+                    )
+                } else if let quality = playbackState.playingQualityTier {
+                    stageCapsuleLabel(quality.displayName, symbol: "sparkles", isActive: true)
                 }
-            )
-            .tint(theme.accent)
+
+                if appModel.playback.hapticsEngine.state.config.enabled {
+                    Button {
+                        appModel.playback.hapticsEngine.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            PlayingBarsView(
+                                isAnimating: playbackState.isPlaying && appModel.playback.hapticsEngine.state.isActive,
+                                color: stageAccent,
+                                barCount: 3
+                            )
+                            Text("Haptics")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundStyle(stageAccent)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(stageAccent.opacity(0.22), in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).strokeBorder(stageAccent.opacity(0.26), lineWidth: 0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Music Haptics")
+                }
+
+                if appModel.playback.canvasState.current != nil {
+                    Button {
+                        appModel.playback.canvasState.isEnabled.toggle()
+                    } label: {
+                        stageCapsuleLabel(
+                            "Canvas",
+                            symbol: appModel.playback.canvasState.isEnabled ? "play.rectangle.fill" : "play.rectangle",
+                            isActive: appModel.playback.canvasState.isEnabled
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Canvas Video")
+                    .accessibilityValue(appModel.playback.canvasState.isEnabled ? "On" : "Off")
+                }
+
+                if playbackState.automixTelemetry.isBlending {
+                    stageCapsuleLabel(
+                        "Automix · \(playbackState.automixTelemetry.phaseLabel)",
+                        symbol: "arrow.triangle.2.circlepath",
+                        isActive: true
+                    )
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func stageCapsuleLabel(_ title: String, symbol: String, isActive: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+            Text(title)
+                .font(.system(size: 10, weight: .bold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(isActive ? stageAccent : .white)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background((isActive ? stageAccent : Color.white).opacity(isActive ? 0.22 : 0.12), in: Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder((isActive ? stageAccent : Color.white).opacity(0.24), lineWidth: 0.7)
+        )
+    }
+
+    // MARK: Progress Bar
+
+    private func progressBar(accent: Color) -> some View {
+        let duration = max(playbackState.durationMs, 1)
+        let current = isScrubbing ? scrubPositionMs : Double(max(playbackState.positionMs, 0))
+        let fraction = min(max(current / Double(duration), 0), 1)
+        let elapsed = Int64(max(0, current))
+        let remaining = max(0, playbackState.durationMs - elapsed)
+
+        return VStack(spacing: 4) {
+            GeometryReader { proxy in
+                let width = max(proxy.size.width, 1)
+                let thumbDiameter: CGFloat = isScrubbing ? 16 : 11
+                let filledWidth = width * CGFloat(fraction)
+                let thumbX = max(0, min(width - thumbDiameter, filledWidth - thumbDiameter / 2))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.22))
+                        .frame(height: 5)
+                    Capsule()
+                        .fill(LinearGradient(colors: [accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(fraction > 0 ? 5 : 0, filledWidth), height: 5)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: thumbDiameter, height: thumbDiameter)
+                        .shadow(color: .black.opacity(0.35), radius: 4, x: 0, y: 1)
+                        .offset(x: thumbX)
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            isScrubbing = true
+                            let f = min(max(value.location.x / width, 0), 1)
+                            scrubPositionMs = Double(playbackState.durationMs) * Double(f)
+                        }
+                        .onEnded { value in
+                            let f = min(max(value.location.x / width, 0), 1)
+                            let target = Int64(Double(playbackState.durationMs) * Double(f))
+                            scrubPositionMs = Double(target)
+                            Task { @MainActor in
+                                await appModel.playback.seek(toMs: target)
+                                isScrubbing = false
+                            }
+                        }
+                )
+            }
+            .frame(height: 28)
+            .accessibilityElement()
+            .accessibilityLabel("Playback position")
+            .accessibilityValue("\(formatTime(elapsed)) of \(formatTime(playbackState.durationMs))")
+            .accessibilityAdjustableAction { direction in
+                let delta: Int64
+                switch direction {
+                case .increment: delta = 10_000
+                case .decrement: delta = -10_000
+                @unknown default: delta = 0
+                }
+                let raw = playbackState.positionMs + delta
+                let target = playbackState.durationMs > 0
+                    ? max(0, min(playbackState.durationMs, raw))
+                    : max(0, raw)
+                Task { @MainActor in
+                    await appModel.playback.seek(toMs: target)
+                }
+            }
 
             HStack {
-                Text(formatTime(Int64(currentPos)))
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(theme.secondaryText)
+                Text(formatTime(elapsed))
                 Spacer()
-                Text("-\(formatTime(max(0, Int64(duration - currentPos))))")
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(theme.secondaryText)
+                Text(playbackState.durationMs > 0 ? "-\(formatTime(remaining))" : "--:--")
             }
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.72))
         }
     }
 
     // MARK: Transport Controls
 
-    private var transportRow: some View {
-        HStack(spacing: 20) {
-            // Shuffle
+    private func transportRow(compact: Bool, accent: Color) -> some View {
+        let playSize: CGFloat = compact ? 58 : 72
+        let playGlyph: CGFloat = compact ? 24 : 30
+
+        return HStack(spacing: 0) {
             Button {
                 appModel.playback.toggleShuffle()
             } label: {
                 Image(systemName: playbackState.queue.shuffleEnabled ? "shuffle.circle.fill" : "shuffle")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(playbackState.queue.shuffleEnabled ? theme.accent : theme.secondaryText)
+                    .font(.title3)
+                    .foregroundStyle(playbackState.queue.shuffleEnabled ? accent : .white.opacity(0.76))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .pressScaleFeedback(scale: 0.90)
+            .accessibilityLabel("Shuffle")
+            .accessibilityValue(playbackState.queue.shuffleEnabled ? "On" : "Off")
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            // Skip Previous
             Button {
                 Task { await appModel.playback.skipPrevious() }
             } label: {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(compact ? .title2 : .title)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 52, tint: theme.accent))
+            .pressScaleFeedback(scale: 0.88)
+            .accessibilityLabel("Previous Track")
 
-            // Play / Pause Circle
+            Spacer(minLength: 4)
+
             Button {
                 Task { await appModel.playback.togglePlayPause() }
             } label: {
-                ZStack {
+                Group {
                     if playbackState.isBuffering {
                         ProgressView()
-                            .tint(.white)
+                            .tint(accent.contrastingForeground)
+                            .scaleEffect(compact ? 1.05 : 1.2)
                     } else {
                         Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: playGlyph, weight: .bold))
+                            .foregroundStyle(accent.contrastingForeground)
                             .offset(x: playbackState.isPlaying ? 0 : 2)
                     }
                 }
+                .frame(width: playSize, height: playSize)
+                .background(accent, in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
+                .shadow(color: accent.opacity(0.42), radius: 18, x: 0, y: 6)
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 72, tint: theme.accent))
+            .pressScaleFeedback(scale: 0.92)
+            .accessibilityLabel(playbackState.isPlaying ? "Pause" : "Play")
 
-            // Skip Next
+            Spacer(minLength: 4)
+
             Button {
                 Task { await appModel.playback.skipNext() }
             } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(compact ? .title2 : .title)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 52, tint: theme.accent))
+            .pressScaleFeedback(scale: 0.88)
+            .accessibilityLabel("Next Track")
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            // Repeat Cycle
             Button {
                 appModel.playback.cycleRepeatMode()
             } label: {
                 Image(systemName: repeatIcon)
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(playbackState.queue.repeatMode != .off ? theme.accent : theme.secondaryText)
+                    .font(.title3)
+                    .foregroundStyle(playbackState.queue.repeatMode != .off ? accent : .white.opacity(0.76))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .pressScaleFeedback(scale: 0.90)
+            .accessibilityLabel("Repeat")
+            .accessibilityValue(playbackState.queue.repeatMode == .off ? "Off" : (playbackState.queue.repeatMode == .all ? "All" : "One"))
         }
-        .padding(.vertical, 8)
     }
 
     private var repeatIcon: String {
@@ -431,37 +726,69 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Secondary Actions Row
+    // MARK: Bottom Deck Bar
 
-    private var secondaryActionsRow: some View {
-        HStack(spacing: 14) {
-            // Lyrics Toggle
+    private func bottomDeckBar(accent: Color) -> some View {
+        let queueCount = playbackState.queue.items.count
+        return HStack(spacing: 10) {
             Button {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                     showLyrics.toggle()
                 }
             } label: {
-                Label("Lyrics", systemImage: "quote.bubble.fill")
+                deckLabel("Lyrics", symbol: showLyrics ? "quote.bubble.fill" : "quote.bubble", isActive: showLyrics, accent: accent)
             }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: showLyrics ? theme.accent : nil, prominent: showLyrics))
+            .pressScaleFeedback(scale: 0.94)
+            .accessibilityLabel("Synced Lyrics")
+            .accessibilityValue(showLyrics ? "Shown" : "Hidden")
 
-            // Queue
-            Button {
-                showQueueSheet = true
-            } label: {
-                Label("Queue", systemImage: "list.bullet")
-            }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
-
-            // Studio / EQ
             Button {
                 showEqualizerSheet = true
             } label: {
-                Label("Studio", systemImage: "slider.horizontal.3")
+                deckLabel("Studio", symbol: "slider.vertical.3", isActive: false, accent: accent)
             }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+            .pressScaleFeedback(scale: 0.94)
+            .accessibilityLabel("Audio Studio")
+
+            Button {
+                showQueueSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "list.bullet")
+                    Text(queueCount > 1 ? "Queue · \(queueCount)" : "Queue")
+                        .monospacedDigit()
+                }
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.88)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Color.white.opacity(0.12), in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+                .contentShape(Capsule(style: .continuous))
+            }
+            .pressScaleFeedback(scale: 0.94)
+            .accessibilityLabel("Playback Queue")
+            .accessibilityValue("\(queueCount) tracks")
         }
+        .frame(maxWidth: .infinity)
     }
+
+    private func deckLabel(_ title: String, symbol: String, isActive: Bool, accent: Color) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.88)
+            .foregroundStyle(isActive ? accent : .white)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background((isActive ? accent : Color.white).opacity(isActive ? 0.24 : 0.12), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).strokeBorder((isActive ? accent : Color.white).opacity(0.22), lineWidth: 0.7))
+            .contentShape(Capsule(style: .continuous))
+    }
+
+    // MARK: Helpers
 
     private func formatTime(_ ms: Int64) -> String {
         let totalSeconds = max(0, ms / 1000)
@@ -575,11 +902,11 @@ struct ShareLyricCardSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Select Lyric Quote")
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                     Spacer()
                     Text("\(selectedLineIndex + 1) of \(lines.count)")
-                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .font(.system(.caption, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                 }
 
@@ -593,7 +920,7 @@ struct ShareLyricCardSheet: View {
                     .disabled(selectedLineIndex <= 0)
 
                     Text(selectedLineText)
-                        .font(.system(.body, design: .rounded, weight: .bold))
+                        .font(.system(.body, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
@@ -615,7 +942,7 @@ struct ShareLyricCardSheet: View {
         SurfaceCard(cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Color Palette")
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundStyle(theme.primaryText)
 
                 ScrollView(.horizontal) {
@@ -691,11 +1018,11 @@ private struct LyricQuoteCardView: View {
                         .font(.system(size: 36))
                         .foregroundStyle(.white)
                     Text("LastWave")
-                        .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        .font(.system(size: 32, weight: .heavy))
                         .foregroundStyle(.white)
                     Spacer()
                     Text("Lossless Hi-Fi")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
@@ -710,14 +1037,14 @@ private struct LyricQuoteCardView: View {
                         .foregroundStyle(.white.opacity(0.6))
 
                     Text(line.text)
-                        .font(.system(size: 52, weight: .heavy, design: .rounded))
+                        .font(.system(size: 52, weight: .heavy))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.3), radius: 12)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if showTranslation, let sub = line.translatedText ?? line.romanizedText, !sub.isEmpty {
                         Text(sub)
-                            .font(.system(size: 32, weight: .medium, design: .rounded))
+                            .font(.system(size: 32, weight: .medium))
                             .foregroundStyle(.white.opacity(0.85))
                             .italic()
                     }
@@ -728,11 +1055,11 @@ private struct LyricQuoteCardView: View {
                 HStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(track.title)
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
+                            .font(.system(size: 32, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(track.artist)
-                            .font(.system(size: 24, weight: .semibold, design: .rounded))
+                            .font(.system(size: 24, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.8))
                             .lineLimit(1)
                     }

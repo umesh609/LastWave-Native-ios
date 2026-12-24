@@ -6,6 +6,7 @@ struct HomeView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.lastWaveBottomClearance) private var bottomClearance
 
     var body: some View {
         let metrics = layout.metrics
@@ -56,7 +57,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, metrics.screenPadding)
             .padding(.top, 6)
-            .padding(.bottom, metrics.miniPlayerHeight + 124)
+            .padding(.bottom, bottomClearance + 12)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -86,11 +87,11 @@ struct HomeView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(greeting)
-                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
                     .foregroundStyle(theme.accent)
                     .textCase(.uppercase)
                 Text("LastWave")
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .font(.system(size: 30, weight: .heavy))
                     .foregroundStyle(theme.primaryText)
             }
             Spacer(minLength: 8)
@@ -155,21 +156,21 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(state.isPlaying ? "NOW PLAYING" : (state.isBuffering ? "BUFFERING" : "PAUSED"))
-                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .font(.system(size: 10, weight: .heavy))
                             .foregroundStyle(theme.accent)
                         if let badge = state.playingQualityTier?.displayName {
                             Text("· \(shortQuality(badge))")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(theme.secondaryText)
                                 .lineLimit(1)
                         }
                     }
                     Text(track.title)
-                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .font(.system(.title3, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)
                     Text(track.artist)
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
+                        .font(.system(.subheadline, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .lineLimit(1)
                     Spacer(minLength: 2)
@@ -237,7 +238,7 @@ struct HomeView: View {
                     Spacer()
                     Text(state.durationMs > 0 ? formatTime(state.durationMs) : "--:--")
                 }
-                .font(.system(.caption2, design: .rounded, weight: .semibold))
+                .font(.system(.caption2, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
             }
         }
@@ -256,10 +257,10 @@ struct HomeView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Lossless Hi-Fi")
-                        .font(.system(.title2, design: .rounded, weight: .heavy))
+                        .font(.system(.title2, weight: .heavy))
                         .foregroundStyle(theme.primaryText)
                     Text("Lossless FLAC up to 24-bit / 192 kHz, Canvas visuals, live haptics and synced lyrics.")
-                        .font(.system(.footnote, design: .rounded, weight: .medium))
+                        .font(.system(.footnote, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -393,13 +394,13 @@ struct HomeView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(section.title)
-                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .font(.system(.subheadline, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("\(section.items.count) tracks")
-                        .font(.system(.caption2, design: .rounded, weight: .medium))
+                        .font(.system(.caption2, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
                 }
             }
@@ -451,13 +452,13 @@ struct HomeView: View {
                         .foregroundStyle(.white.opacity(0.92))
                     Spacer(minLength: 0)
                     Text(mood.title)
-                        .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                        .font(.system(.subheadline, weight: .heavy))
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("\(mood.items.count) songs")
-                        .font(.system(.caption2, design: .rounded, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.82))
                 }
                 .padding(14)
@@ -553,20 +554,20 @@ struct TrackRow: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .font(.system(.subheadline, weight: .semibold))
                             .foregroundStyle(isCurrent ? theme.accent : theme.primaryText)
                             .lineLimit(1)
                         HStack(spacing: 4) {
                             if track.isExplicit {
                                 Text("E")
-                                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                                    .font(.system(size: 8, weight: .heavy))
                                     .foregroundStyle(theme.secondaryText)
                                     .padding(.horizontal, 3)
                                     .padding(.vertical, 1)
                                     .background(RoundedRectangle(cornerRadius: 3).fill(theme.surfaceTint))
                             }
                             Text(track.artist)
-                                .font(.system(.caption, design: .rounded, weight: .medium))
+                                .font(.system(.caption, weight: .medium))
                                 .foregroundStyle(theme.secondaryText)
                                 .lineLimit(1)
                         }
@@ -574,11 +575,11 @@ struct TrackRow: View {
                     Spacer(minLength: 6)
                     if let trailingText {
                         Text(trailingText)
-                            .font(.system(.caption2, design: .rounded, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                             .foregroundStyle(theme.secondaryText)
                     } else if let duration = track.durationMs, duration > 0 {
                         Text(formatTime(duration))
-                            .font(.system(.caption2, design: .rounded, weight: .semibold))
+                            .font(.system(.caption2, weight: .semibold))
                             .foregroundStyle(theme.secondaryText)
                     }
                 }
@@ -613,10 +614,10 @@ struct TrackRow: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(isCurrent ? theme.accent.opacity(0.14) : (theme.mode == .light ? Color.white.opacity(0.42) : Color.white.opacity(0.055)))
+                .fill(isCurrent ? theme.accent.opacity(0.14) : theme.surface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(isCurrent ? theme.accent.opacity(0.4) : theme.hairline, lineWidth: 0.7)
+                        .strokeBorder(isCurrent ? theme.accent.opacity(0.4) : theme.hairlineBorder, lineWidth: 0.7)
                 )
         )
     }

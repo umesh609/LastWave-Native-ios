@@ -2,6 +2,8 @@ import SwiftUI
 
 // MARK: - Settings View
 
+/// iOS Settings-style grouped preferences: neutral grouped canvas, inset rounded cells,
+/// coloured glyph tiles and a prominent Remote Desktop + playback-sync entry point.
 struct SettingsView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
@@ -21,23 +23,13 @@ struct SettingsView: View {
             title: "Settings",
             subtitle: "Appearance, Audio Studio, Connections & Display"
         ) {
-            VStack(spacing: 20) {
-                // Appearance Section
+            VStack(spacing: 22) {
                 appearanceSection
-
-                // Display & Onboarding Section
                 displaySection
-
-                // Audio Studio & Addons Section
-                audioStudioSection
-
-                // Account Connections & Remote Desktop Section
+                remoteDesktopSection
                 connectionsSection
-
-                // Storage & Diagnostics Section
+                audioStudioSection
                 storageSection
-
-                // About Section
                 aboutSection
             }
             .padding(.bottom, 32)
@@ -74,341 +66,483 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Appearance Section
+    // MARK: Grouped Section Chrome
+
+    private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.secondaryText)
+                .padding(.horizontal, 16)
+            VStack(alignment: .leading, spacing: 12) {
+                content()
+            }
+            .padding(16)
+            .cardSurface(cornerRadius: 24)
+        }
+    }
+
+    private func settingsRow(
+        symbol: String,
+        tint: Color,
+        title: String,
+        subtitle: String? = nil,
+        trailing: String? = nil,
+        showChevron: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let trailing {
+                    Text(trailing)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                }
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.secondaryText.opacity(0.55))
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rowDivider() -> some View {
+        Divider().overlay(theme.hairlineBorder)
+    }
+
+    // MARK: Appearance
 
     private var appearanceSection: some View {
-        SurfaceCard(cornerRadius: 26, padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Theme & Palettes", systemImage: "paintbrush.fill")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-
-                // Theme Mode Selector
-                HStack(spacing: 10) {
-                    ForEach(ThemeMode.allCases) { mode in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                theme.mode = mode
-                            }
-                        } label: {
-                            VStack(spacing: 6) {
-                                Image(systemName: mode.symbol)
-                                    .font(.system(size: 16, weight: .semibold))
-                                Text(mode.label)
-                                    .font(.system(.caption, design: .rounded, weight: .bold))
-                            }
-                            .foregroundStyle(theme.mode == mode ? .white : theme.primaryText)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(theme.mode == mode
-                                          ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                          : AnyShapeStyle(Color.white.opacity(theme.colorScheme == .light ? 0.5 : 0.07)))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                            .strokeBorder(theme.mode == mode ? Color.white.opacity(0.3) : theme.hairline, lineWidth: 0.7)
-                                    )
-                            }
+        settingsSection("Appearance") {
+            // Theme Mode Selector
+            HStack(spacing: 10) {
+                ForEach(ThemeMode.allCases) { mode in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            theme.mode = mode
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Divider().overlay(theme.hairline)
-
-                // 19 Palettes Swatch Grid
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("19 Color Palettes (\(theme.palette.name))")
-                        .font(.system(.caption, design: .rounded, weight: .bold))
-                        .foregroundStyle(theme.secondaryText)
-
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 10) {
-                            ForEach(LastWavePalette.allCases) { palette in
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        theme.palette = palette
-                                    }
-                                } label: {
-                                    Circle()
-                                        .fill(LinearGradient(colors: palette.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(width: 36, height: 36)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(Color.white.opacity(theme.palette == palette ? 0.95 : 0.2), lineWidth: theme.palette == palette ? 2.5 : 1)
-                                        )
-                                        .scaleEffect(theme.palette == palette ? 1.1 : 1.0)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: mode.symbol)
+                                .font(.system(size: 16, weight: .semibold))
+                            Text(mode.label)
+                                .font(.caption.weight(.bold))
                         }
-                        .padding(.vertical, 4)
+                        .foregroundStyle(theme.mode == mode ? theme.accent.contrastingForeground : theme.primaryText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(theme.mode == mode
+                                      ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                      : AnyShapeStyle(theme.subtleFill))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(theme.mode == mode ? Color.white.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.7)
+                                )
+                        }
                     }
-                    .scrollIndicators(.hidden)
+                    .buttonStyle(.plain)
                 }
-
-                Divider().overlay(theme.hairline)
-
-                // Backdrop Controls
-                ToggleRow(
-                    title: "Animated Backdrops",
-                    subtitle: "Crossfading MeshGradient colors",
-                    systemImage: "sparkles",
-                    tint: theme.accent,
-                    isOn: Binding(
-                        get: { theme.animatedBackdrop },
-                        set: { theme.animatedBackdrop = $0 }
-                    )
-                )
             }
+
+            rowDivider()
+
+            // 19 Palettes Swatch Grid
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Color Palette · \(theme.palette.name)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(LastWavePalette.allCases) { palette in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    theme.palette = palette
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(LinearGradient(colors: palette.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 36, height: 36)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(theme.palette == palette ? 0.95 : 0.2), lineWidth: theme.palette == palette ? 2.5 : 1)
+                                    )
+                                    .scaleEffect(theme.palette == palette ? 1.1 : 1.0)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(palette.name)
+                            .accessibilityAddTraits(theme.palette == palette ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .scrollIndicators(.hidden)
+            }
+
+            rowDivider()
+
+            ToggleRow(
+                title: "Animated Backdrops",
+                subtitle: "Crossfade artwork colors on the Now Playing stage",
+                systemImage: "sparkles",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { theme.animatedBackdrop },
+                    set: { theme.animatedBackdrop = $0 }
+                )
+            )
         }
     }
 
-    // MARK: Display & Onboarding Section
+    // MARK: Display & Onboarding
 
     private var displaySection: some View {
-        SurfaceCard(cornerRadius: 26, padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Display & Device Geometry", systemImage: "iphone.gen3")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(layout.devicePreset.title)
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
-                            .foregroundStyle(theme.primaryText)
-                        Text("\(layout.aspectPreset.label) aspect ratio · \(layout.density.label) density")
-                            .font(.system(.caption, design: .rounded))
-                            .foregroundStyle(theme.secondaryText)
-                    }
-
-                    Spacer()
-
-                    StatusBadge(
-                        text: layout.effectiveBucket.rawValue.capitalized,
-                        symbol: "rectangle.inset.filled",
-                        tint: theme.accent
-                    )
+        settingsSection("Display & Device Geometry") {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(layout.devicePreset.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Text("\(layout.aspectPreset.label) aspect ratio · \(layout.density.label) density")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
                 }
-
-                HStack(spacing: 12) {
-                    Button {
-                        showOnboardingSheet = true
-                    } label: {
-                        Label("Change Device & Display", systemImage: "slider.horizontal.below.rectangle")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
-
-                    Button {
-                        devicePrefs.resetOnboarding()
-                        appModel.showToast("First-launch onboarding reset")
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(SurfaceIconButtonStyle(size: 42, tint: theme.accent))
-                    .accessibilityLabel("Reset Onboarding Flow")
-                }
+                Spacer()
+                StatusBadge(
+                    text: layout.effectiveBucket.rawValue.capitalized,
+                    symbol: "rectangle.inset.filled",
+                    tint: theme.accent
+                )
             }
+
+            rowDivider()
+
+            settingsRow(
+                symbol: "slider.horizontal.below.rectangle",
+                tint: theme.accent,
+                title: "Change Device & Display",
+                subtitle: "Re-run onboarding for device, ratio and density",
+                action: { showOnboardingSheet = true }
+            )
+
+            rowDivider()
+
+            settingsRow(
+                symbol: "arrow.counterclockwise",
+                tint: .orange,
+                title: "Reset Onboarding Flow",
+                subtitle: "Show the first-launch walkthrough again",
+                showChevron: false,
+                action: {
+                    devicePrefs.resetOnboarding()
+                    appModel.showToast("First-launch onboarding reset")
+                }
+            )
         }
     }
 
-    // MARK: Audio Studio Section
+    // MARK: Remote Desktop & Playback Sync
 
-    private var audioStudioSection: some View {
-        SurfaceCard(cornerRadius: 26, padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Audio Studio & Addons", systemImage: "waveform.path.ecg")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-
-                // Quality Preferred Menu
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Preferred Audio Quality")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
-                            .foregroundStyle(theme.primaryText)
-                        Text(appModel.playback.preferredQuality.displayName)
-                            .font(.system(.caption, design: .rounded))
-                            .foregroundStyle(theme.secondaryText)
-                    }
-                    Spacer()
-
-                    Menu {
-                        ForEach(AudioQualityTier.allCases.reversed(), id: \.self) { tier in
-                            Button(tier.displayName) {
-                                appModel.setPreferredQuality(tier)
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(appModel.playback.preferredQuality.displayName.components(separatedBy: " ").first ?? "Max")
-                                .font(.system(.caption, design: .rounded, weight: .bold))
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                    }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
-                }
-
-                Button {
-                    showEqualizerSheet = true
-                } label: {
-                    Label("Open Studio (15-Band EQ · AutoEQ · DSP)", systemImage: "slider.horizontal.3")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
-
-                Divider().overlay(theme.hairline)
-
-                // Quick Audio Toggles
-                ToggleRow(
-                    title: "Hi-Res DAC Output",
-                    subtitle: "Direct Bit-Perfect processing for external DACs",
-                    systemImage: "waveform.badge.magnifyingglass",
-                    tint: theme.accent,
-                    isOn: Binding(
-                        get: { appModel.playback.audioEngine.effects.hiResDacEnabled },
-                        set: { enabled in appModel.updateEffects { $0.hiResDacEnabled = enabled } }
-                    )
-                )
-
-                ToggleRow(
-                    title: "Canvas Video Backgrounds",
-                    subtitle: "Spotify & Apple Music looping visuals",
-                    systemImage: "video.fill",
-                    tint: theme.accent,
-                    isOn: Binding(
-                        get: { appModel.playback.canvasState.isEnabled },
-                        set: { appModel.playback.canvasState.isEnabled = $0 }
-                    )
-                )
-
-                ToggleRow(
-                    title: "Music Haptics",
-                    subtitle: "Taptic Engine pulse sync",
-                    systemImage: "waveform.path.ecg",
-                    tint: theme.accent,
-                    isOn: Binding(
-                        get: { appModel.playback.hapticsEngine.state.config.enabled },
-                        set: { enabled in
-                            var config = appModel.playback.hapticsEngine.state.config
-                            config.enabled = enabled
-                            appModel.playback.hapticsEngine.updateConfig(config)
-                        }
-                    )
-                )
-            }
+    private var remoteDesktopState: (label: String, tint: Color) {
+        let remote = RemoteDesktopManager.shared
+        if remote.isOnline && remote.isPaired {
+            return ("Connected", .green)
         }
+        if remote.isPairing || remote.isSearching {
+            return ("Connecting…", .orange)
+        }
+        if remote.isPaired {
+            return ("Offline", .orange)
+        }
+        return ("Not paired", theme.secondaryText)
     }
 
-    // MARK: Connections & Remote Desktop Section
-
-    private var connectionsSection: some View {
-        SurfaceCard(cornerRadius: 26, padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Connections & Remote Control", systemImage: "person.2.wave.2")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-
+    private var remoteDesktopSection: some View {
+        let state = remoteDesktopState
+        return settingsSection("Remote Desktop") {
+            Button {
+                showRemoteDesktopSheet = true
+            } label: {
                 HStack(spacing: 12) {
-                    Button {
-                        showAccountsSheet = true
-                    } label: {
-                        Label("Accounts & Sync", systemImage: "person.crop.circle.badge.plus")
-                            .frame(maxWidth: .infinity)
+                    Image(systemName: "desktopcomputer")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remote Desktop")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.primaryText)
+                        Text("Pair LastWave Desktop, control playback and sync the queue over LAN")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
-
-                    Button {
-                        showAddonsSheet = true
-                    } label: {
-                        Label("Addons", systemImage: "puzzlepiece.fill")
-                            .frame(maxWidth: .infinity)
+                    Spacer(minLength: 8)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(state.tint)
+                            .frame(width: 7, height: 7)
+                        Text(state.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(state.tint)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.secondaryText.opacity(0.55))
                 }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remote Desktop, \(state.label)")
+            .accessibilityHint("Opens pairing, remote control and playback sync")
 
-                HStack(spacing: 12) {
-                    Button {
-                        showListenTogetherSheet = true
-                    } label: {
-                        Label("Listen Together", systemImage: "person.2.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+            rowDivider()
 
-                    Button {
-                        showRemoteDesktopSheet = true
-                    } label: {
-                        Label("Remote Desktop", systemImage: "desktopcomputer")
-                            .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("When both devices have music loaded")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                FlowLayout(spacing: 8) {
+                    ForEach(DesktopPlaybackSyncMode.allCases) { mode in
+                        ChoiceChip(
+                            title: mode.title,
+                            systemImage: mode.symbol,
+                            isSelected: syncCoordinator.mode == mode,
+                            tint: theme.accent
+                        ) {
+                            syncCoordinator.setMode(mode)
+                        }
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 }
-
-                Text("Desktop playback sync: \(syncCoordinator.mode.title) — \(syncCoordinator.mode.detail)")
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                Text(syncCoordinator.mode.detail)
+                    .font(.caption)
                     .foregroundStyle(theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            rowDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Preferred playback output")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                FlowLayout(spacing: 8) {
+                    ForEach(DesktopPlaybackOutput.allCases) { output in
+                        ChoiceChip(
+                            title: output.title,
+                            systemImage: output.symbol,
+                            isSelected: syncCoordinator.preferredOutput == output,
+                            tint: theme.accent
+                        ) {
+                            syncCoordinator.setPreferredOutput(output)
+                        }
+                    }
+                }
+                Text(output.detail)
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(syncCoordinator.statusText)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    // MARK: Storage Section
+    // MARK: Connections
+
+    private var connectionsSection: some View {
+        settingsSection("Connections") {
+            settingsRow(
+                symbol: "person.crop.circle.badge.plus",
+                tint: .blue,
+                title: "Accounts & Sync",
+                subtitle: "YouTube Music, Spotify and streaming sources",
+                action: { showAccountsSheet = true }
+            )
+            rowDivider()
+            settingsRow(
+                symbol: "puzzlepiece.fill",
+                tint: .purple,
+                title: "Addons",
+                subtitle: "Hi-Res lossless sources, SponsorBlock and lyrics providers",
+                action: { showAddonsSheet = true }
+            )
+            rowDivider()
+            settingsRow(
+                symbol: "person.2.fill",
+                tint: .green,
+                title: "Listen Together",
+                subtitle: "Host or join a shared listening session",
+                action: { showListenTogetherSheet = true }
+            )
+        }
+    }
+
+    // MARK: Audio Studio
+
+    private var audioStudioSection: some View {
+        settingsSection("Audio Studio & Addons") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Preferred Audio Quality")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    Text(appModel.playback.preferredQuality.displayName)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+                Spacer()
+                Menu {
+                    ForEach(AudioQualityTier.allCases.reversed(), id: \.self) { tier in
+                        Button(tier.displayName) {
+                            appModel.setPreferredQuality(tier)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(appModel.playback.preferredQuality.displayName.components(separatedBy: " ").first ?? "Max")
+                            .font(.caption.weight(.bold))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(theme.accentOnSurface)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(theme.subtleFill, in: Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                showEqualizerSheet = true
+            } label: {
+                Label("Open Studio (15-Band EQ · AutoEQ · DSP)", systemImage: "slider.horizontal.3")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+
+            rowDivider()
+
+            ToggleRow(
+                title: "Hi-Res DAC Output",
+                subtitle: "Direct bit-perfect processing for external DACs",
+                systemImage: "waveform.badge.magnifyingglass",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.audioEngine.effects.hiResDacEnabled },
+                    set: { enabled in appModel.updateEffects { $0.hiResDacEnabled = enabled } }
+                )
+            )
+
+            ToggleRow(
+                title: "Canvas Video Backgrounds",
+                subtitle: "Looping artwork visuals behind the player",
+                systemImage: "video.fill",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.canvasState.isEnabled },
+                    set: { enabled in appModel.playback.canvasState.isEnabled = enabled }
+                )
+            )
+
+            ToggleRow(
+                title: "Music Haptics",
+                subtitle: "Taptic Engine pulse synced to the beat",
+                systemImage: "waveform.path.ecg",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.hapticsEngine.state.config.enabled },
+                    set: { enabled in
+                        var config = appModel.playback.hapticsEngine.state.config
+                        config.enabled = enabled
+                        appModel.playback.hapticsEngine.updateConfig(config)
+                    }
+                )
+            )
+        }
+    }
+
+    // MARK: Storage
 
     private var storageSection: some View {
-        SurfaceCard(cornerRadius: 26, padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Cache & Offline Storage", systemImage: "externaldrive.fill")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Downloaded Tracks")
-                            .font(.system(.subheadline, design: .rounded, weight: .bold))
-                            .foregroundStyle(theme.primaryText)
-                        Text("\(appModel.downloads.count) tracks stored locally")
-                            .font(.system(.caption, design: .rounded))
-                            .foregroundStyle(theme.secondaryText)
-                    }
-                    Spacer()
+        settingsSection("Storage") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Downloaded Tracks")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    Text("\(appModel.downloads.count) tracks stored locally")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
                 }
-
-                Button {
-                    Task { await appModel.clearCanvasCache() }
-                } label: {
-                    Label("Clear Canvas Video Cache", systemImage: "trash")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+                Spacer()
             }
+
+            Button {
+                Task { await appModel.clearCanvasCache() }
+            } label: {
+                Label("Clear Canvas Video Cache", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
         }
     }
 
-    // MARK: About Section
+    // MARK: About
 
     private var aboutSection: some View {
-        SurfaceCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 24, padding: 18) {
             VStack(alignment: .center, spacing: 8) {
                 Image(systemName: "waveform.circle.fill")
                     .font(.system(size: 36))
                     .foregroundStyle(theme.accent)
 
                 Text("LastWave iOS")
-                    .font(.system(.title3, design: .rounded, weight: .heavy))
+                    .font(.title3.weight(.heavy))
                     .foregroundStyle(theme.primaryText)
 
                 Text("Version 1.0.0 · 100% Pure Swift 6 & SwiftUI")
-                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(theme.secondaryText)
 
-                Text("Pure SwiftUI Surfaces · Music Haptics · Synced Lyrics · Remote Desktop Control")
-                    .font(.system(size: 11, weight: .regular, design: .rounded))
-                    .foregroundStyle(theme.secondaryText.opacity(0.8))
+                Text("Lossless Hi-Fi · Music Haptics · Synced Lyrics · Remote Desktop")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(theme.secondaryText.opacity(0.85))
                     .multilineTextAlignment(.center)
                     .padding(.top, 4)
             }
