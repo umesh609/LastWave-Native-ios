@@ -1,5 +1,27 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Backup Document
+
+/// `FileDocument` wrapper used by the Settings backup exporter.
+struct BackupFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
 
 // MARK: - Settings View
 
@@ -20,6 +42,10 @@ struct SettingsView: View {
     @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
     @State private var storageBytes: Int64?
     @State private var showClearHistoryConfirm = false
+    @State private var backupDocument: BackupFileDocument?
+    @State private var showBackupExporter = false
+    @State private var showBackupImporter = false
+    @State private var backupAlertMessage: String?
 
     var body: some View {
         ScreenScaffold(
@@ -33,6 +59,7 @@ struct SettingsView: View {
                 connectionsSection
                 audioStudioSection
                 storageSection
+                backupSection
                 aboutSection
             }
             .padding(.bottom, 32)
@@ -84,6 +111,61 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your favorites and offline downloads are kept.")
+        }
+        .fileExporter(
+            isPresented: $showBackupExporter,
+            document: backupDocument,
+            contentType: .json,
+            defaultFilename: backupFilename
+        ) { result in
+            let failureMessage: String?
+            switch result {
+            case .success:
+                failureMessage = nil
+            case .failure(let error):
+                failureMessage = error.localizedDescription
+            }
+            Task { @MainActor in
+                if let failureMessage {
+                    backupAlertMessage = failureMessage
+                } else {
+                    appModel.showToast("Backup exported")
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showBackupImporter,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task { @MainActor in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let data = try Data(contentsOf: url)
+                        backupAlertMessage = await appModel.restoreBackup(from: data)
+                    } catch {
+                        backupAlertMessage = error.localizedDescription
+                    }
+                }
+            case .failure(let error):
+                let message = error.localizedDescription
+                Task { @MainActor in backupAlertMessage = message }
+            }
+        }
+        .alert(
+            "Backup Error",
+            isPresented: Binding(
+                get: { backupAlertMessage != nil },
+                set: { if !$0 { backupAlertMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { backupAlertMessage = nil }
+        } message: {
+            Text(backupAlertMessage ?? "Unknown error")
         }
     }
 
@@ -585,6 +667,43 @@ struct SettingsView: View {
         formatter.countStyle = .file
         formatter.allowedUnits = [.useKB, .useMB, .useGB]
         return formatter.string(fromByteCount: bytes)
+    }
+
+    // MARK: Backup & Restore
+
+    private var backupSection: some View {
+        settingsSection("Backup & Restore") {
+            settingsRow(
+                symbol: "square.and.arrow.up",
+                tint: .blue,
+                title: "Export Backup",
+                subtitle: "Save audio settings, favorites and playlists as a JSON file",
+                action: exportBackup
+            )
+            rowDivider()
+            settingsRow(
+                symbol: "square.and.arrow.down",
+                tint: .green,
+                title: "Import Backup",
+                subtitle: "Restore settings, favorites and playlists from a LastWave backup",
+                action: { showBackupImporter = true }
+            )
+        }
+    }
+
+    private var backupFilename: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "LastWave-Backup-\(formatter.string(from: Date()))"
+    }
+
+    private func exportBackup() {
+        guard let data = appModel.exportBackupData() else {
+            backupAlertMessage = "Could not create backup data."
+            return
+        }
+        backupDocument = BackupFileDocument(data: data)
+        showBackupExporter = true
     }
 
     // MARK: About

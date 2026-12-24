@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Library
 
@@ -40,6 +41,8 @@ struct LibraryView: View {
     @State private var fullyExpandedPlaylistIDs: Set<String> = []
     @State private var showClearHistoryConfirm = false
     @State private var pendingDownloadRemoval: PlayableTrack?
+    @State private var showPlaylistImporter = false
+    @State private var pendingPlaylistRemoval: SyncedPlaylist?
 
     var body: some View {
         let metrics = layout.metrics
@@ -95,6 +98,51 @@ struct LibraryView: View {
                 Text("“\(track.title)” will be removed from this iPhone. You can download it again anytime.")
             }
         }
+        .confirmationDialog(
+            "Remove playlist?",
+            isPresented: Binding(
+                get: { pendingPlaylistRemoval != nil },
+                set: { if !$0 { pendingPlaylistRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Playlist", role: .destructive) {
+                let playlist = pendingPlaylistRemoval
+                pendingPlaylistRemoval = nil
+                if let playlist {
+                    Task { @MainActor in await appModel.removeSyncedPlaylist(id: playlist.id) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingPlaylistRemoval = nil }
+        } message: {
+            if let playlist = pendingPlaylistRemoval {
+                Text("“\(playlist.title)” will be removed from your library. Offline downloads and favorites are kept.")
+            }
+        }
+        .fileImporter(
+            isPresented: $showPlaylistImporter,
+            allowedContentTypes: playlistImportContentTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                Task { @MainActor in
+                    await appModel.importPlaylistFiles(from: urls)
+                }
+            case .failure(let error):
+                let message = error.localizedDescription
+                Task { @MainActor in
+                    appModel.showToast("Import failed: \(message)")
+                }
+            }
+        }
+    }
+
+    private var playlistImportContentTypes: [UTType] {
+        var types: [UTType] = [.commaSeparatedText, .plainText]
+        if let m3u = UTType(filenameExtension: "m3u") { types.append(m3u) }
+        if let m3u8 = UTType(filenameExtension: "m3u8") { types.append(m3u8) }
+        return types
     }
 
     // MARK: Header
@@ -405,19 +453,37 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var playlistsContent: some View {
-        if appModel.syncedPlaylists.isEmpty {
-            EmptyStateCard(
-                symbol: "music.note.list",
-                title: "No synced playlists",
-                message: "Connect Spotify or YouTube Music in Accounts to import playlists, or bring them over from Apple Music.",
-                actionTitle: "Open Accounts"
-            ) {
-                appModel.selectedTab = .settings
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                StatusBadge(
+                    text: "\(appModel.syncedPlaylists.count) playlists",
+                    symbol: "music.note.list",
+                    tint: theme.accent
+                )
+                Spacer(minLength: 8)
+                Button {
+                    showPlaylistImporter = true
+                } label: {
+                    Label("Import File", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                .accessibilityHint("Imports an M3U, M3U8 or CSV playlist file")
             }
-        } else {
-            LazyVStack(spacing: 12) {
-                ForEach(appModel.syncedPlaylists) { playlist in
-                    playlistCard(playlist)
+
+            if appModel.syncedPlaylists.isEmpty {
+                EmptyStateCard(
+                    symbol: "music.note.list",
+                    title: "No playlists yet",
+                    message: "Import an M3U, M3U8 or CSV file above, connect Spotify or YouTube Music in Accounts, or bring playlists over from Apple Music.",
+                    actionTitle: "Open Accounts"
+                ) {
+                    appModel.selectedTab = .settings
+                }
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(appModel.syncedPlaylists) { playlist in
+                        playlistCard(playlist)
+                    }
                 }
             }
         }
@@ -427,7 +493,9 @@ struct LibraryView: View {
         let expanded = expandedPlaylistID == playlist.id
         let showsAll = fullyExpandedPlaylistIDs.contains(playlist.id)
         let visibleTracks = showsAll ? playlist.tracks : Array(playlist.tracks.prefix(25))
-        let tint: Color = playlist.provider == .spotify ? Color.green : (playlist.provider == .youtubeMusic ? Color.red : theme.accent)
+        let tint: Color = playlist.id.hasPrefix("file:")
+            ? theme.accent
+            : (playlist.provider == .spotify ? Color.green : (playlist.provider == .youtubeMusic ? Color.red : theme.accent))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 ArtworkImage(url: playlist.artworkUrl?.absoluteString, cornerRadius: 16, symbol: "music.note.list", size: 62)
@@ -528,11 +596,30 @@ struct LibraryView: View {
         }
         .padding(14)
         .cardSurface(cornerRadius: 26, tint: tint, intensity: 0.7, elevation: 0.8)
+        .contextMenu {
+            Button {
+                guard !playlist.tracks.isEmpty else {
+                    appModel.showToast("This playlist has no tracks yet")
+                    return
+                }
+                Task { @MainActor in await appModel.playPlaylist(playlist) }
+            } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+            Button(role: .destructive) {
+                pendingPlaylistRemoval = playlist
+            } label: {
+                Label("Remove Playlist", systemImage: "trash")
+            }
+        }
     }
 
     private func playlistSourceLabel(_ playlist: SyncedPlaylist) -> String {
         if playlist.id.hasPrefix("desktop:") {
             return "LastWave Desktop"
+        }
+        if playlist.id.hasPrefix("file:") {
+            return "Imported File"
         }
         return providerLabel(playlist.provider)
     }

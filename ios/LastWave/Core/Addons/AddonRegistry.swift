@@ -73,6 +73,21 @@ public actor AddonRegistry: AddonRegistryProtocol {
         persistAddons()
     }
 
+    /// Merges addons restored from a backup without dropping already-installed addons.
+    public func importAddons(_ incoming: [InstalledAddon]) async {
+        guard !incoming.isEmpty else { return }
+        for addon in incoming {
+            if let index = addons.firstIndex(where: { $0.id == addon.id }) {
+                addons[index] = addon
+            } else {
+                var restored = addon
+                restored.priority = addons.count
+                addons.append(restored)
+            }
+        }
+        persistAddons()
+    }
+
     public func setAddonEnabled(id: String, enabled: Bool) async {
         guard let idx = addons.firstIndex(where: { $0.id == id }) else { return }
         addons[idx].isEnabled = enabled

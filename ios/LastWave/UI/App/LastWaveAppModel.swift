@@ -143,7 +143,6 @@ public final class LastWaveAppModel {
         } else {
             self.playback = PlaybackController(cacheStore: cache)
         }
-        self.playback.preferredQuality = .maxHiRes192
         self.playback.onSessionChanged = { [weak self] in
             self?.persistSessionSnapshot()
         }
@@ -475,9 +474,11 @@ public final class LastWaveAppModel {
             let favs = (try? await cache.fetchFavorites()) ?? []
             let dls = (try? await cache.fetchDownloads()) ?? []
             let hist = (try? await cache.fetchHistory(limit: 80)) ?? []
+            let savedPlaylists = (try? await cache.fetchPlaylists()) ?? []
             favorites = favs
             downloads = dls
             history = hist
+            mergeSyncedPlaylists(savedPlaylists)
         }
         isLoadingLibrary = false
     }
@@ -492,8 +493,87 @@ public final class LastWaveAppModel {
         }
     }
 
-    public func removeSyncedPlaylist(id: String) {
-        syncedPlaylists.removeAll { $0.id == id }
+    public func removeSyncedPlaylist(id: String) async {
+        guard let index = syncedPlaylists.firstIndex(where: { $0.id == id }) else { return }
+        let removed = syncedPlaylists.remove(at: index)
+        if let cache {
+            try? await cache.deletePlaylist(id: id)
+        }
+        showToast("Removed “\(removed.title)”")
+    }
+
+    /// Imports M3U/M3U8 or CSV playlist files (e.g. Exportify) into the library and persists them.
+    public func importPlaylistFiles(from urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        var importedCount = 0
+        var firstError: String?
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let playlist = try PlaylistFileImporter.importPlaylist(from: url)
+                guard !playlist.tracks.isEmpty else {
+                    if firstError == nil {
+                        firstError = "No tracks found in \(url.lastPathComponent)."
+                    }
+                    continue
+                }
+                if let cache {
+                    try? await cache.savePlaylist(playlist)
+                }
+                mergeSyncedPlaylists([playlist])
+                importedCount += 1
+            } catch {
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+        if importedCount > 0 {
+            showToast(importedCount == 1 ? "Playlist imported" : "Imported \(importedCount) playlists")
+        } else if let firstError {
+            showToast("Import failed: \(firstError)")
+        }
+    }
+
+    // MARK: Backup & Restore
+
+    /// Serializes settings, favorites and playlists into a portable JSON backup.
+    public func exportBackupData() -> Data? {
+        try? BackupService.exportJSON(
+            audioEffects: playback.audioEngine.effects,
+            musicHaptics: playback.hapticsEngine.state.config,
+            deviceLayout: DevicePreferencesStore.shared.profile,
+            addons: playback.addonsState.addons,
+            favorites: favorites,
+            playlists: syncedPlaylists
+        )
+    }
+
+    /// Restores a JSON backup produced by `exportBackupData()`. Returns an error message on failure.
+    public func restoreBackup(from data: Data) async -> String? {
+        do {
+            let payload = try BackupService.decodeBackup(from: data)
+            playback.audioEngine.effects = payload.audioEffects
+            playback.hapticsEngine.updateConfig(payload.musicHaptics)
+            DevicePreferencesStore.shared.applyRestoredProfile(payload.deviceLayout)
+            if !payload.addons.isEmpty {
+                await addonService.importAddons(payload.addons)
+                await reloadAddons()
+            }
+            if let cache {
+                for track in payload.favorites {
+                    try? await cache.upsertTrack(track, isFavorite: true)
+                }
+                for playlist in payload.playlists {
+                    try? await cache.savePlaylist(playlist)
+                }
+            }
+            mergeSyncedPlaylists(payload.playlists)
+            await refreshLibrary()
+            showToast("Backup restored · \(payload.favorites.count) favorites · \(payload.playlists.count) playlists")
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     // MARK: History, Downloads & Storage
@@ -658,7 +738,14 @@ public final class LastWaveAppModel {
     public func disconnectSpotify() async {
         await spotify.signOut()
         playback.authState.spotifyAccount = nil
-        syncedPlaylists.removeAll { $0.provider == .spotify }
+        // Keep locally imported playlist files even though they default to the Spotify provider.
+        let removedIds = syncedPlaylists
+            .filter { $0.provider == .spotify && !$0.id.hasPrefix("file:") }
+            .map(\.id)
+        syncedPlaylists.removeAll { removedIds.contains($0.id) }
+        if let cache, !removedIds.isEmpty {
+            try? await cache.deletePlaylists(ids: removedIds)
+        }
         showToast("Spotify disconnected")
     }
 
@@ -711,7 +798,11 @@ public final class LastWaveAppModel {
     public func disconnectYouTubeMusic() async {
         await ytMusic.signOut()
         playback.authState.youtubeAccount = nil
+        let removedIds = syncedPlaylists.filter { $0.provider == .youtubeMusic }.map(\.id)
         syncedPlaylists.removeAll { $0.provider == .youtubeMusic }
+        if let cache, !removedIds.isEmpty {
+            try? await cache.deletePlaylists(ids: removedIds)
+        }
         showToast("YouTube Music disconnected")
     }
 

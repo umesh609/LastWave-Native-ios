@@ -383,6 +383,50 @@ public actor OfflineCacheStore {
         try modelContext.save()
     }
 
+    /// Loads persisted playlists together with their cached tracks (newest first).
+    public func fetchPlaylists() throws -> [SyncedPlaylist] {
+        let playlistEntities = try modelContext.fetch(
+            FetchDescriptor<CachedPlaylistEntity>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
+        )
+        guard !playlistEntities.isEmpty else { return [] }
+        let trackEntities = try modelContext.fetch(FetchDescriptor<CachedTrackEntity>())
+        var trackLookup: [String: PlayableTrack] = [:]
+        trackLookup.reserveCapacity(trackEntities.count)
+        for entity in trackEntities {
+            trackLookup[entity.trackId] = entity.toPlayableTrack()
+        }
+        return playlistEntities.map { entity in
+            let ids = (try? JSONDecoder().decode([String].self, from: entity.trackIdsJSON)) ?? []
+            let tracks = ids.compactMap { trackLookup[$0] }
+            return SyncedPlaylist(
+                id: entity.playlistId,
+                provider: AuthProvider(rawValue: entity.providerRaw) ?? .spotify,
+                title: entity.title,
+                description: entity.playlistDescription,
+                artworkUrl: entity.artworkUrl.flatMap { URL(string: $0) },
+                trackCount: tracks.count,
+                tracks: tracks
+            )
+        }
+    }
+
+    /// Removes a persisted playlist (cached track metadata and downloads are kept).
+    public func deletePlaylist(id: String) throws {
+        try deletePlaylists(ids: [id])
+    }
+
+    public func deletePlaylists(ids: [String]) throws {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            let pid = id
+            let descriptor = FetchDescriptor<CachedPlaylistEntity>(predicate: #Predicate { $0.playlistId == pid })
+            if let existing = try modelContext.fetch(descriptor).first {
+                modelContext.delete(existing)
+            }
+        }
+        try modelContext.save()
+    }
+
     public func cacheLyrics(_ lyrics: LyricsResult) throws {
         let data = try JSONEncoder().encode(lyrics)
         let key = lyrics.trackKey

@@ -137,6 +137,12 @@ public final class DevicePreferencesStore {
         persist()
     }
 
+    /// Applies a device layout profile restored from a LastWave backup and persists it.
+    public func applyRestoredProfile(_ restored: DeviceLayoutProfile) {
+        profile = restored
+        persist()
+    }
+
     private func persist() {
         guard let data = try? JSONEncoder().encode(profile) else { return }
         sync.defaults.set(data, forKey: AppGroupKeys.deviceLayoutProfile)

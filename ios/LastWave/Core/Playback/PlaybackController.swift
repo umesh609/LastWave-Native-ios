@@ -24,9 +24,14 @@ public final class PlaybackController: PlaybackControllerProtocol {
     private let appGroup: AppGroupSync
     private let cacheStore: OfflineCacheStore?
 
-    public var preferredQuality: AudioQualityTier = .maxHiRes192
+    public var preferredQuality: AudioQualityTier = .maxHiRes192 {
+        didSet {
+            appGroup.defaults.set(preferredQuality.rawValue, forKey: Self.preferredQualityKey)
+        }
+    }
     /// Called whenever queue/transport state changes so the app can persist the session.
     @ObservationIgnored public var onSessionChanged: (@MainActor () -> Void)?
+    private static let preferredQualityKey = "audio.preferred_quality.v1"
     private var activeSponsorSegments: [SponsorBlockSegment] = []
     private var trackStartedAt: Date?
     private var didScrobbleCurrent = false
@@ -57,6 +62,11 @@ public final class PlaybackController: PlaybackControllerProtocol {
         self.jam = jam
         self.appGroup = appGroup
         self.cacheStore = cacheStore
+
+        if let savedRaw = appGroup.defaults.object(forKey: Self.preferredQualityKey) as? Int,
+           let saved = AudioQualityTier(rawValue: savedRaw) {
+            self.preferredQuality = saved
+        }
 
         audioEngine.attachHapticsEngine(hapticsEngine)
         audioEngine.onTrackEnded = { [weak self] in
@@ -165,6 +175,18 @@ public final class PlaybackController: PlaybackControllerProtocol {
         } else {
             state.queue.shuffleOrder = Array(state.queue.items.indices)
         }
+    }
+
+    /// Removes every queued track except the current one without interrupting playback.
+    public func clearUpcomingQueue() {
+        guard state.queue.items.indices.contains(state.queue.currentIndex),
+              state.queue.items.count > 1 else { return }
+        defer { notifySessionChanged() }
+        let current = state.queue.items[state.queue.currentIndex]
+        state.queue.items = [current]
+        state.queue.currentIndex = 0
+        state.queue.shuffleOrder = [0]
+        state.queue.isEndlessRadio = false
     }
 
     public func moveQueueItem(from source: Int, to destination: Int) {
@@ -499,14 +521,18 @@ public final class PlaybackController: PlaybackControllerProtocol {
             )
         }
 
-        // 2. Direct playback URL if already provided (e.g. local file).
+        // 2. Direct playback URL if already provided (e.g. remote stream or existing local file).
+        // A missing local path (e.g. an imported M3U from another device) falls through to the
+        // addon / InnerTube search resolution below instead of failing immediately.
         if let rawURL = track.playbackUrl, let url = URL(string: rawURL) {
-            return ResolvedAudioStream(
-                url: url,
-                mimeType: track.playbackMimeType ?? "audio/mp4",
-                qualityTier: .youtube,
-                sourceName: "Direct"
-            )
+            if !url.isFileURL || FileManager.default.fileExists(atPath: url.path) {
+                return ResolvedAudioStream(
+                    url: url,
+                    mimeType: track.playbackMimeType ?? "audio/mp4",
+                    qualityTier: .youtube,
+                    sourceName: "Direct"
+                )
+            }
         }
 
         // 3. Hi-Res Lossless FLAC addon registry (up to 24-bit/192 kHz).

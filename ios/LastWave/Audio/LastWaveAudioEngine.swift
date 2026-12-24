@@ -97,7 +97,10 @@ private final class HapticsTapBridgeBox: @unchecked Sendable {
 @Observable
 public final class LastWaveAudioEngine: AudioEngineProtocol {
     public var effects: AudioEffectsSettings = .default {
-        didSet { applyEffectsSettings() }
+        didSet {
+            applyEffectsSettings()
+            persistEffects()
+        }
     }
     public private(set) var activeRoute: AudioOutputRoute?
     public private(set) var spectrumLevels: [Float] = Array(repeating: 0, count: 32)
@@ -175,12 +178,18 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var hapticsEngine: MusicHapticsEngine?
     private let tapBridgeBox: HapticsTapBridgeBox = HapticsTapBridgeBox(nil)
     private var isConfigured = false
+    private static let effectsDefaultsKey = "audio.effects.v1"
 
     private var nowPlayingArtworkKey: String?
     private var nowPlayingArtwork: MPMediaItemArtwork?
     private var nowPlayingElapsedCounter = 0
 
     public init() {
+        // Restore the user's saved EQ, effects, speed and DAC preferences before the graph is built.
+        if let data = AppGroupSync.shared.defaults.data(forKey: Self.effectsDefaultsKey),
+           let saved = try? JSONDecoder().decode(AudioEffectsSettings.self, from: data) {
+            self.effects = saved
+        }
         // The haptics engine / tap bridge is attached by `PlaybackController` through
         // `attachHapticsEngine`; the analysis tap reads the bridge box lazily.
         setupAudioSession(preferredSampleRate: nil)
@@ -840,6 +849,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private func clampedRate(_ rate: Float) -> Float {
         let finite = rate.isFinite ? rate : 1.0
         return max(0.25, min(3.0, finite))
+    }
+
+    private func persistEffects() {
+        guard let data = try? JSONEncoder().encode(effects) else { return }
+        AppGroupSync.shared.defaults.set(data, forKey: Self.effectsDefaultsKey)
     }
 
     private func applyEffectsSettings() {

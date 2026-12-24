@@ -1067,10 +1067,16 @@ public struct CanvasArtwork: Codable, Sendable, Equatable {
 public final class CanvasState {
     public var current: CanvasArtwork?
     public var localKeyframePath: String?
-    public var isEnabled: Bool = true
+    public var isEnabled: Bool = true {
+        didSet { AppGroupSync.shared.defaults.set(isEnabled, forKey: "canvas.enabled.v1") }
+    }
     public var isMutedLoopReady: Bool = false
 
-    public init() {}
+    public init() {
+        if let saved = AppGroupSync.shared.defaults.object(forKey: "canvas.enabled.v1") as? Bool {
+            isEnabled = saved
+        }
+    }
 }
 
 public protocol CanvasMediaManagerProtocol: Sendable {

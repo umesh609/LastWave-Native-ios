@@ -94,6 +94,15 @@ struct QueueSheet: View {
                                     .font(.system(.caption, weight: .bold))
                                     .foregroundStyle(theme.secondaryText)
                                 Spacer()
+                                if queueState.items.count > 1 {
+                                    Button("Clear Upcoming") {
+                                        isEditing = false
+                                        appModel.playback.clearUpcomingQueue()
+                                        appModel.showToast("Upcoming queue cleared")
+                                    }
+                                    .font(.system(.caption, weight: .bold))
+                                    .foregroundStyle(.orange)
+                                }
                                 Button(isEditing ? "Done" : "Reorder") {
                                     isEditing.toggle()
                                 }
