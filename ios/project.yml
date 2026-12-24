@@ -3,79 +3,22 @@ options:
   bundleIdPrefix: com.lastwave
   deploymentTarget:
     iOS: "18.0"
-  xcodeVersion: "16.0"
   createIntermediateGroups: true
-  generateEmptyDirectories: false
+  xcodeVersion: "16.0"
 
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    SWIFT_STRICT_CONCURRENCY: complete
     TARGETED_DEVICE_FAMILY: "1,2"
-    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
-    CODE_SIGN_STYLE: Manual
-    DEAD_CODE_STRIPPING: "YES"
-    SWIFT_STRICT_CONCURRENCY: complete
-
-targets:
-  LastWave:
-    type: application
-    platform: iOS
-    deploymentTarget: "18.0"
-    sources:
-      - path: LastWave
-        excludes:
-          - "Info.plist"
-          - "LastWave.entitlements"
-          - "Resources/**"
-    resources:
-      - path: LastWave/Resources/autoeq_targets.json
-      - path: LastWave/Resources/Assets.xcassets
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lastwave.ios
-        PRODUCT_NAME: LastWave
-        MARKETING_VERSION: "5.2.1"
-        CURRENT_PROJECT_VERSION: "33"
-        INFOPLIST_FILE: LastWave/Info.plist
-        CODE_SIGN_ENTITLEMENTS: LastWave/LastWave.entitlements
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
-        SWIFT_EMIT_LOC_STRINGS: "YES"
-        SUPPORTS_MACCATALYST: "NO"
-        ALWAYS_SEARCH_USER_PATHS: "NO"
-        DEVELOPMENT_TEAM: ""
-    dependencies:
-      - target: LastWaveWidgets
-        embed: true
-
-  LastWaveWidgets:
-    type: app-extension
-    platform: iOS
-    deploymentTarget: "18.0"
-    sources:
-      - path: LastWaveWidgets
-        excludes:
-          - "Info.plist"
-          - "LastWaveWidgets.entitlements"
-      - path: LastWave/Core/Models/SharedWidgetState.swift
-      - path: LastWave/Core/Intents/PlaybackIntents.swift
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lastwave.ios.widgets
-        PRODUCT_NAME: LastWaveWidgets
-        MARKETING_VERSION: "5.2.1"
-        CURRENT_PROJECT_VERSION: "33"
-        INFOPLIST_FILE: LastWaveWidgets/Info.plist
-        CODE_SIGN_ENTITLEMENTS: LastWaveWidgets/LastWaveWidgets.entitlements
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
-        SKIP_INSTALL: "YES"
-        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
-        DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: ""
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
 
 schemes:
   LastWave:
@@ -87,3 +30,118 @@ schemes:
       config: Debug
     archive:
       config: Release
+
+targets:
+  LastWave:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: LastWave/Core
+      - path: LastWave/Audio
+      - path: LastWave/UI
+        optional: true
+      - path: LastWave/App
+        optional: true
+      - path: LastWave/Resources
+        optional: true
+    info:
+      path: LastWave/Info.plist
+      properties:
+        CFBundleDisplayName: LastWave
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleIconName: AppIcon
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen: {}
+        UIBackgroundModes:
+          - audio
+          - fetch
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: com.lastwave.ios.oauth
+            CFBundleURLSchemes:
+              - lastwave
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSAppleMusicUsageDescription: "Import your Apple Music playlists into LastWave."
+        NSCameraUsageDescription: "Scan the pairing QR code shown in LastWave Desktop to connect Remote Desktop."
+        NSLocalNetworkUsageDescription: "Connect to LastWave Desktop on your local Wi-Fi network to control playback, search, and sync your library."
+    entitlements:
+      path: LastWave/LastWave.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.lastwave.ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lastwave.ios
+        PRODUCT_NAME: LastWave
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - target: LastWaveWidgets
+        embed: true
+        codeSign: false
+
+  LastWaveWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: LastWave/Core/Intents/WidgetShared.swift
+      - path: LastWave/Core/Intents/LastWaveAppIntents.swift
+      - path: LastWaveWidgets
+        optional: true
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+    info:
+      path: LastWaveWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: LastWave Widgets
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: LastWaveWidgets/LastWaveWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.lastwave.ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lastwave.ios.widgets
+        PRODUCT_NAME: LastWaveWidgets
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"

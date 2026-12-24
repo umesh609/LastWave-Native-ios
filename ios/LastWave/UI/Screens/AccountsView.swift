@@ -1,0 +1,495 @@
+import SwiftUI
+
+// MARK: - Account Connections
+
+struct AccountsView: View {
+    @Environment(ThemeController.self) private var theme
+    @Environment(LayoutPreferences.self) private var layout
+    @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var expanded: Set<String> = []
+    @State private var busyAction: String?
+    @State private var appleMusicBusy = false
+
+    var body: some View {
+        let metrics = layout.metrics
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
+                topBar
+                header
+                if let error = appModel.playback.authState.lastSyncError {
+                    ErrorBanner(message: error)
+                }
+                spotifyCard
+                youtubeMusicCard
+                appleMusicCard
+                lastFmCard
+                discordCard
+                listenTogetherCard
+            }
+            .padding(.horizontal, metrics.screenPadding)
+            .padding(.top, 6)
+            .padding(.bottom, 56)
+            .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .task { await appModel.refreshLibrary() }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .accessibilityLabel("Back")
+            Spacer()
+            if appModel.playback.authState.isSyncing {
+                HStack(spacing: 6) {
+                    ProgressView().tint(theme.accent)
+                    Text("Syncing…")
+                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Account Connections")
+                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .foregroundStyle(theme.primaryText)
+            Text("Sync libraries, scrobble to Last.fm, show Discord Rich Presence and import from Apple Music. Credentials stay in the iOS Keychain or the App Group.")
+                .font(.system(.subheadline, design: .rounded, weight: .medium))
+                .foregroundStyle(theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: Spotify
+
+    private var spotifyCard: some View {
+        let account = appModel.playback.authState.spotifyAccount
+        return connectionCard(
+            key: "spotify",
+            title: "Spotify",
+            symbol: "waveform",
+            tint: Color(hex: 0x1ED760),
+            connected: account != nil,
+            status: account.map { "\($0.displayName)\($0.isPremium ? " · Premium" : "")" } ?? "Import Liked Songs, playlists and Canvas art"
+        ) {
+            if let account {
+                VStack(spacing: 10) {
+                    infoRow(label: "Account ID", value: account.userId)
+                    HStack(spacing: 10) {
+                        Button {
+                            run("spotify-sync") { await appModel.syncSpotifyContent() }
+                        } label: {
+                            Label("Sync Library", systemImage: "arrow.triangle.2.circlepath")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(GlassCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
+
+                        Button {
+                            run("spotify-off") { await appModel.disconnectSpotify() }
+                        } label: {
+                            Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                    }
+                }
+            } else if expanded.contains("spotify") {
+                VStack(alignment: .leading, spacing: 12) {
+                    GlassInputField(
+                        title: "Spotify Client ID (OAuth PKCE)",
+                        placeholder: "Client ID from developer.spotify.com",
+                        text: binding(\.spotifyClientId)
+                    )
+                    Button {
+                        run("spotify-pkce") { await appModel.connectSpotifyWithPKCE() }
+                    } label: {
+                        Label("Sign In with PKCE", systemImage: "safari.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(ProminentGlassButtonStyle())
+                    .disabled(appModel.spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    HStack(spacing: 8) {
+                        Rectangle().fill(theme.hairline).frame(height: 0.6)
+                        Text("or import session")
+                            .font(.system(.caption2, design: .rounded, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                            .fixedSize()
+                        Rectangle().fill(theme.hairline).frame(height: 0.6)
+                    }
+
+                    GlassInputField(
+                        title: "Bearer token or sp_dc cookie",
+                        placeholder: "BQB… access token or sp_dc=…",
+                        isSecure: true,
+                        text: binding(\.spotifyTokenInput)
+                    )
+                    Button {
+                        run("spotify-import") { await appModel.importSpotifyToken() }
+                    } label: {
+                        Label("Import Token & Sync Library", systemImage: "key.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
+                    .disabled(appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    // MARK: YouTube Music
+
+    private var youtubeMusicCard: some View {
+        let account = appModel.playback.authState.youtubeAccount
+        return connectionCard(
+            key: "youtube",
+            title: "YouTube Music",
+            symbol: "play.fill",
+            tint: Color(hex: 0xFF0033),
+            connected: account != nil,
+            status: account.map { $0.displayName } ?? "Sync liked songs, playlists and history"
+        ) {
+            if account != nil {
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button {
+                            run("ytm-sync") { await appModel.syncYouTubeMusic() }
+                        } label: {
+                            Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(GlassCapsuleButtonStyle(tint: Color(hex: 0xFF0033), prominent: true))
+
+                        Button {
+                            run("ytm-off") { await appModel.disconnectYouTubeMusic() }
+                        } label: {
+                            Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                    }
+                }
+            } else if expanded.contains("youtube") {
+                VStack(alignment: .leading, spacing: 12) {
+                    GlassInputField(
+                        title: "Cookie header",
+                        placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…",
+                        isSecure: true,
+                        text: binding(\.ytCookieInput)
+                    )
+                    GlassInputField(
+                        title: "Auth user index",
+                        placeholder: "0",
+                        text: binding(\.ytAuthUserInput)
+                    )
+                    Button {
+                        run("ytm-connect") { await appModel.connectYouTubeMusic() }
+                    } label: {
+                        Label("Connect & Sync Library", systemImage: "link")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(ProminentGlassButtonStyle())
+                    .disabled(appModel.ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Text("Use a secondary account cookie. LastWave stores it in the Keychain and never sends it to any server other than Google.")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    // MARK: Apple Music
+
+    private var appleMusicCard: some View {
+        connectionCard(
+            key: "appleMusic",
+            title: "Apple Music",
+            symbol: "apple.logo",
+            tint: Color(hex: 0xFA2D48),
+            connected: !appModel.syncedPlaylists.filter { $0.provider == .appleMusic }.isEmpty,
+            status: "Import your Apple Music playlists into Library"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    appleMusicBusy = true
+                    Task { @MainActor in
+                        await appModel.importAppleMusic()
+                        appleMusicBusy = false
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if appleMusicBusy {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "square.and.arrow.down.fill")
+                        }
+                        Text(appleMusicBusy ? "Importing…" : "Import Apple Music Playlists")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(ProminentGlassButtonStyle())
+                .disabled(appleMusicBusy)
+
+                Text("Apple Music access is requested through MusicKit on first import. Imported playlists appear in Library → Playlists and stream through LastWave's lossless pipeline.")
+                    .font(.system(.caption2, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Last.fm
+
+    private var lastFmCard: some View {
+        let username = appModel.playback.authState.lastFmUsername
+        return connectionCard(
+            key: "lastfm",
+            title: "Last.fm",
+            symbol: "waveform.path.ecg",
+            tint: Color(hex: 0xB90000),
+            connected: username != nil,
+            status: username.map { "Scrobbling as \($0)" } ?? "Scrobble tracks after 50% or 4 minutes"
+        ) {
+            if username != nil {
+                Button {
+                    run("lastfm-off") { await appModel.disconnectLastFM() }
+                } label: {
+                    Label("Disconnect Last.fm", systemImage: "rectangle.portrait.and.arrow.right")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+            } else if expanded.contains("lastfm") {
+                VStack(alignment: .leading, spacing: 12) {
+                    GlassInputField(title: "API Key", placeholder: "Last.fm API key", isSecure: true, text: binding(\.lastFmApiKey))
+                    GlassInputField(title: "API Secret", placeholder: "Shared secret", isSecure: true, text: binding(\.lastFmApiSecret))
+                    GlassInputField(title: "Username", placeholder: "Last.fm username", keyboard: .username, text: binding(\.lastFmUsernameInput))
+                    GlassInputField(title: "Password", placeholder: "Last.fm password", isSecure: true, text: binding(\.lastFmPasswordInput))
+                    Button {
+                        run("lastfm-connect") { await appModel.connectLastFM() }
+                    } label: {
+                        Label("Authenticate & Start Scrobbling", systemImage: "scalemass.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(ProminentGlassButtonStyle())
+                    .disabled(appModel.lastFmUsernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.lastFmPasswordInput.isEmpty)
+                }
+            }
+        }
+    }
+
+    // MARK: Discord
+
+    private var discordCard: some View {
+        let connected = appModel.playback.authState.isDiscordConnected
+        return connectionCard(
+            key: "discord",
+            title: "Discord Rich Presence",
+            symbol: "bubble.left.and.bubble.right.fill",
+            tint: Color(hex: 0x5865F2),
+            connected: connected,
+            status: connected ? "Showing what you're listening to" : "Share the current track in your Discord status"
+        ) {
+            if connected {
+                Button {
+                    run("discord-off") { await appModel.disconnectDiscord() }
+                } label: {
+                    Label("Disconnect Discord", systemImage: "rectangle.portrait.and.arrow.right")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+            } else if expanded.contains("discord") {
+                VStack(alignment: .leading, spacing: 12) {
+                    GlassInputField(
+                        title: "Discord bot token",
+                        placeholder: "Bot token with presence update scope",
+                        isSecure: true,
+                        text: binding(\.discordTokenInput)
+                    )
+                    Button {
+                        run("discord-connect") { await appModel.connectDiscord() }
+                    } label: {
+                        Label("Connect Rich Presence", systemImage: "link")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(ProminentGlassButtonStyle())
+                    .disabled(appModel.discordTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Text("Uses the official Gateway v10 WebSocket (`wss://gateway.discord.gg`). Presence updates automatically on play, pause and track change.")
+                        .font(.system(.caption2, design: .rounded))
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    // MARK: Listen Together
+
+    private var listenTogetherCard: some View {
+        let active = appModel.playback.state.isJamActive
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(LinearGradient(colors: [theme.palette.tertiary, theme.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "person.2.wave.2.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Listen Together")
+                        .font(.system(.headline, design: .rounded, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                    Text(active ? "Room \(appModel.playback.authState.jamRoomCode ?? "—") · \(appModel.playback.authState.jamParticipants.count) listener(s)" : "Create or join a Jam room to listen in sync")
+                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 6)
+                if active {
+                    StatusBadge(text: "Live", symbol: "dot.radiowaves.left.and.right", tint: .green)
+                }
+            }
+            NavigationLink {
+                ListenTogetherView()
+            } label: {
+                Label(active ? "Open Jam Room" : "Set Up Listen Together", systemImage: "person.2.wave.2")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(ProminentGlassButtonStyle())
+        }
+        .padding(16)
+        .liquidGlass(cornerRadius: 28, tint: theme.palette.tertiary, animated: true, elevation: 1.0)
+    }
+
+    // MARK: Card Scaffold
+
+    private func connectionCard<Content: View>(
+        key: String,
+        title: String,
+        symbol: String,
+        tint: Color,
+        connected: Bool,
+        status: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let isOpen = expanded.contains(key)
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                guard !connected else { return }
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    if isOpen { expanded.remove(key) } else { expanded.insert(key) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(tint.opacity(0.9))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: symbol)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(.headline, design: .rounded, weight: .bold))
+                            .foregroundStyle(theme.primaryText)
+                        Text(status)
+                            .font(.system(.caption, design: .rounded, weight: .medium))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 6)
+                    if connected {
+                        StatusBadge(text: "Connected", symbol: "checkmark.circle.fill", tint: .green)
+                    } else {
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(theme.secondaryText)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(theme.surfaceTint))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(connected ? "connected" : "not connected")")
+
+            if connected || isOpen {
+                if busyAction?.hasPrefix(busyPrefix(key)) == true {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(theme.accent)
+                        Text("Working…")
+                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                }
+                content()
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(16)
+        .liquidGlass(cornerRadius: 28, tint: tint, intensity: 0.7, elevation: 0.9)
+    }
+
+    private func busyPrefix(_ key: String) -> String {
+        switch key {
+        case "spotify": return "spotify"
+        case "youtube": return "ytm"
+        case "lastfm": return "lastfm"
+        case "discord": return "discord"
+        default: return key
+        }
+    }
+
+    private func infoRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .foregroundStyle(theme.secondaryText)
+            Spacer()
+            Text(value)
+                .font(.system(.caption, design: .rounded, weight: .bold))
+                .foregroundStyle(theme.primaryText)
+                .lineLimit(1)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func binding(_ keyPath: ReferenceWritableKeyPath<LastWaveAppModel, String>) -> Binding<String> {
+        Binding(
+            get: { appModel[keyPath: keyPath] },
+            set: { appModel[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func run(_ action: String, _ work: @escaping @MainActor () async -> Void) {
+        busyAction = action
+        Task { @MainActor in
+            await work()
+            if busyAction == action { busyAction = nil }
+        }
+    }
+}

@@ -1,544 +1,1109 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// First-run Liquid Glass onboarding supporting iPhone 11+ and iPad mini 6+ / A13–A19 Pro / M1–M4.
-public struct OnboardingView: View {
-    @Environment(AppSettingsStore.self) private var settings
-    @Environment(PlayerStore.self) private var player
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.lastWaveDeviceProfile) private var deviceProfile
-    @Environment(\.dismiss) private var dismiss
+// MARK: - Onboarding Steps
 
-    let isRerun: Bool
-    var onComplete: () -> Void
+enum OnboardingStep: Int, CaseIterable {
+    case welcome
+    case device
+    case services
+    case ready
 
-    @State private var step = 0
-    @State private var goingForward = true
-    @State private var deviceSearch = ""
-    @State private var familyFilter: Int = 0
-    @State private var addonName = ""
-    @State private var addonURL = ""
-    @State private var addonSecret = ""
-    @State private var addonStatus: String?
-    @State private var showAddonFileImporter = false
-    @State private var showSpotifySheet = false
-    @State private var showYTMSheet = false
-
-    public init(isRerun: Bool = false, onComplete: @escaping () -> Void = {}) {
-        self.isRerun = isRerun
-        self.onComplete = onComplete
-    }
-
-    private var theme: ResolvedTheme {
-        ResolvedTheme.resolve(settings: settings, colorScheme: colorScheme, artworkDominantHex: player.artworkDominantHex)
-    }
-
-    private var selectedSpec: AppleDeviceSpec { settings.selectedDeviceSpec() }
-
-    private var ambientHexes: [String] {
-        if !player.artworkPaletteHexes.isEmpty { return player.artworkPaletteHexes }
-        let pal = LastWavePalette.byID(settings.selectedPaletteID)
-        return [
-            pal.surfaceHex, theme.accentHex, pal.surfaceHex,
-            pal.secondaryHex, "#071E22", theme.accentHex,
-            pal.surfaceHex, pal.secondaryHex, "#08141A",
-        ]
-    }
-
-    private var filteredDevices: [AppleDeviceSpec] {
-        let base: [AppleDeviceSpec]
-        switch familyFilter {
-        case 1: base = DeviceCatalog.iPhones
-        case 2: base = DeviceCatalog.iPads
-        default: base = DeviceCatalog.all
-        }
-        let q = deviceSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter {
-            $0.marketingName.lowercased().contains(q)
-            || $0.chip.lowercased().contains(q)
-            || $0.machineIdentifier.lowercased().contains(q)
+    var title: String {
+        switch self {
+        case .welcome: return "Welcome"
+        case .device: return "Display"
+        case .services: return "Services"
+        case .ready: return "Ready"
         }
     }
+}
 
-    public var body: some View {
-        let accentFg = theme.accentOnSurface
-        let stepTransition: AnyTransition = reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .move(edge: goingForward ? .trailing : .leading).combined(with: .opacity),
-                removal: .move(edge: goingForward ? .leading : .trailing).combined(with: .opacity)
-            )
+/// First-launch Liquid Glass onboarding (also reused in Settings → Display & Onboarding).
+struct OnboardingView: View {
+    var embedded: Bool = false
+    var onFinish: (() -> Void)? = nil
+    var onCancel: (() -> Void)? = nil
 
-        NavigationStack {
-            ZStack {
-                onboardingBackdrop
+    @Environment(ThemeController.self) private var theme
+    @Environment(LayoutPreferences.self) private var layoutPrefs
+    @Environment(DevicePreferencesStore.self) private var devicePrefs
+    @Environment(LastWaveAppModel.self) private var appModel
 
-                VStack(spacing: 0) {
-                    stepProgressHeader(accentFg: accentFg)
+    @State private var step: OnboardingStep
+    @State private var showYouTubeFields = false
+    @State private var showSpotifyFields = false
+    @State private var isWorking = false
+    @State private var localError: String?
 
-                    ZStack {
-                        switch step {
-                        case 0:
-                            deviceStep(accentFg: accentFg).id(0).transition(stepTransition)
-                        case 1:
-                            audioAddonStep(accentFg: accentFg).id(1).transition(stepTransition)
-                        case 2:
-                            accountsStep(accentFg: accentFg).id(2).transition(stepTransition)
-                        default:
-                            finishStep(accentFg: accentFg).id(3).transition(stepTransition)
-                        }
+    init(embedded: Bool = false, onFinish: (() -> Void)? = nil, onCancel: (() -> Void)? = nil) {
+        self.embedded = embedded
+        self.onFinish = onFinish
+        self.onCancel = onCancel
+        _step = State(initialValue: embedded ? .device : .welcome)
+    }
+
+    private var steps: [OnboardingStep] {
+        embedded ? [.device, .services, .ready] : OnboardingStep.allCases
+    }
+
+    private var stepIndex: Int {
+        steps.firstIndex(of: step) ?? 0
+    }
+
+    var body: some View {
+        ZStack {
+            AppBackdrop()
+            decorativeOrbs
+
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        stepContent
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: step)
-
-                    bottomNavBar(accentFg: accentFg)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 680)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if isRerun {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                }
+                .scrollIndicators(.hidden)
+                footer
             }
         }
-        .sheet(isPresented: $showSpotifySheet) { NavigationStack { SpotifyLoginView(theme: theme) } }
-        .sheet(isPresented: $showYTMSheet) {
-            NavigationStack {
-                YouTubeSignInView { showYTMSheet = false }
-                    .navigationTitle("YouTube Music Sign In")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showYTMSheet = false } } }
-            }
-        }
-        .fileImporter(isPresented: $showAddonFileImporter, allowedContentTypes: [.json, .data]) { res in
-            guard case .success(let url) = res else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                UIHaptics.error(); addonStatus = "Could not read addon file."; return
-            }
-            switch AddonPackageParser.parse(data: data, fileExtension: url.pathExtension) {
-            case .addons(let list):
-                for a in list { settings.addAddon(name: a.name, url: a.url, secret: a.clientSecret) }
-                UIHaptics.success()
-                addonStatus = "Imported \(list.count) addon\(list.count == 1 ? "" : "s")."
-            case .encryptedLWP(let msg): UIHaptics.warning(); addonStatus = msg
-            case .invalid(let msg): UIHaptics.error(); addonStatus = msg
-            }
+        .preferredColorScheme(theme.colorScheme)
+        .onAppear {
+            if embedded && step == .welcome { step = .device }
         }
     }
+
+    private var decorativeOrbs: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Circle()
+                    .fill(theme.accent.opacity(0.28))
+                    .frame(width: proxy.size.width * 0.7)
+                    .blur(radius: 90)
+                    .offset(x: -proxy.size.width * 0.25, y: -proxy.size.height * 0.30)
+                Circle()
+                    .fill(theme.accentSecondary.opacity(0.24))
+                    .frame(width: proxy.size.width * 0.65)
+                    .blur(radius: 100)
+                    .offset(x: proxy.size.width * 0.30, y: proxy.size.height * 0.28)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Header
 
     @ViewBuilder
-    private var onboardingBackdrop: some View {
-        ZStack {
-            theme.background.ignoresSafeArea()
-            MeshArtworkBackground(
-                paletteHexes: ambientHexes,
-                pulseLevel: player.state.isPlaying ? player.rhythmBassLevel : 0,
-                amoled: settings.amoledPureBlack
-            )
-            .opacity(theme.isDark ? (settings.amoledPureBlack ? 0.34 : 0.62) : 0.14)
-            .ignoresSafeArea()
-
-            RadialGradient(
-                colors: [theme.accent.opacity(theme.isDark ? 0.16 : 0.10), .clear],
-                center: .top,
-                startRadius: 20,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
-        }
-    }
-
-    private func stepProgressHeader(accentFg: Color) -> some View {
-        HStack(spacing: 8) {
-            ForEach(0..<4, id: \.self) { idx in
-                let active = idx == step
-                let done = idx < step
-                Capsule()
-                    .fill(active || done ? accentFg : theme.subtleFill)
-                    .opacity(done ? 0.55 : 1.0)
-                    .frame(height: active ? 6 : 5)
-                    .shadow(color: (!reduceMotion && active) ? accentFg.opacity(0.45) : .clear, radius: 6, y: 1)
-                    .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: step)
-            }
-        }
-        .padding(.horizontal, deviceProfile.horizontalPadding)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Onboarding step \(step + 1) of 4")
-    }
-
-    private func deviceStep(accentFg: Color) -> some View {
-        let detected = DeviceCatalog.detectedSpec()
-        let hPad = deviceProfile.horizontalPadding
-        let usingDetected = selectedSpec.matches(detected.machineIdentifier)
-
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Step 1 of 4 · Device Profile", systemImage: "iphone.and.ipad")
-                    .font(.caption.bold())
-                    .foregroundStyle(accentFg)
-                Text("Select Your Apple Device")
-                    .font(.largeTitle.bold())
-                Text("Tunes layout sizing, dock width, download speed, and haptics from your exact Apple hardware.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, hPad)
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    Image(systemName: detected.family == .iPad ? "ipad" : "iphone")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(accentFg)
-                        .frame(width: 44, height: 44)
-                        .background(theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: LastWaveRadius.chip, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Detected: \(detected.marketingName)")
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                        Text(detected.performanceTier.label)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    Button {
-                        UIHaptics.selection()
-                        settings.selectedDeviceID = detected.machineIdentifier
-                    } label: {
-                        Label(usingDetected ? "Active" : "Use", systemImage: usingDetected ? "checkmark" : "sparkles")
-                            .font(.caption.bold())
-                            .padding(.horizontal, 12)
-                            .frame(minWidth: 64, minHeight: 38)
-                            .background(usingDetected ? theme.accent : theme.subtleFill, in: Capsule())
-                            .overlay(Capsule().strokeBorder(usingDetected ? .clear : theme.hairlineBorder, lineWidth: 0.7))
-                            .foregroundStyle(usingDetected ? theme.accent.contrastingForeground : .primary)
-                            .contentShape(Capsule())
-                    }
-                    .pressScaleFeedback(scale: 0.94)
-                    .accessibilityLabel("Use detected \(detected.marketingName)")
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        capabilityPill(detected.chip, icon: "cpu", highlight: true, accentFg: accentFg)
-                        capabilityPill(detected.isProMotion ? "120Hz ProMotion" : "60Hz Display", icon: "sparkles", highlight: detected.isProMotion, accentFg: accentFg)
-                        capabilityPill(detected.supportsHaptics ? "Taptic Engine" : "Audio-Only", icon: detected.supportsHaptics ? "hand.tap" : "speaker.wave.2", highlight: detected.supportsHaptics, accentFg: accentFg)
-                        capabilityPill(detected.screenBadge, icon: detected.family == .iPad ? "ipad" : "iphone", highlight: false, accentFg: accentFg)
-                    }
-                }
-            }
-            .padding(14)
-            .liquidGlassChrome(cornerRadius: LastWaveRadius.card, enabled: settings.liquidGlassEnabled, tintOpacity: 0.14, tintColor: theme.accent)
-            .padding(.horizontal, hPad)
-
-            Picker("Family", selection: $familyFilter) {
-                Text("All").tag(0)
-                Text("iPhone 11+").tag(1)
-                Text("iPad mini 6+").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, hPad)
-            .onChange(of: familyFilter) { _, _ in UIHaptics.selection() }
-
-            TextField("Search model or chip (A13–A19 Pro, M1–M4)", text: $deviceSearch)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, hPad)
-
-            if filteredDevices.isEmpty {
-                ContentUnavailableView.search(text: deviceSearch)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(filteredDevices) { spec in
-                    let isSelected = selectedSpec.machineIdentifier == spec.machineIdentifier
-                    Button {
-                        UIHaptics.selection()
-                        settings.selectedDeviceID = spec.machineIdentifier
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: spec.family == .iPad ? "ipad" : "iphone")
-                                .font(.title3)
-                                .foregroundStyle(isSelected ? accentFg : .secondary)
-                                .frame(width: 28)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(spec.marketingName)
-                                        .font(.subheadline.weight(isSelected ? .bold : .medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(spec.chip)
-                                        .font(.system(size: 10, weight: .bold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(isSelected ? theme.accent.opacity(0.20) : theme.subtleFill, in: Capsule())
-                                        .foregroundStyle(isSelected ? accentFg : .secondary)
-                                }
-                                HStack(spacing: 6) {
-                                    Text(spec.screenBadge)
-                                    Text("·")
-                                    Text(spec.supportsHaptics ? "Taptic" : "Audio-Only")
-                                        .foregroundStyle(spec.supportsHaptics ? accentFg : .secondary)
-                                }
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                            if isSelected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(accentFg)
-                            }
-                        }
-                        .frame(minHeight: 46)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(isSelected ? theme.accent.opacity(0.12) : theme.surface)
-                }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-            }
-        }
-        .padding(.top, 6)
-    }
-
-    private func capabilityPill(_ text: String, icon: String, highlight: Bool, accentFg: Color) -> some View {
-        Label(text, systemImage: icon)
-            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-            .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(highlight ? theme.accent.opacity(0.18) : theme.subtleFill, in: Capsule())
-            .overlay(Capsule().strokeBorder(highlight ? accentFg.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.6))
-            .foregroundStyle(highlight ? accentFg : .secondary)
-    }
-
-    private func audioAddonStep(accentFg: Color) -> some View {
-        let hPad = deviceProfile.horizontalPadding
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Step 2 of 4 · Optional", systemImage: "waveform").font(.caption.bold()).foregroundStyle(accentFg)
-                    Text("Audio Quality & Lossless Addon").font(.title.bold())
-                    Text("Choose your quality tier. Lossless addons are optional — YouTube Music works out of the box.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                VStack(spacing: 10) {
-                    ForEach(AudioQualityTier.allCases) { tier in
-                        let selected = settings.qualityTier == tier
-                        Button { UIHaptics.selection(); settings.qualityTier = tier } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(tier.label).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                                    Text(tier.subtitle).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selected ? accentFg : .secondary)
-                            }
-                            .padding(14)
-                            .frame(minHeight: 54)
-                            .background(selected ? theme.accent.opacity(0.14) : theme.surface, in: RoundedRectangle(cornerRadius: LastWaveRadius.card, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: LastWaveRadius.card, style: .continuous).strokeBorder(selected ? accentFg : theme.hairlineBorder, lineWidth: selected ? 1.4 : 0.7))
-                        }
-                        .pressScaleFeedback(scale: 0.98)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Add Lossless Addon (Optional)").font(.headline)
-                    TextField("Addon Name (e.g. clashflac)", text: $addonName).textFieldStyle(.roundedBorder)
-                    TextField("Base URL (https://...)", text: $addonURL).textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    SecureField("Client Secret (Optional)", text: $addonSecret).textFieldStyle(.roundedBorder)
-                    HStack(spacing: 10) {
-                        let emptyURL = addonURL.trimmingCharacters(in: .whitespaces).isEmpty
-                        Button {
-                            UIHaptics.success()
-                            settings.addAddon(name: addonName, url: addonURL, secret: addonSecret)
-                            addonStatus = "Added \(addonName.isEmpty ? "Lossless Addon" : addonName)."
-                            addonName = ""; addonURL = ""; addonSecret = ""
-                        } label: {
-                            Text("Add Addon")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .background(emptyURL ? theme.subtleFill : theme.accent, in: Capsule())
-                                .foregroundStyle(emptyURL ? .secondary : theme.accent.contrastingForeground)
-                                .contentShape(Capsule())
-                        }
-                        .pressScaleFeedback(scale: 0.95)
-                        .disabled(emptyURL)
-
-                        Button {
-                            UIHaptics.tap()
-                            showAddonFileImporter = true
-                        } label: {
-                            Text("Import JSON / .lwp")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .background(theme.surfaceElevated, in: Capsule())
-                                .overlay(Capsule().strokeBorder(theme.hairlineBorder, lineWidth: 0.7))
-                                .foregroundStyle(.primary)
-                                .contentShape(Capsule())
-                        }
-                        .pressScaleFeedback(scale: 0.95)
-                    }
-                    if let addonStatus { Text(addonStatus).font(.caption).foregroundStyle(accentFg) }
-                    if !settings.addons.isEmpty {
-                        Text("Configured: \(settings.addons.map(\.name).joined(separator: ", "))").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(16)
-                .liquidGlassChrome(cornerRadius: LastWaveRadius.card, enabled: settings.liquidGlassEnabled, tintOpacity: 0.10, tintColor: theme.accent)
-            }
-            .padding(hPad)
-        }
-    }
-
-    private func accountsStep(accentFg: Color) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Step 3 of 4 · Optional", systemImage: "person.crop.circle.badge.plus").font(.caption.bold()).foregroundStyle(accentFg)
-                    Text("Connect Your Accounts").font(.title.bold())
-                    Text("All logins are optional and stored locally in Keychain. Skip anytime and configure later in Settings.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                accountCard(title: "Spotify Login & Import", subtitle: SpotifyAuthManager.shared.isConnected ? "Connected (\(SpotifyAuthManager.shared.authMode.label))" : "OAuth PKCE, Bearer token, or sp_dc cookie", icon: "music.note.list", connected: SpotifyAuthManager.shared.isConnected, accentFg: accentFg) { showSpotifySheet = true }
-                accountCard(title: "YouTube Music Account", subtitle: settings.ytIsConnected ? "Connected as \(settings.ytAccountName ?? "Account")" : "Sync likes, history, and personal playlists", icon: "play.rectangle.fill", connected: settings.ytIsConnected, accentFg: accentFg) { showYTMSheet = true }
-                Text("Last.fm, ListenBrainz, and Discord Rich Presence are available in Settings → Integrations.").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(deviceProfile.horizontalPadding)
-        }
-    }
-
-    private func accountCard(title: String, subtitle: String, icon: String, connected: Bool, accentFg: Color, action: @escaping () -> Void) -> some View {
-        Button { UIHaptics.tap(); action() } label: {
-            HStack(spacing: 14) {
-                Image(systemName: connected ? "checkmark.seal.fill" : icon).font(.title2).foregroundStyle(accentFg)
-                    .frame(width: 46, height: 46).background(theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: LastWaveRadius.chip, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).foregroundStyle(.primary)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(14)
-            .frame(minHeight: 60)
-            .liquidGlassChrome(cornerRadius: LastWaveRadius.card, enabled: settings.liquidGlassEnabled, tintOpacity: 0.12, tintColor: theme.accent)
-        }
-        .pressScaleFeedback(scale: 0.98)
-    }
-
-    private func finishStep(accentFg: Color) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Step 4 of 4 · Ready", systemImage: "sparkles").font(.caption.bold()).foregroundStyle(accentFg)
-                    Text("Appearance & Haptics").font(.title.bold())
-                    HStack(spacing: 6) {
-                        Text("Configured for \(selectedSpec.marketingName)")
-                        Text(selectedSpec.chip)
-                            .font(.system(size: 10, weight: .bold))
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(theme.accent.opacity(0.18), in: Capsule())
-                            .foregroundStyle(accentFg)
-                    }
-                    .font(.subheadline).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    Picker("Theme", selection: Bindable(settings).themeMode) { ForEach(ThemeMode.allCases) { m in Text(m.label).tag(m) } }.pickerStyle(.segmented)
-                    Toggle("Pure Black AMOLED", isOn: Bindable(settings).amoledPureBlack).tint(accentFg)
-                    Toggle("Liquid Glass Surfaces", isOn: Bindable(settings).liquidGlassEnabled).tint(accentFg)
-                    Toggle("Live Audio Spectrum Bars", isOn: Bindable(settings).spectrumVisualizerEnabled).tint(accentFg)
-                }
-                .padding(16)
-                .liquidGlassChrome(cornerRadius: LastWaveRadius.card, enabled: settings.liquidGlassEnabled, tintOpacity: 0.10, tintColor: theme.accent)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Music Haptics").font(.headline)
-                    if selectedSpec.supportsHaptics {
-                        Toggle("Beat-Synced Music Haptics", isOn: Bindable(settings).musicHaptics.enabled).tint(accentFg)
-                            .onChange(of: settings.musicHaptics) { _, cfg in MusicHapticsEngine.shared.updateConfig(cfg) }
-                        Picker("Haptics Engine", selection: Bindable(settings).musicHaptics.backend) { ForEach(MusicHapticsBackend.allCases) { b in Text(b.label).tag(b) } }
-                        Text("Tip: On LiveContainer, choose Taptic Fallback if Auto feels quiet.").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Label("Selected iPad profile has no Taptic Engine — music haptics are bypassed automatically.", systemImage: "ipad").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(16)
-                .liquidGlassChrome(cornerRadius: LastWaveRadius.card, enabled: settings.liquidGlassEnabled, tintOpacity: 0.10, tintColor: theme.accent)
-            }
-            .padding(deviceProfile.horizontalPadding)
-        }
-    }
-
-    private func bottomNavBar(accentFg: Color) -> some View {
+    private var header: some View {
         HStack(spacing: 12) {
-            if step > 0 {
+            if embedded {
                 Button {
-                    UIHaptics.softTap()
-                    goingForward = false
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { step -= 1 }
+                    if stepIndex > 0 {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { step = steps[stepIndex - 1] }
+                    } else {
+                        (onCancel ?? onFinish)?()
+                    }
                 } label: {
-                    Text("Back")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 48)
-                        .background(theme.surfaceElevated, in: Capsule())
-                        .overlay(Capsule().strokeBorder(theme.hairlineBorder, lineWidth: 0.7))
-                        .foregroundStyle(.primary)
-                        .contentShape(Capsule())
+                    Image(systemName: stepIndex > 0 ? "chevron.left" : "xmark")
+                        .font(.system(size: 14, weight: .bold))
                 }
-                .pressScaleFeedback(scale: 0.95)
+                .buttonStyle(GlassIconButtonStyle(size: 38))
+                .accessibilityLabel(stepIndex > 0 ? "Previous step" : "Close")
+                Text("Device & Display")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(theme.accent)
+                    Text("LastWave")
+                        .font(.system(.headline, design: .rounded, weight: .heavy))
+                        .foregroundStyle(theme.primaryText)
+                }
             }
             Spacer()
-            if step == 1 || step == 2 {
-                Button {
-                    UIHaptics.softTap()
-                    goingForward = true
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { step += 1 }
-                } label: {
-                    Text("Skip")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 56, minHeight: 48)
-                        .contentShape(Rectangle())
-                }
-                .pressScaleFeedback(scale: 0.95)
+            if !embedded {
+                Text("\(stepIndex + 1) / \(steps.count)")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.secondaryText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .glassCapsule(tint: theme.accent, intensity: 0.5)
             }
-            Button {
-                UIHaptics.firmTap()
-                if step < 3 {
-                    goingForward = true
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { step += 1 }
-                } else {
-                    settings.hasCompletedOnboarding = true
-                    DiagnosticsLog.shared.record(.device, .info, "Profile confirmed: \(selectedSpec.marketingName) (\(selectedSpec.machineIdentifier))")
-                    onComplete(); dismiss()
-                }
-            } label: {
-                Text(step < 3 ? "Continue" : "Start Listening")
-                    .font(.subheadline.weight(.bold))
-                    .padding(.horizontal, 24)
-                    .frame(minHeight: 48)
-                    .background(theme.accent, in: Capsule())
-                    .foregroundStyle(theme.accent.contrastingForeground)
-                    .contentShape(Capsule())
-            }
-            .pressScaleFeedback(scale: 0.96)
         }
-        .padding(.horizontal, deviceProfile.horizontalPadding)
-        .padding(.vertical, 12)
-        .background(theme.surface.opacity(settings.liquidGlassEnabled ? 0.85 : 0.96))
-        .overlay(alignment: .top) {
-            Rectangle().fill(theme.hairlineBorder).frame(height: 0.6)
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+
+        // Progress segments
+        HStack(spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, _ in
+                Capsule()
+                    .fill(index <= stepIndex ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(Color.white.opacity(0.16)))
+                    .frame(height: 4)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: Step Content
+
+    @ViewBuilder
+    private var stepContent: some View {
+        switch step {
+        case .welcome:
+            welcomeStep
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+        case .device:
+            deviceStep
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+        case .services:
+            servicesStep
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+        case .ready:
+            readyStep
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+        }
+    }
+
+    // MARK: Welcome
+
+    private var welcomeStep: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary, theme.palette.tertiary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 112, height: 112)
+                        .shadow(color: theme.accent.opacity(0.55), radius: 28, x: 0, y: 12)
+                    Image(systemName: "waveform.path")
+                        .font(.system(size: 46, weight: .semibold))
+                        .foregroundStyle(.white)
+                    LiquidSheenOverlay(intensity: 1.0, cornerRadius: 56)
+                        .frame(width: 112, height: 112)
+                        .clipShape(Circle())
+                }
+                .padding(.top, 18)
+
+                Text("LastWave")
+                    .font(.system(size: 42, weight: .heavy, design: .rounded))
+                    .foregroundStyle(theme.primaryText)
+                Text("Your music, in Liquid Glass.")
+                    .font(.system(.title3, design: .rounded, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+            }
+            .frame(maxWidth: .infinity)
+
+            LiquidGlassCard(cornerRadius: 28, padding: 18, animated: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    featureRow(symbol: "iphone.gen3", title: "Device-aware layout", detail: "Pick your iPhone or iPad and watch spacing adapt live.")
+                    featureRow(symbol: "waveform.badge.magnifyingglass", title: "Hi-Res lossless addons", detail: "Up to 24-bit / 192 kHz FLAC with SponsorBlock & lyrics providers.")
+                    featureRow(symbol: "waveform.path.ecg", title: "Music Haptics", detail: "Feel bass, drums and vocals through CoreHaptics + vDSP.")
+                    featureRow(symbol: "sparkles.rectangle.stack", title: "Canvas & widgets", detail: "Looping Canvas video, Lock Screen lyrics and Home Screen controls.")
+                }
+            }
+
+            Button {
+                advance()
+            } label: {
+                Label("Get Started", systemImage: "arrow.right")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+            }
+            .buttonStyle(ProminentGlassButtonStyle())
+        }
+    }
+
+    private func featureRow(symbol: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(theme.accent)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(theme.accent.opacity(0.16)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+                Text(detail)
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Device & Display
+
+    private var deviceStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(embedded ? "Device, Ratio & Density" : "Tune LastWave to your screen")
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+                Text("Choose a device frame, aspect ratio and UI density. Everything previews live and applies instantly.")
+                    .font(.system(.subheadline, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+            }
+
+            livePreview
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Device")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.secondaryText)
+                    .textCase(.uppercase)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(DeviceModelPreset.allCases) { device in
+                            deviceCard(device)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .scrollIndicators(.hidden)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Screen Aspect Ratio")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.secondaryText)
+                    .textCase(.uppercase)
+                FlowLayout(spacing: 8) {
+                    ForEach(AspectRatioPreset.allCases) { ratio in
+                        GlassChip(
+                            title: ratio == .automatic ? "Auto · \(layoutPrefs.devicePreset.subtitle.components(separatedBy: " · ").last ?? "")" : ratio.label,
+                            systemImage: ratio == .automatic ? "wand.and.stars" : "rectangle.dashed",
+                            isSelected: layoutPrefs.aspectPreset == ratio,
+                            tint: theme.accent
+                        ) {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                layoutPrefs.aspectPreset = ratio
+                                layoutPrefs.apply(to: devicePrefs)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("UI Density Scale")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.secondaryText)
+                    .textCase(.uppercase)
+                HStack(spacing: 10) {
+                    ForEach(DensityPreset.allCases) { density in
+                        densityCard(density)
+                    }
+                }
+            }
+
+            LiquidGlassCard(cornerRadius: 22, padding: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Live layout metrics", systemImage: "ruler")
+                            .font(.system(.footnote, design: .rounded, weight: .bold))
+                            .foregroundStyle(theme.primaryText)
+                        Spacer()
+                        StatusBadge(text: layoutPrefs.effectiveBucket.rawValue.capitalized, symbol: "rectangle.inset.filled", tint: theme.accent)
+                    }
+                    let m = layoutPrefs.metrics
+                    HStack(spacing: 14) {
+                        metricPill(icon: "arrow.left.and.right", text: "Padding \(Int(m.screenPadding))pt")
+                        metricPill(icon: "rectangle.bottomthird.inset.filled", text: "Mini \(Int(m.miniPlayerHeight))pt")
+                        metricPill(icon: "photo", text: "Art \(Int(m.heroArtworkSize))pt")
+                        metricPill(icon: "square.grid.2x2", text: "\(m.gridColumns) cols")
+                    }
+                }
+            }
+        }
+    }
+
+    private var livePreview: some View {
+        let m = layoutPrefs.metrics
+        return VStack(spacing: 10) {
+            DeviceBezelFrame(device: layoutPrefs.devicePreset, ratio: layoutPrefs.effectiveRatio, isTablet: layoutPrefs.effectiveBucket == .tablet) {
+                MiniatureAppPreview(metrics: m, accent: theme.accent, accentSecondary: theme.accentSecondary, isLight: theme.colorScheme == .light)
+            }
+            .frame(width: previewWidth, height: previewWidth / layoutPrefs.effectiveRatio)
+            .animation(.spring(response: 0.45, dampingFraction: 0.82), value: layoutPrefs.effectiveRatio)
+            .animation(.spring(response: 0.45, dampingFraction: 0.82), value: layoutPrefs.devicePreset)
+            .animation(.spring(response: 0.45, dampingFraction: 0.82), value: layoutPrefs.density)
+
+            Text("\(layoutPrefs.devicePreset.title) · \(ratioLabel) · \(layoutPrefs.density.label)")
+                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .foregroundStyle(theme.secondaryText)
+        }
+    }
+
+    private var previewWidth: CGFloat {
+        // Keep tall 19.5:9 frames fitting inside the visible step height.
+        min(210, 330 * layoutPrefs.effectiveRatio)
+    }
+
+    private var ratioLabel: String {
+        let ratio = layoutPrefs.effectiveRatio
+        return layoutPrefs.aspectPreset == .automatic ? String(format: "%.2f:1", ratio) : (layoutPrefs.aspectPreset.label)
+    }
+
+    private func deviceCard(_ device: DeviceModelPreset) -> some View {
+        let selected = layoutPrefs.devicePreset == device
+        return Button {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
+                layoutPrefs.devicePreset = device
+                layoutPrefs.apply(to: devicePrefs)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: device.symbol)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(selected ? .white : theme.accent)
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.white)
+                    }
+                }
+                Text(device.title)
+                    .font(.system(.footnote, design: .rounded, weight: .bold))
+                    .foregroundStyle(selected ? .white : theme.primaryText)
+                    .lineLimit(1)
+                Text(device.subtitle)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(selected ? Color.white.opacity(0.82) : theme.secondaryText)
+                    .lineLimit(1)
+            }
+            .padding(12)
+            .frame(width: 158, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(selected ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(theme.mode == .light ? Color.white.opacity(0.5) : Color.white.opacity(0.07)))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(selected ? Color.white.opacity(0.35) : theme.hairline, lineWidth: 0.8)
+                    )
+            }
+            .shadow(color: selected ? theme.accent.opacity(0.35) : .clear, radius: 14, x: 0, y: 8)
+            .scaleEffect(selected ? 1.0 : 0.97)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(device.title), \(device.subtitle)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func densityCard(_ density: DensityPreset) -> some View {
+        let selected = layoutPrefs.density == density
+        return Button {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                layoutPrefs.density = density
+                layoutPrefs.apply(to: devicePrefs)
+            }
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: density.symbol)
+                    .font(.system(size: 15, weight: .bold))
+                Text(density.label)
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+            }
+            .foregroundStyle(selected ? .white : theme.primaryText)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(selected ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(theme.mode == .light ? Color.white.opacity(0.5) : Color.white.opacity(0.07)))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? Color.white.opacity(0.3) : theme.hairline, lineWidth: 0.7))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func metricPill(icon: String, text: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.accent)
+            Text(text)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Services
+
+    private var servicesStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Connect your music")
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+                Text("Bring your library from YouTube Music or Spotify, then dial in addons and haptics. You can change all of this later in Settings.")
+                    .font(.system(.subheadline, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+            }
+
+            serviceCardYouTube
+            serviceCardSpotify
+
+            LiquidGlassCard(cornerRadius: 26, padding: 16, animated: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Audio & Addons")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+
+                    GlassToggleRow(
+                        title: "Lossless Hi-Res Addons",
+                        subtitle: "Race lossless FLAC providers up to 24-bit / 192 kHz",
+                        systemImage: "waveform.badge.plus",
+                        tint: theme.accent,
+                        isOn: Binding(
+                            get: { appModel.playback.addonsState.raceModeEnabled },
+                            set: { appModel.playback.addonsState.raceModeEnabled = $0 }
+                        )
+                    )
+                    Divider().overlay(theme.hairline)
+                    GlassToggleRow(
+                        title: "SponsorBlock",
+                        subtitle: "Skip non-music sections automatically",
+                        systemImage: "forward.end.fill",
+                        tint: theme.accent,
+                        isOn: Binding(
+                            get: { appModel.playback.addonsState.sponsorBlockEnabled },
+                            set: { appModel.playback.addonsState.sponsorBlockEnabled = $0 }
+                        )
+                    )
+                }
+            }
+
+            hapticsCard
+
+            if let error = localError ?? appModel.playback.authState.lastSyncError {
+                ErrorBanner(message: error)
+            }
+        }
+    }
+
+    private var serviceCardYouTube: some View {
+        let connected = appModel.playback.authState.youtubeAccount != nil
+        return LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.red.opacity(0.85))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "play.fill")
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("YouTube Music")
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .foregroundStyle(theme.primaryText)
+                        Text(connected ? "Connected · two-way library sync" : "Search, Quick Picks, Moods & synced library")
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    Spacer(minLength: 6)
+                    if connected {
+                        StatusBadge(text: "Connected", symbol: "checkmark.circle.fill", tint: .green)
+                    }
+                }
+                if !connected {
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showYouTubeFields.toggle() }
+                    } label: {
+                        Label(showYouTubeFields ? "Hide sign-in" : "Connect YouTube Music", systemImage: "link")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: Color.red, prominent: showYouTubeFields))
+                    if showYouTubeFields {
+                        VStack(spacing: 10) {
+                            GlassInputField(title: "Cookie header", placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…", isSecure: true, text: $appModel.ytCookieInput)
+                            GlassInputField(title: "Auth user index", placeholder: "0", text: $appModel.ytAuthUserInput)
+                            Button {
+                                Task {
+                                    localError = nil
+                                    await appModel.connectYouTubeMusic()
+                                    if appModel.playback.authState.youtubeAccount != nil { showYouTubeFields = false }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if appModel.playback.authState.isSyncing { ProgressView().tint(.white) }
+                                    Text(appModel.playback.authState.isSyncing ? "Connecting…" : "Sign In & Sync Library")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                            .disabled(appModel.playback.authState.isSyncing)
+                        }
+                    }
+                } else {
+                    Button {
+                        Task { await appModel.syncYouTubeMusic() }
+                    } label: {
+                        Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                }
+            }
+        }
+    }
+
+    private var serviceCardSpotify: some View {
+        let connected = appModel.playback.authState.spotifyAccount != nil
+        return LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.green.opacity(0.85))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "waveform")
+                            .foregroundStyle(.black)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Spotify")
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .foregroundStyle(theme.primaryText)
+                        Text(connected ? "Connected · imported playlists & Canvas" : "Import Liked Songs, playlists & Canvas")
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    Spacer(minLength: 6)
+                    if connected {
+                        StatusBadge(text: "Connected", symbol: "checkmark.circle.fill", tint: .green)
+                    }
+                }
+                if !connected {
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showSpotifyFields.toggle() }
+                    } label: {
+                        Label(showSpotifyFields ? "Hide sign-in" : "Connect Spotify", systemImage: "link")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: Color.green, prominent: showSpotifyFields))
+                    if showSpotifyFields {
+                        VStack(spacing: 10) {
+                            GlassInputField(title: "Client ID (for OAuth PKCE)", placeholder: "Spotify Developer Client ID", text: $appModel.spotifyClientId)
+                            Button {
+                                Task {
+                                    localError = nil
+                                    isWorking = true
+                                    await appModel.connectSpotifyWithPKCE()
+                                    isWorking = false
+                                    if appModel.playback.authState.spotifyAccount != nil { showSpotifyFields = false }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if isWorking { ProgressView().tint(.white) }
+                                    Text(isWorking ? "Waiting for Spotify…" : "Sign In with PKCE")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                            .disabled(isWorking)
+
+                            HStack {
+                                Rectangle().fill(theme.hairline).frame(height: 0.6)
+                                Text("or import a token")
+                                    .font(.system(.caption2, design: .rounded))
+                                    .foregroundStyle(theme.secondaryText)
+                                Rectangle().fill(theme.hairline).frame(height: 0.6)
+                            }
+                            GlassInputField(title: "Bearer token or sp_dc cookie", placeholder: "BQB… or sp_dc=…", isSecure: true, text: $appModel.spotifyTokenInput)
+                            Button {
+                                Task {
+                                    localError = nil
+                                    isWorking = true
+                                    await appModel.importSpotifyToken()
+                                    isWorking = false
+                                    if appModel.playback.authState.spotifyAccount != nil { showSpotifyFields = false }
+                                }
+                            } label: {
+                                Text("Import Session & Sync")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                            .disabled(isWorking)
+                        }
+                    }
+                } else {
+                    Button {
+                        Task { await appModel.syncSpotifyContent() }
+                    } label: {
+                        Label("Sync Liked Songs & Playlists", systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                }
+            }
+        }
+    }
+
+    private var hapticsCard: some View {
+        let haptics = appModel.playback.hapticsEngine
+        let enabled = Binding<Bool>(
+            get: { haptics.state.config.enabled },
+            set: { newValue in
+                var config = haptics.state.config
+                config.enabled = newValue
+                haptics.updateConfig(config)
+                if newValue { haptics.triggerPreviewPulse() }
+            }
+        )
+        let preset = Binding<MusicHapticsPreset>(
+            get: { haptics.state.config.preset },
+            set: { newValue in
+                var config = haptics.state.config
+                config.preset = newValue
+                haptics.updateConfig(config)
+            }
+        )
+        return LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                    Text("Music Haptics")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer()
+                    if haptics.state.isHardwareSupported {
+                        StatusBadge(text: "Taptic Ready", symbol: "iphone.radiowaves.left.and.right", tint: theme.accent)
+                    } else {
+                        StatusBadge(text: "Unavailable", symbol: "exclamationmark.circle", tint: .orange)
+                    }
+                }
+                GlassToggleRow(
+                    title: "Feel the music",
+                    subtitle: "CoreHaptics + FFT beat detection, with Taptic fallback",
+                    systemImage: "waveform",
+                    tint: theme.accent,
+                    isOn: enabled
+                )
+                HStack(spacing: 8) {
+                    ForEach(MusicHapticsPreset.allCases, id: \.self) { item in
+                        GlassChip(title: item.label, systemImage: item == .subtle ? "wind" : (item == .balanced ? "equal" : "bolt.fill"), isSelected: preset.wrappedValue == item, tint: theme.accent) {
+                            preset.wrappedValue = item
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        haptics.triggerPreviewPulse()
+                    } label: {
+                        Label("Preview", systemImage: "play.fill")
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                }
+            }
+        }
+    }
+
+    // MARK: Ready
+
+    private var readyStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("You're all set")
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+                Text("LastWave is tuned to your device. Pick a look and jump in.")
+                    .font(.system(.subheadline, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+            }
+
+            LiquidGlassCard(cornerRadius: 26, padding: 16, animated: true) {
+                VStack(alignment: .leading, spacing: 12) {
+                    summaryRow(icon: "iphone.gen3", title: "Device", value: layoutPrefs.devicePreset.title)
+                    summaryRow(icon: "rectangle.dashed", title: "Aspect ratio", value: ratioLabel)
+                    summaryRow(icon: "arrow.up.left.and.arrow.down.right", title: "Density", value: "\(layoutPrefs.density.label) · \(Int(layoutPrefs.density.scale * 100))%")
+                    summaryRow(icon: "waveform.badge.plus", title: "Lossless addons", value: appModel.playback.addonsState.raceModeEnabled ? "Hi-Res up to 24-bit / 192 kHz" : "Off")
+                    summaryRow(icon: "forward.end.fill", title: "SponsorBlock", value: appModel.playback.addonsState.sponsorBlockEnabled ? "Auto-skip on" : "Off")
+                    summaryRow(icon: "waveform.path.ecg", title: "Music Haptics", value: appModel.playback.hapticsEngine.state.config.enabled ? "\(appModel.playback.hapticsEngine.state.config.preset.label) preset" : "Off")
+                    summaryRow(icon: "person.2.wave.2", title: "Accounts", value: accountSummary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Appearance")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(theme.secondaryText)
+                    .textCase(.uppercase)
+                HStack(spacing: 10) {
+                    ForEach(ThemeMode.allCases) { mode in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.25)) { theme.mode = mode }
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: mode.symbol)
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text(mode.label)
+                                    .font(.system(.caption, design: .rounded, weight: .bold))
+                            }
+                            .foregroundStyle(theme.mode == mode ? .white : theme.primaryText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .fill(theme.mode == mode ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Color.white.opacity(theme.colorScheme == .light ? 0.5 : 0.07)))
+                                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.mode == mode ? Color.white.opacity(0.3) : theme.hairline, lineWidth: 0.7))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(LastWavePalette.allCases) { palette in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) { theme.palette = palette }
+                            } label: {
+                                Circle()
+                                    .fill(LinearGradient(colors: palette.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 34, height: 34)
+                                    .overlay(Circle().strokeBorder(.white.opacity(theme.palette == palette ? 0.95 : 0.2), lineWidth: theme.palette == palette ? 2.5 : 1))
+                                    .scaleEffect(theme.palette == palette ? 1.08 : 1.0)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(palette.name)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .scrollIndicators(.hidden)
+                Text("Palette: \(theme.palette.name)")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(theme.secondaryText)
+            }
+
+            Button {
+                finishOnboarding()
+            } label: {
+                Label(embedded ? "Apply Display Settings" : "Enter LastWave", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+            }
+            .buttonStyle(ProminentGlassButtonStyle())
+        }
+    }
+
+    private var accountSummary: String {
+        var parts: [String] = []
+        if appModel.playback.authState.youtubeAccount != nil { parts.append("YouTube Music") }
+        if appModel.playback.authState.spotifyAccount != nil { parts.append("Spotify") }
+        return parts.isEmpty ? "Guest mode · add later" : parts.joined(separator: " · ")
+    }
+
+    private func summaryRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(theme.accent)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(theme.accent.opacity(0.15)))
+            Text(title)
+                .font(.system(.footnote, design: .rounded, weight: .semibold))
+                .foregroundStyle(theme.secondaryText)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(.footnote, design: .rounded, weight: .bold))
+                .foregroundStyle(theme.primaryText)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+        }
+    }
+
+    // MARK: Footer
+
+    @ViewBuilder
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if stepIndex > 0 {
+                Button {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) {
+                        step = steps[stepIndex - 1]
+                    }
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+            }
+            if step != .welcome && step != .ready {
+                Button {
+                    advance()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Continue")
+                        Image(systemName: "arrow.right")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                }
+                .buttonStyle(ProminentGlassButtonStyle())
+            } else if step == .ready && embedded {
+                Button {
+                    finishOnboarding()
+                } label: {
+                    Label("Apply Settings", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                }
+                .buttonStyle(ProminentGlassButtonStyle())
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .background(
+            LinearGradient(colors: [Color.clear, (theme.mode == .light ? Color.white : Color.black).opacity(0.35)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        )
+    }
+
+    // MARK: Actions
+
+    private func advance() {
+        guard let idx = steps.firstIndex(of: step) else { return }
+        if idx + 1 < steps.count {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                step = steps[idx + 1]
+            }
+        }
+    }
+
+    private func finishOnboarding() {
+        layoutPrefs.apply(to: devicePrefs)
+        devicePrefs.markOnboardingComplete()
+        appModel.showToast("Layout applied · \(layoutPrefs.devicePreset.title) · \(layoutPrefs.density.label)")
+        if let onFinish {
+            onFinish()
+        }
+    }
+}
+
+// MARK: - Prominent Glass Button Style
+
+struct ProminentGlassButtonStyle: ButtonStyle {
+    @Environment(ThemeController.self) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(.headline, design: .rounded, weight: .bold))
+            .foregroundStyle(.white)
+            .background(
+                ZStack {
+                    Capsule(style: .continuous)
+                        .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    RefractiveGlassSheet(cornerRadius: 999, strength: 10, animated: false, opacity: 0.45)
+                        .clipShape(Capsule(style: .continuous))
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.9)
+                }
+            )
+            .clipShape(Capsule(style: .continuous))
+            .shadow(color: theme.accent.opacity(scheme == .light ? 0.32 : 0.48), radius: configuration.isPressed ? 8 : 18, x: 0, y: configuration.isPressed ? 4 : 10)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Device Bezel Frame & Miniature Live Preview
+
+struct DeviceBezelFrame<Content: View>: View {
+    let device: DeviceModelPreset
+    let ratio: CGFloat
+    let isTablet: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let corner = isTablet ? w * 0.055 : (device == .seCompact ? w * 0.09 : w * 0.145)
+            let bezel = isTablet ? max(5, w * 0.035) : max(4, w * 0.045)
+            let innerW = max(w - bezel * 2, 1)
+            let innerH = max(h - bezel * 2, 1)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(hex: 0x3A3F4B), Color(hex: 0x12141A), Color(hex: 0x2B2F3A)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08), .white.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.45), radius: 20, x: 0, y: 14)
+
+                content()
+                    .frame(width: innerW, height: innerH)
+                    .clipShape(RoundedRectangle(cornerRadius: max(corner - bezel, 6), style: .continuous))
+                    .overlay(alignment: .top) {
+                        if device != .seCompact && !isTablet {
+                            Capsule()
+                                .fill(Color.black)
+                                .frame(width: innerW * 0.27, height: max(6, innerH * 0.032))
+                                .padding(.top, max(4, innerH * 0.014))
+                        } else if isTablet {
+                            Circle()
+                                .fill(Color.black.opacity(0.75))
+                                .frame(width: 4, height: 4)
+                                .padding(.top, 5)
+                        }
+                    }
+            }
+        }
+        .aspectRatio(ratio, contentMode: .fit)
+    }
+}
+
+/// Miniature rendering of the LastWave UI that reacts live to density + aspect changes.
+struct MiniatureAppPreview: View {
+    let metrics: LayoutMetrics
+    let accent: Color
+    let accentSecondary: Color
+    let isLight: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let scale = metrics.densityScale
+            let pad = max(8, 13 * scale)
+            let miniH = max(20, (metrics.miniPlayerHeight / 62) * 25)
+            let artSize = min(w * 0.62 * scale, h * 0.36)
+
+            ZStack {
+                LinearGradient(
+                    colors: isLight
+                        ? [Color(hex: 0xF3F5FF), Color(hex: 0xE6EBFF), accent.opacity(0.35)]
+                        : [Color(hex: 0x070910), Color(hex: 0x101528), accent.opacity(0.45)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                VStack(alignment: .leading, spacing: max(5, 8 * scale)) {
+                    // Status bar
+                    HStack {
+                        Text("9:41")
+                            .font(.system(size: max(6, 7 * scale), weight: .bold, design: .rounded))
+                        Spacer()
+                        HStack(spacing: 3) {
+                            Image(systemName: "cellularbars")
+                            Image(systemName: "wifi")
+                            Image(systemName: "battery.75percent")
+                        }
+                        .font(.system(size: max(5, 6 * scale), weight: .semibold))
+                    }
+                    .foregroundStyle(isLight ? Color.black.opacity(0.7) : Color.white.opacity(0.8))
+                    .padding(.top, h * 0.055)
+
+                    // Header
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: max(10, 12 * scale), height: max(10, 12 * scale))
+                        Text("LastWave")
+                            .font(.system(size: max(8, 10 * scale), weight: .heavy, design: .rounded))
+                            .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
+                        Spacer()
+                        Image(systemName: "person.crop.circle")
+                            .font(.system(size: max(9, 11 * scale)))
+                            .foregroundStyle(isLight ? Color.black.opacity(0.5) : Color.white.opacity(0.65))
+                    }
+
+                    // Hero artwork
+                    ZStack(alignment: .bottomLeading) {
+                        RoundedRectangle(cornerRadius: max(8, 12 * scale), style: .continuous)
+                            .fill(LinearGradient(colors: [accent, accentSecondary, accent.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(height: artSize)
+                            .overlay(alignment: .topTrailing) {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: max(14, 20 * scale), weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.55))
+                                    .padding(8)
+                            }
+                            .overlay(alignment: .bottomLeading) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Liquid Hi-Fi")
+                                        .font(.system(size: max(7, 9 * scale), weight: .heavy, design: .rounded))
+                                    Text("Lossless · 24-bit / 192 kHz")
+                                        .font(.system(size: max(5, 6.5 * scale), weight: .semibold, design: .rounded))
+                                        .opacity(0.85)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(8)
+                            }
+                    }
+
+                    // Grid of cards
+                    HStack(spacing: 6) {
+                        ForEach(0..<metrics.gridColumns, id: \.self) { idx in
+                            VStack(alignment: .leading, spacing: 3) {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(LinearGradient(colors: [accent.opacity(0.85 - Double(idx) * 0.12), accentSecondary.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(height: max(22, artSize * 0.42 * scale))
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35))
+                                    .frame(width: w * 0.22, height: max(3, 3.5 * scale))
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.16))
+                                    .frame(width: w * 0.15, height: max(2.5, 3 * scale))
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    // Floating glass mini-player (height + artwork follow density)
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: max(16, miniH * 0.62), height: max(16, miniH * 0.62))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Midnight Drive")
+                                .font(.system(size: max(6, 7.5 * scale), weight: .bold, design: .rounded))
+                            Text("LastWave Radio")
+                                .font(.system(size: max(5, 6 * scale), weight: .medium, design: .rounded))
+                                .opacity(0.7)
+                        }
+                        .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
+                        Spacer(minLength: 0)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: max(8, 9 * scale), weight: .bold))
+                            .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: max(8, 9 * scale), weight: .bold))
+                            .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: miniH)
+                    .background(
+                        RoundedRectangle(cornerRadius: miniH / 2, style: .continuous)
+                            .fill(isLight ? Color.white.opacity(0.62) : Color.white.opacity(0.16))
+                            .overlay(RoundedRectangle(cornerRadius: miniH / 2, style: .continuous).strokeBorder(.white.opacity(0.4), lineWidth: 0.7))
+                    )
+                }
+                .padding(.horizontal, pad)
+                .padding(.bottom, max(8, 11 * scale))
+            }
         }
     }
 }

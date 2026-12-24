@@ -1,0 +1,216 @@
+import SwiftUI
+
+// MARK: - Up Next & Queue Sheet
+
+struct QueueSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeController.self) private var theme
+    @Environment(LastWaveAppModel.self) private var appModel
+
+    @State private var isEditing = false
+
+    private var queueState: QueueState {
+        appModel.playback.state.queue
+    }
+
+    private var currentTrack: PlayableTrack? {
+        appModel.playback.state.currentTrack
+    }
+
+    var body: some View {
+        ZStack {
+            AppBackdrop()
+
+            VStack(spacing: 0) {
+                SheetGlassHeader(
+                    title: "Playing Queue",
+                    subtitle: "\(queueState.items.count) tracks · \(queueState.sourceLabel)",
+                    onDismiss: { dismiss() }
+                )
+
+                if queueState.items.isEmpty {
+                    EmptyStateCard(
+                        symbol: "music.note.list",
+                        title: "Queue is Empty",
+                        message: "Play a song or playlist to build your Up Next queue."
+                    )
+                    .padding(24)
+                } else {
+                    List {
+                        // Sleep Timer Section
+                        Section {
+                            sleepTimerCard
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+
+                        // Up Next Track List Section
+                        Section {
+                            ForEach(Array(queueState.items.enumerated()), id: \.element.id) { index, track in
+                                let isCurrent = index == queueState.currentIndex
+                                TrackRow(
+                                    track: track,
+                                    index: index + 1,
+                                    isCurrent: isCurrent,
+                                    isPlaying: isCurrent && appModel.playback.state.isPlaying,
+                                    isFavorite: appModel.isFavorite(trackId: track.id),
+                                    onPlay: {
+                                        Task { @MainActor in
+                                            await appModel.playback.play(
+                                                tracks: queueState.items,
+                                                startIndex: index,
+                                                sourceLabel: queueState.sourceLabel
+                                            )
+                                        }
+                                    },
+                                    onFavorite: {
+                                        Task { await appModel.toggleFavorite(for: track) }
+                                    },
+                                    onMore: {
+                                        // Option to delete
+                                        appModel.playback.removeFromQueue(at: index)
+                                    }
+                                )
+                                .listRowBackground(
+                                    isCurrent
+                                        ? theme.surfaceTint.opacity(0.3)
+                                        : Color.clear
+                                )
+                            }
+                            .onDelete { offsets in
+                                for index in offsets {
+                                    appModel.playback.removeFromQueue(at: index)
+                                }
+                            }
+                            .onMove { source, destination in
+                                if let from = source.first {
+                                    appModel.playback.moveQueueItem(from: from, to: destination)
+                                }
+                            }
+                        } header: {
+                            HStack {
+                                Text("Up Next")
+                                    .font(.system(.caption, design: .rounded, weight: .bold))
+                                    .foregroundStyle(theme.secondaryText)
+                                Spacer()
+                                Button(isEditing ? "Done" : "Reorder") {
+                                    isEditing.toggle()
+                                }
+                                .font(.system(.caption, design: .rounded, weight: .bold))
+                                .foregroundStyle(theme.accent)
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .environment(\.editMode, .constant(isEditing ? EditMode.active : EditMode.inactive))
+                }
+
+                // Footer Controls: Shuffle & Repeat Toggles
+                footerControls
+            }
+        }
+    }
+
+    // MARK: Sleep Timer Card
+
+    private var sleepTimerCard: some View {
+        LiquidGlassCard(cornerRadius: 22, padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Sleep Timer", systemImage: "timer")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer()
+                    if let remaining = appModel.playback.state.sleepTimerRemainingSeconds {
+                        StatusBadge(
+                            text: formatCountdown(remaining),
+                            symbol: "clock.fill",
+                            tint: theme.accent
+                        )
+                    }
+                }
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        sleepChip(label: "Off", seconds: nil)
+                        sleepChip(label: "5m", seconds: 300)
+                        sleepChip(label: "10m", seconds: 600)
+                        sleepChip(label: "15m", seconds: 900)
+                        sleepChip(label: "30m", seconds: 1800)
+                        sleepChip(label: "45m", seconds: 2700)
+                        sleepChip(label: "60m", seconds: 3600)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    private func sleepChip(label: String, seconds: Int?) -> some View {
+        let isSelected = appModel.playback.state.sleepTimerRemainingSeconds != nil && seconds != nil
+        return GlassChip(
+            title: label,
+            systemImage: seconds == nil ? "slash.circle" : "clock",
+            isSelected: isSelected,
+            tint: theme.accent
+        ) {
+            appModel.playback.setSleepTimer(seconds: seconds)
+        }
+    }
+
+    private func formatCountdown(_ seconds: Int) -> String {
+        let m = seconds / 60
+        let s = seconds % 60
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    // MARK: Footer Controls
+
+    private var footerControls: some View {
+        HStack(spacing: 16) {
+            Button {
+                appModel.playback.toggleShuffle()
+            } label: {
+                Label(
+                    "Shuffle",
+                    systemImage: queueState.shuffleEnabled ? "shuffle.circle.fill" : "shuffle"
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(GlassCapsuleButtonStyle(tint: queueState.shuffleEnabled ? theme.accent : nil, prominent: queueState.shuffleEnabled))
+
+            Button {
+                appModel.playback.cycleRepeatMode()
+            } label: {
+                Label(
+                    repeatLabel,
+                    systemImage: repeatSymbol
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(GlassCapsuleButtonStyle(tint: queueState.repeatMode != .off ? theme.accent : nil, prominent: queueState.repeatMode != .off))
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .glassCapsule(tint: theme.accent, intensity: 0.6)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+    }
+
+    private var repeatSymbol: String {
+        switch queueState.repeatMode {
+        case .off: return "repeat"
+        case .all: return "repeat.circle.fill"
+        case .one: return "repeat.1.circle.fill"
+        }
+    }
+
+    private var repeatLabel: String {
+        switch queueState.repeatMode {
+        case .off: return "Repeat Off"
+        case .all: return "Repeat All"
+        case .one: return "Repeat One"
+        }
+    }
+}

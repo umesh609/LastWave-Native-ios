@@ -1,194 +1,192 @@
 import CryptoKit
 import Foundation
-import Security
 
-public enum HTTPError: Error, LocalizedError, Sendable {
-    case invalidURL(String)
-    case httpStatus(Int, String)
-    case emptyBody
-    case responseTooLarge(Int)
-    case invalidResponse
+public struct HTTPResponse: Sendable {
+    public let data: Data
+    public let statusCode: Int
+    public let headers: [String: String]
 
-    public var errorDescription: String? {
-        switch self {
-        case .invalidURL(let raw): return "Invalid URL: \(raw)"
-        case .httpStatus(let code, let body): return "HTTP \(code): \(body.prefix(160))"
-        case .emptyBody: return "Empty server response"
-        case .responseTooLarge(let max): return "Response exceeded \(max) bytes"
-        case .invalidResponse: return "Invalid HTTP response"
-        }
-    }
+    public var isSuccess: Bool { (200...299).contains(statusCode) }
 }
 
 public actor HTTPClient {
     public static let shared = HTTPClient()
-    /// Bounded range chunk size matching AGENTS.md / ChunkedRangeDataSource (<= 512 KB).
-    public static let youTubeRangeBytes: Int64 = 524_288
+
+    /// Bounded googlevideo range size (<= 512 KB) to prevent mid-stream HTTP 403 disconnects.
+    public static let youtubeRangeChunkBytes = 512 * 1024
 
     private let session: URLSession
 
-    public init(timeout: TimeInterval = 15) {
+    public init(timeoutInterval: TimeInterval = 12) {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = timeout
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForRequest = timeoutInterval
+        config.timeoutIntervalForResource = max(timeoutInterval * 2.5, 30)
         config.httpMaximumConnectionsPerHost = 8
         config.waitsForConnectivity = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: config)
     }
 
-    public func data(for request: URLRequest, maxBytes: Int = 16 * 1024 * 1024) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw HTTPError.invalidResponse
-        }
-        if data.count > maxBytes {
-            throw HTTPError.responseTooLarge(maxBytes)
-        }
-        return (data, http)
-    }
-
-    public func string(
+    public func send(
         url: URL,
         method: String = "GET",
         headers: [String: String] = [:],
         body: Data? = nil,
-        maxBytes: Int = 16 * 1024 * 1024,
-        allowErrorStatus: Bool = false
-    ) async throws -> (Int, String) {
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        req.httpBody = body
-        for (k, v) in headers {
-            req.setValue(v, forHTTPHeaderField: k)
+        timeout: TimeInterval? = nil
+    ) async throws -> HTTPResponse {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        if let timeout { request.timeoutInterval = timeout }
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
         }
-        let (data, http) = try await data(for: req, maxBytes: maxBytes)
-        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-        if !allowErrorStatus && !(200...299).contains(http.statusCode) {
-            throw HTTPError.httpStatus(http.statusCode, text)
+
+        do {
+            let (data, rawResponse) = try await session.data(for: request)
+            guard let http = rawResponse as? HTTPURLResponse else {
+                throw LastWaveError.networkFailure("Non-HTTP response for \(url.host ?? url.absoluteString)")
+            }
+            var lowerHeaders: [String: String] = [:]
+            for (k, v) in http.allHeaderFields {
+                if let ks = k as? String, let vs = v as? String {
+                    lowerHeaders[ks.lowercased()] = vs
+                }
+            }
+            return HTTPResponse(data: data, statusCode: http.statusCode, headers: lowerHeaders)
+        } catch is CancellationError {
+            throw LastWaveError.cancelled
+        } catch let error as LastWaveError {
+            throw error
+        } catch {
+            throw LastWaveError.networkFailure(error.localizedDescription)
         }
-        return (http.statusCode, text)
     }
 
-    public func headFinalURL(_ url: URL, headers: [String: String] = [:]) async -> URL {
-        var req = URLRequest(url: url)
-        req.httpMethod = "HEAD"
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        guard let (_, resp) = try? await session.data(for: req), let final = resp.url else {
-            return url
-        }
-        return final
-    }
-
-    /// Probes googlevideo URLs using YouTubePlaybackProbe's 1 MiB auth boundary when `clen` allows,
-    /// capped at <= 512 KB (youTubeRangeBytes) to catch 1 MiB-truncated 403 streams before playback.
-    public func probeStreamURL(_ url: URL, headers: [String: String], isHLS: Bool = false) async -> (ok: Bool, totalLength: Int64?, contentType: String?) {
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 12
-        req.setValue("audio/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        if !isHLS {
-            let clen = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "clen" })?.value.flatMap(Int64.init)
-            let boundary: Int64 = 1_048_576
-            let start: Int64 = (clen != nil && clen! > boundary + 16_384) ? boundary : 0
-            let window: Int64 = min(Self.youTubeRangeBytes, 65_536)
-            let end = clen.map { min(start + window - 1, $0 - 1) } ?? (start + window - 1)
-            req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+    public func getJSON<T: Decodable>(
+        url: URL,
+        headers: [String: String] = [:],
+        decoder: JSONDecoder = JSONDecoder(),
+        timeout: TimeInterval? = nil
+    ) async throws -> T {
+        let response = try await send(url: url, headers: headers, timeout: timeout)
+        guard response.isSuccess else {
+            let message = String(data: response.data.prefix(240), encoding: .utf8) ?? ""
+            throw LastWaveError.httpError(statusCode: response.statusCode, message: message)
         }
         do {
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { return (false, nil, nil) }
-            let ct = http.value(forHTTPHeaderField: "Content-Type")?.lowercased()
-            let playableType = !(ct?.contains("text/html") ?? false)
-                && !(ct?.contains("application/json") ?? false)
-                && !(ct?.contains("text/plain") ?? false)
-            let ok = (http.statusCode == 200 || http.statusCode == 206) && playableType && !data.isEmpty
-            let total = parseTotalLength(from: http.value(forHTTPHeaderField: "Content-Range"))
-                ?? http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
-            return (ok, total, ct)
+            return try decoder.decode(T.self, from: response.data)
         } catch {
-            return (false, nil, nil)
+            throw LastWaveError.decodingFailure(error.localizedDescription)
         }
     }
 
-    public func probeStreamSimple(_ url: URL, headers: [String: String]) async -> (ok: Bool, totalLength: Int64?) {
-        let res = await probeStreamURL(url, headers: headers)
-        return (res.ok, res.totalLength)
-    }
-
-    /// Downloads a bounded byte range (`start...end`, always <= 512 KB for googlevideo).
-    public func fetchRange(url: URL, start: Int64, end: Int64, headers: [String: String]) async throws -> (Data, Int64?) {
-        let clampedEnd = min(end, start + Self.youTubeRangeBytes - 1)
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        req.setValue("bytes=\(start)-\(clampedEnd)", forHTTPHeaderField: "Range")
-        let (data, http) = try await data(for: req, maxBytes: Int(Self.youTubeRangeBytes) + 65_536)
-        guard http.statusCode == 200 || http.statusCode == 206 else {
-            throw HTTPError.httpStatus(http.statusCode, "Range fetch failed")
+    public func postJSON<Body: Encodable, Response: Decodable>(
+        url: URL,
+        body: Body,
+        headers: [String: String] = [:],
+        decoder: JSONDecoder = JSONDecoder()
+    ) async throws -> Response {
+        var allHeaders = headers
+        if allHeaders["Content-Type"] == nil {
+            allHeaders["Content-Type"] = "application/json"
         }
-        let total = parseTotalLength(from: http.value(forHTTPHeaderField: "Content-Range"))
-        return (data, total)
+        let encoded = try JSONEncoder().encode(body)
+        let response = try await send(url: url, method: "POST", headers: allHeaders, body: encoded)
+        guard response.isSuccess else {
+            let message = String(data: response.data.prefix(240), encoding: .utf8) ?? ""
+            throw LastWaveError.httpError(statusCode: response.statusCode, message: message)
+        }
+        do {
+            return try decoder.decode(Response.self, from: response.data)
+        } catch {
+            throw LastWaveError.decodingFailure(error.localizedDescription)
+        }
     }
 
-    private func parseTotalLength(from contentRange: String?) -> Int64? {
-        guard let contentRange, let slash = contentRange.lastIndex(of: "/") else { return nil }
-        return Int64(contentRange[contentRange.index(after: slash)...].trimmingCharacters(in: .whitespaces))
-    }
+    /// Downloads a remote media file in bounded byte ranges (<= 512 KB) to satisfy YouTube CDN rules.
+    public func downloadChunked(
+        url: URL,
+        to destinationURL: URL,
+        headers: [String: String] = [:],
+        chunkBytes: Int = HTTPClient.youtubeRangeChunkBytes
+    ) async throws -> URL {
+        let safeChunk = max(65_536, min(chunkBytes, Self.youtubeRangeChunkBytes))
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            try fm.removeItem(at: destinationURL)
+        }
+        fm.createFile(atPath: destinationURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destinationURL)
+        defer { try? handle.close() }
 
-    public static func sha1Hex(_ input: String) -> String {
-        Insecure.SHA1.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
+        var offset: Int64 = 0
+        var totalLength: Int64?
 
-    public static func sha256Hex(_ input: String) -> String {
-        SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
+        while true {
+            try Task.checkCancellation()
+            let end = offset + Int64(safeChunk) - 1
+            var rangeHeaders = headers
+            rangeHeaders["Range"] = "bytes=\(offset)-\(end)"
+            let response = try await send(url: url, headers: rangeHeaders, timeout: 20)
+            guard (200...299).contains(response.statusCode) || response.statusCode == 206 else {
+                throw LastWaveError.httpError(statusCode: response.statusCode, message: "Chunked download failed")
+            }
+            if response.data.isEmpty { break }
+            try handle.write(contentsOf: response.data)
+            offset += Int64(response.data.count)
 
-    public static func md5Hex(_ input: String) -> String {
-        Insecure.MD5.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+            if response.statusCode == 200 {
+                break
+            }
+            if let contentRange = response.headers["content-range"],
+               let slashIndex = contentRange.lastIndex(of: "/"),
+               let parsedTotal = Int64(contentRange[contentRange.index(after: slashIndex)...]) {
+                totalLength = parsedTotal
+            }
+            if let totalLength, offset >= totalLength {
+                break
+            }
+            if response.data.count < safeChunk && totalLength == nil {
+                break
+            }
+        }
+        return destinationURL
     }
 }
 
-public enum KeychainHelper {
-    private static let service = "com.lastwave.ios.secrets"
-
-    public static func set(_ value: String, account: String) {
-        let data = Data(value.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var attributes = query
-        attributes[kSecValueData as String] = data
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(attributes as CFDictionary, nil)
+public enum CryptoHelpers {
+    public static func sha1Hex(_ input: String) -> String {
+        let digest = Insecure.SHA1.hash(data: Data(input.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func get(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+    public static func md5Hex(_ input: String) -> String {
+        let digest = Insecure.MD5.hash(data: Data(input.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func delete(account: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+    public static func sha256Base64URL(_ input: String) -> String {
+        let digest = SHA256.hash(data: Data(input.utf8))
+        return Data(digest)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    public static func generateCodeVerifier(byteCount: Int = 64) -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        _ = SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes)
+        return Data(bytes)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    public static func sapisidHashHeader(sapisid: String, origin: String = "https://music.youtube.com") -> String {
+        let timestamp = Int64(Date().timeIntervalSince1970)
+        let hash = sha1Hex("\(timestamp) \(sapisid) \(origin)")
+        return "SAPISIDHASH \(timestamp)_\(hash)"
     }
 }

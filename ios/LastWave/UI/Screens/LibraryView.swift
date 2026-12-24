@@ -1,0 +1,414 @@
+import SwiftUI
+
+// MARK: - Library
+
+enum LibrarySegment: String, CaseIterable, Identifiable {
+    case favorites
+    case downloads
+    case history
+    case playlists
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .favorites: return "Favorites"
+        case .downloads: return "Downloads"
+        case .history: return "History"
+        case .playlists: return "Playlists"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .favorites: return "heart.fill"
+        case .downloads: return "arrow.down.circle.fill"
+        case .history: return "clock.fill"
+        case .playlists: return "music.note.list"
+        }
+    }
+}
+
+struct LibraryView: View {
+    @Environment(ThemeController.self) private var theme
+    @Environment(LayoutPreferences.self) private var layout
+    @Environment(LastWaveAppModel.self) private var appModel
+
+    @State private var segment: LibrarySegment = .favorites
+    @State private var expandedPlaylistID: String?
+
+    var body: some View {
+        let metrics = layout.metrics
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
+                header
+                segmentPicker
+                content
+            }
+            .padding(.horizontal, metrics.screenPadding)
+            .padding(.top, 6)
+            .padding(.bottom, metrics.miniPlayerHeight + 124)
+            .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .refreshable { await appModel.refreshLibrary() }
+        .task(id: "library-refresh") {
+            if appModel.favorites.isEmpty && appModel.history.isEmpty && appModel.syncedPlaylists.isEmpty {
+                await appModel.refreshLibrary()
+            }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Library")
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .foregroundStyle(theme.primaryText)
+                Text("\(appModel.favorites.count) favorites · \(appModel.downloads.count) offline · \(appModel.syncedPlaylists.count) playlists")
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Button {
+                Task { @MainActor in await appModel.refreshLibrary() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .rotationEffect(.degrees(appModel.isLoadingLibrary ? 360 : 0))
+                    .animation(appModel.isLoadingLibrary ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: appModel.isLoadingLibrary)
+            }
+            .buttonStyle(GlassIconButtonStyle(size: 40))
+            .disabled(appModel.isLoadingLibrary)
+            .accessibilityLabel("Refresh library")
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: Segment Picker
+
+    private var segmentPicker: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(LibrarySegment.allCases) { item in
+                    GlassChip(
+                        title: item.title,
+                        systemImage: item.symbol,
+                        isSelected: segment == item,
+                        tint: theme.accent
+                    ) {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                            segment = item
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    // MARK: Content
+
+    @ViewBuilder
+    private var content: some View {
+        switch segment {
+        case .favorites:
+            favoritesContent
+        case .downloads:
+            downloadsContent
+        case .history:
+            historyContent
+        case .playlists:
+            playlistsContent
+        }
+    }
+
+    // MARK: Favorites
+
+    @ViewBuilder
+    private var favoritesContent: some View {
+        if appModel.favorites.isEmpty {
+            EmptyStateCard(
+                symbol: "heart",
+                title: "No favorites yet",
+                message: "Tap the heart on any song to keep it here — synced with Spotify liked songs when connected.",
+                actionTitle: "Find Music"
+            ) {
+                appModel.selectedTab = .search
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { @MainActor in await appModel.playFavorites() }
+                    } label: {
+                        Label("Play Favorites", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                    }
+                    .buttonStyle(ProminentGlassButtonStyle())
+
+                    Button {
+                        let start = appModel.favorites.indices.randomElement() ?? 0
+                        Task { @MainActor in
+                            if !appModel.playback.state.queue.shuffleEnabled {
+                                appModel.playback.toggleShuffle()
+                            }
+                            await appModel.playback.play(tracks: appModel.favorites, startIndex: start, sourceLabel: "Favorites")
+                        }
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle")
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accentSecondary))
+                }
+
+                LazyVStack(spacing: 8) {
+                    ForEach(Array(appModel.favorites.enumerated()), id: \.element.id) { index, track in
+                        TrackRow(
+                            track: track,
+                            index: index + 1,
+                            isCurrent: appModel.playback.state.currentTrack?.id == track.id,
+                            isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
+                            isFavorite: true,
+                            onPlay: {
+                                Task { @MainActor in
+                                    await appModel.playback.play(tracks: appModel.favorites, startIndex: index, sourceLabel: "Favorites")
+                                }
+                            },
+                            onFavorite: {
+                                Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                            },
+                            onMore: {
+                                appModel.playback.enqueueNext(track)
+                                appModel.showToast("Added “\(track.title)” to play next")
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Downloads
+
+    @ViewBuilder
+    private var downloadsContent: some View {
+        if appModel.downloads.isEmpty {
+            EmptyStateCard(
+                symbol: "arrow.down.circle",
+                title: "No offline tracks",
+                message: "Offline downloads saved to your device appear here and play instantly — even in airplane mode.",
+                actionTitle: "Browse Addons"
+            ) {
+                appModel.selectedTab = .settings
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    StatusBadge(text: "\(appModel.downloads.count) offline · FLAC/AAC", symbol: "checkmark.circle.fill", tint: .green)
+                    Spacer()
+                    Button {
+                        Task { @MainActor in
+                            guard !appModel.downloads.isEmpty else { return }
+                            await appModel.playback.play(tracks: appModel.downloads, startIndex: 0, sourceLabel: "Downloads")
+                        }
+                    } label: {
+                        Label("Play All", systemImage: "play.fill")
+                    }
+                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                }
+                LazyVStack(spacing: 8) {
+                    ForEach(Array(appModel.downloads.enumerated()), id: \.element.id) { index, track in
+                        TrackRow(
+                            track: track,
+                            index: index + 1,
+                            isCurrent: appModel.playback.state.currentTrack?.id == track.id,
+                            isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
+                            isFavorite: appModel.isFavorite(trackId: track.id),
+                            trailingText: "Offline",
+                            onPlay: {
+                                Task { @MainActor in
+                                    await appModel.playback.play(tracks: appModel.downloads, startIndex: index, sourceLabel: "Downloads")
+                                }
+                            },
+                            onFavorite: {
+                                Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: History
+
+    @ViewBuilder
+    private var historyContent: some View {
+        if appModel.history.isEmpty {
+            EmptyStateCard(
+                symbol: "clock",
+                title: "No listening history",
+                message: "Tracks you play appear here so you can jump back into any session."
+            )
+        } else {
+            LazyVStack(spacing: 8) {
+                ForEach(Array(appModel.history.enumerated()), id: \.element.id) { index, track in
+                    TrackRow(
+                        track: track,
+                        index: index + 1,
+                        isCurrent: appModel.playback.state.currentTrack?.id == track.id,
+                        isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
+                        isFavorite: appModel.isFavorite(trackId: track.id),
+                        onPlay: {
+                            Task { @MainActor in
+                                await appModel.playback.play(tracks: appModel.history, startIndex: index, sourceLabel: "History")
+                            }
+                        },
+                        onFavorite: {
+                            Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                        },
+                        onMore: {
+                            appModel.playback.enqueueEnd(track)
+                            appModel.showToast("Added “\(track.title)” to queue")
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: Playlists
+
+    @ViewBuilder
+    private var playlistsContent: some View {
+        if appModel.syncedPlaylists.isEmpty {
+            EmptyStateCard(
+                symbol: "music.note.list",
+                title: "No synced playlists",
+                message: "Connect Spotify or YouTube Music in Accounts to import playlists, or bring them over from Apple Music.",
+                actionTitle: "Open Accounts"
+            ) {
+                appModel.selectedTab = .settings
+            }
+        } else {
+            LazyVStack(spacing: 12) {
+                ForEach(appModel.syncedPlaylists) { playlist in
+                    playlistCard(playlist)
+                }
+            }
+        }
+    }
+
+    private func playlistCard(_ playlist: SyncedPlaylist) -> some View {
+        let expanded = expandedPlaylistID == playlist.id
+        let tint: Color = playlist.provider == .spotify ? Color.green : (playlist.provider == .youtubeMusic ? Color.red : theme.accent)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ArtworkImage(url: playlist.artworkUrl?.absoluteString, cornerRadius: 16, symbol: "music.note.list", size: 62)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(playlist.title)
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                        .lineLimit(2)
+                    Text("\(playlist.trackCount) tracks · \(playlistSourceLabel(playlist))")
+                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                    if let desc = playlist.description, !desc.isEmpty {
+                        Text(desc)
+                            .font(.system(.caption2, design: .rounded))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                Button {
+                    guard !playlist.tracks.isEmpty else {
+                        appModel.showToast("This playlist has no tracks yet")
+                        return
+                    }
+                    Task { @MainActor in await appModel.playPlaylist(playlist) }
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(LinearGradient(colors: [tint, tint.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play playlist \(playlist.title)")
+
+                Button {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                        expandedPlaylistID = expanded ? nil : playlist.id
+                    }
+                } label: {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(theme.secondaryText)
+                        .frame(width: 32, height: 40)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Collapse playlist" : "Expand playlist")
+            }
+
+            if expanded {
+                if playlist.tracks.isEmpty {
+                    Text("Tracks are synced when you refresh this playlist from Accounts.")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(theme.secondaryText)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(Array(playlist.tracks.prefix(25).enumerated()), id: \.element.id) { index, track in
+                            TrackRow(
+                                track: track,
+                                index: index + 1,
+                                isCurrent: appModel.playback.state.currentTrack?.id == track.id,
+                                isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
+                                isFavorite: appModel.isFavorite(trackId: track.id),
+                                onPlay: {
+                                    Task { @MainActor in await appModel.playPlaylist(playlist, startIndex: index) }
+                                },
+                                onFavorite: {
+                                    Task { @MainActor in await appModel.toggleFavorite(for: track) }
+                                }
+                            )
+                        }
+                        if playlist.tracks.count > 25 {
+                            Text("+ \(playlist.tracks.count - 25) more tracks")
+                                .font(.system(.caption, design: .rounded, weight: .semibold))
+                                .foregroundStyle(theme.secondaryText)
+                                .padding(.top, 2)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(14)
+        .liquidGlass(cornerRadius: 26, tint: tint, intensity: 0.7, elevation: 0.8)
+    }
+
+    private func playlistSourceLabel(_ playlist: SyncedPlaylist) -> String {
+        if playlist.id.hasPrefix("desktop:") {
+            return "LastWave Desktop"
+        }
+        return providerLabel(playlist.provider)
+    }
+
+    private func providerLabel(_ provider: AuthProvider) -> String {
+        switch provider {
+        case .spotify: return "Spotify"
+        case .youtubeMusic: return "YouTube Music"
+        case .appleMusic: return "Apple Music"
+        case .lastFm: return "Apple Music / Imported"
+        }
+    }
+}

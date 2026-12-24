@@ -1,0 +1,406 @@
+import Foundation
+import Observation
+
+/// Central @MainActor playback coordinator connecting AudioEngine, MusicHaptics, Addons,
+/// InnerTube, Canvas, Lyrics, SponsorBlock, Scrobbler, Discord, Jam, SwiftData, Widgets, and Intents.
+@MainActor
+@Observable
+public final class PlaybackController: PlaybackControllerProtocol {
+    public let state = PlaybackState()
+    public let lyricsState = LyricsState()
+    public let canvasState = CanvasState()
+    public let addonsState = AddonRegistryState()
+    public let authState = AuthSyncState()
+
+    public let audioEngine: LastWaveAudioEngine
+    public let hapticsEngine: MusicHapticsEngine
+    private let innerTube: InnerTubeService
+    private let addonRegistry: AddonRegistry
+    private let lyricsService: LRCLIBService
+    private let canvasManager: CanvasMediaManager
+    private let scrobbler: LastFMScrobbler
+    private let discord: DiscordPresenceService
+    private let jam: JamSessionService
+    private let appGroup: AppGroupSync
+    private let cacheStore: OfflineCacheStore?
+
+    public var preferredQuality: AudioQualityTier = .maxHiRes192
+    private var activeSponsorSegments: [SponsorBlockSegment] = []
+    private var trackStartedAt: Date?
+    private var didScrobbleCurrent = false
+    private var syncTask: Task<Void, Never>?
+    private var sleepTimerTask: Task<Void, Never>?
+
+    public init(
+        audioEngine: LastWaveAudioEngine = LastWaveAudioEngine(),
+        hapticsEngine: MusicHapticsEngine = .shared,
+        innerTube: InnerTubeService = .shared,
+        addonRegistry: AddonRegistry = .shared,
+        lyricsService: LRCLIBService = .shared,
+        canvasManager: CanvasMediaManager = .shared,
+        scrobbler: LastFMScrobbler = .shared,
+        discord: DiscordPresenceService = .shared,
+        jam: JamSessionService = .shared,
+        appGroup: AppGroupSync = .shared,
+        cacheStore: OfflineCacheStore? = nil
+    ) {
+        self.audioEngine = audioEngine
+        self.hapticsEngine = hapticsEngine
+        self.innerTube = innerTube
+        self.addonRegistry = addonRegistry
+        self.lyricsService = lyricsService
+        self.canvasManager = canvasManager
+        self.scrobbler = scrobbler
+        self.discord = discord
+        self.jam = jam
+        self.appGroup = appGroup
+        self.cacheStore = cacheStore
+
+        audioEngine.attachHapticsEngine(hapticsEngine)
+        audioEngine.onTrackEnded = { [weak self] in
+            await self?.skipNext()
+        }
+        audioEngine.onRemoteCommand = { [weak self] cmd in
+            await self?.handleCommand(cmd)
+        }
+        audioEngine.onSeekCommand = { [weak self] ms in
+            await self?.seek(toMs: ms)
+        }
+
+        PlaybackIntentBridge.shared.registerHandler { [weak self] cmd in
+            await self?.handleCommand(cmd)
+        }
+        startTelemetrySync()
+    }
+
+    public func play(tracks: [PlayableTrack], startIndex: Int, sourceLabel: String = "LastWave") async {
+        guard !tracks.isEmpty, tracks.indices.contains(startIndex) else { return }
+        state.queue = QueueState(
+            items: tracks,
+            currentIndex: startIndex,
+            shuffleOrder: Array(tracks.indices),
+            shuffleEnabled: state.queue.shuffleEnabled,
+            repeatMode: state.queue.repeatMode,
+            sourceLabel: sourceLabel,
+            isEndlessRadio: false
+        )
+        await startCurrentTrack()
+    }
+
+    public func enqueueNext(_ track: PlayableTrack) {
+        guard !state.queue.items.isEmpty else {
+            state.queue.items = [track]
+            state.queue.currentIndex = 0
+            return
+        }
+        let insertIndex = min(state.queue.items.count, state.queue.currentIndex + 1)
+        state.queue.items.insert(track, at: insertIndex)
+    }
+
+    public func enqueueEnd(_ track: PlayableTrack) {
+        state.queue.items.append(track)
+    }
+
+    public func removeFromQueue(at index: Int) {
+        guard state.queue.items.indices.contains(index) else { return }
+        state.queue.items.remove(at: index)
+        if index < state.queue.currentIndex {
+            state.queue.currentIndex -= 1
+        }
+    }
+
+    public func moveQueueItem(from source: Int, to destination: Int) {
+        guard state.queue.items.indices.contains(source),
+              destination >= 0, destination <= state.queue.items.count else { return }
+        let moved = state.queue.items.remove(at: source)
+        let target = destination > source ? destination - 1 : destination
+        state.queue.items.insert(moved, at: max(0, min(state.queue.items.count, target)))
+    }
+
+    public func togglePlayPause() async {
+        if state.isPlaying {
+            audioEngine.pause()
+            state.isPlaying = false
+        } else {
+            audioEngine.resume()
+            state.isPlaying = true
+        }
+        await broadcastExternalPresence()
+        publishWidgetSnapshot()
+    }
+
+    public func seek(toMs positionMs: Int64) async {
+        audioEngine.seek(toMs: positionMs)
+        state.positionMs = positionMs
+        await broadcastExternalPresence()
+        publishWidgetSnapshot()
+    }
+
+    public func skipNext() async {
+        guard !state.queue.items.isEmpty else { return }
+        if state.queue.repeatMode == .one {
+            await seek(toMs: 0)
+            return
+        }
+        let nextIndex = state.queue.currentIndex + 1
+        if state.queue.items.indices.contains(nextIndex) {
+            state.queue.currentIndex = nextIndex
+            await startCurrentTrack()
+        } else if state.queue.repeatMode == .all {
+            state.queue.currentIndex = 0
+            await startCurrentTrack()
+        }
+    }
+
+    public func skipPrevious() async {
+        if state.positionMs > 3_500 {
+            await seek(toMs: 0)
+            return
+        }
+        let prevIndex = state.queue.currentIndex - 1
+        if state.queue.items.indices.contains(prevIndex) {
+            state.queue.currentIndex = prevIndex
+            await startCurrentTrack()
+        } else {
+            await seek(toMs: 0)
+        }
+    }
+
+    public func toggleShuffle() {
+        state.queue.shuffleEnabled.toggle()
+        if state.queue.shuffleEnabled {
+            var order = Array(state.queue.items.indices)
+            order.shuffle()
+            state.queue.shuffleOrder = order
+        } else {
+            state.queue.shuffleOrder = Array(state.queue.items.indices)
+        }
+    }
+
+    public func cycleRepeatMode() {
+        state.queue.repeatMode = state.queue.repeatMode.next
+    }
+
+    public func toggleFavoriteCurrent() async {
+        guard let track = state.currentTrack else { return }
+        state.isFavorite.toggle()
+        if let cacheStore {
+            try? await cacheStore.upsertTrack(track, isFavorite: state.isFavorite)
+        }
+        publishWidgetSnapshot()
+    }
+
+    public func setSleepTimer(seconds: Int?) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        state.sleepTimerRemainingSeconds = seconds
+        guard let seconds, seconds > 0 else { return }
+        sleepTimerTask = Task { @MainActor [weak self] in
+            var remaining = seconds
+            while remaining > 0 && !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                remaining -= 1
+                self?.state.sleepTimerRemainingSeconds = remaining
+            }
+            if !Task.isCancelled, let self {
+                self.audioEngine.pause()
+                self.state.isPlaying = false
+                self.state.sleepTimerRemainingSeconds = nil
+                self.publishWidgetSnapshot()
+            }
+        }
+    }
+
+    public func clearError() {
+        state.errorMessage = nil
+    }
+
+    // MARK: - Track Activation Pipeline
+
+    private func startCurrentTrack() async {
+        guard let track = state.queue.currentTrack else { return }
+        state.currentTrack = track
+        state.isBuffering = true
+        state.errorMessage = nil
+        state.positionMs = 0
+        state.durationMs = track.durationMs ?? 0
+        didScrobbleCurrent = false
+        trackStartedAt = Date()
+        activeSponsorSegments = []
+
+        if let cacheStore {
+            state.isFavorite = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
+            try? await cacheStore.upsertTrack(track, markPlayed: true)
+        }
+
+        do {
+            let stream = try await resolveBestStream(for: track)
+            try await audioEngine.loadAndPlay(stream: stream, track: track, startPositionMs: 0)
+            state.isPlaying = true
+            state.isBuffering = false
+            state.playingQualityTier = stream.qualityTier
+            state.audioSpecs = audioEngine.buildSpecs(for: stream)
+            state.outputRouteName = audioEngine.activeRoute?.name ?? "Speaker"
+
+            Task { await scrobbler.updateNowPlaying(track) }
+            Task { await fetchSidecarMetadata(for: track) }
+            await broadcastExternalPresence()
+            publishWidgetSnapshot()
+        } catch {
+            state.isBuffering = false
+            state.isPlaying = false
+            state.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func resolveBestStream(for track: PlayableTrack) async throws -> ResolvedAudioStream {
+        // 1. Offline local download takes immediate priority.
+        if let cacheStore, let localURL = try? await cacheStore.localFileURL(for: track.id) {
+            return ResolvedAudioStream(
+                url: localURL,
+                mimeType: localURL.pathExtension.lowercased() == "flac" ? "audio/flac" : "audio/mp4",
+                codec: localURL.pathExtension.lowercased(),
+                qualityTier: .cdLossless,
+                sourceName: "Offline Cache",
+                isLossless: localURL.pathExtension.lowercased() == "flac"
+            )
+        }
+
+        // 2. Direct playback URL if already provided (e.g. local file).
+        if let rawURL = track.playbackUrl, let url = URL(string: rawURL) {
+            return ResolvedAudioStream(
+                url: url,
+                mimeType: track.playbackMimeType ?? "audio/mp4",
+                qualityTier: .youtube,
+                sourceName: "Direct"
+            )
+        }
+
+        // 3. Hi-Res Lossless FLAC addon registry (up to 24-bit/192 kHz).
+        if preferredQuality != .youtube,
+           let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
+            return lossless
+        }
+
+        // 4. InnerTube fallback (iOS-safe AAC/WebM formats).
+        if let videoId = track.videoId, !videoId.isEmpty {
+            return try await innerTube.resolveStream(videoId: videoId)
+        }
+
+        // 5. Search InnerTube by title/artist for imported Spotify / Apple Music tracks.
+        let hits = try await innerTube.search(query: "\(track.title) \(track.artist)")
+        guard let vid = hits.first?.videoId else {
+            throw LastWaveError.notFound("No stream found for \(track.title).")
+        }
+        return try await innerTube.resolveStream(videoId: vid)
+    }
+
+    private func fetchSidecarMetadata(for track: PlayableTrack) async {
+        // Lyrics
+        lyricsState.isLoading = true
+        let lyrics = await lyricsService.fetchLyrics(for: track, preferredLanguage: lyricsState.translationLanguage)
+        lyricsState.current = lyrics
+        lyricsState.isLoading = false
+
+        // Canvas + App Group keyframe
+        if canvasState.isEnabled {
+            let canvas = await canvasManager.resolveCanvas(for: track)
+            canvasState.current = canvas
+            canvasState.isMutedLoopReady = canvas != nil
+            if let canvas, let kf = await canvasManager.cacheKeyframe(from: canvas, for: track.id) {
+                canvasState.localKeyframePath = kf.path
+                publishWidgetSnapshot()
+            }
+        }
+
+        // SponsorBlock
+        if addonsState.sponsorBlockEnabled, let videoId = track.videoId {
+            activeSponsorSegments = await addonRegistry.fetchSponsorBlockSegments(videoId: videoId)
+        }
+    }
+
+    private func startTelemetrySync() {
+        syncTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                self.state.positionMs = self.audioEngine.currentPositionMs
+                self.state.durationMs = max(self.state.durationMs, self.audioEngine.durationMs)
+                self.state.isPlaying = self.audioEngine.isPlaying
+                self.state.outputRouteName = self.audioEngine.activeRoute?.name ?? "Speaker"
+
+                // SponsorBlock auto-skip
+                if self.addonsState.sponsorBlockEnabled, self.state.isPlaying {
+                    let posSec = Double(self.state.positionMs) / 1000.0
+                    if let seg = self.activeSponsorSegments.first(where: {
+                        self.addonsState.enabledSponsorCategories.contains($0.category)
+                        && posSec >= $0.startTimeSeconds && posSec < $0.endTimeSeconds - 0.5
+                    }) {
+                        await self.seek(toMs: Int64(seg.endTimeSeconds * 1000))
+                    }
+                }
+
+                // Active lyrics line highlight
+                if let lines = self.lyricsState.current?.lines, !lines.isEmpty {
+                    let pos = self.state.positionMs
+                    self.lyricsState.activeLineIndex = lines.lastIndex(where: { $0.startMs <= pos })
+                }
+
+                // Last.fm scrobble threshold (>= 50% or >= 240s)
+                if !self.didScrobbleCurrent,
+                   let track = self.state.currentTrack,
+                   let started = self.trackStartedAt,
+                   self.state.durationMs > 30_000 {
+                    let playedEnough = self.state.positionMs >= min(self.state.durationMs / 2, 240_000)
+                    if playedEnough {
+                        self.didScrobbleCurrent = true
+                        Task { await self.scrobbler.scrobble(track, startedAt: started) }
+                    }
+                }
+
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    private func handleCommand(_ command: PendingIntentCommand) async {
+        switch command {
+        case .playPause:
+            await togglePlayPause()
+        case .nextTrack:
+            await skipNext()
+        case .previousTrack:
+            await skipPrevious()
+        case .toggleFavorite:
+            await toggleFavoriteCurrent()
+        case .toggleMusicHaptics:
+            hapticsEngine.toggle()
+            publishWidgetSnapshot()
+        }
+    }
+
+    private func broadcastExternalPresence() async {
+        if authState.discordEnabled {
+            await discord.updatePresence(track: state.currentTrack, isPlaying: state.isPlaying, positionMs: state.positionMs)
+        }
+        if authState.jamRoomCode != nil {
+            await jam.broadcastState(track: state.currentTrack, positionMs: state.positionMs, isPlaying: state.isPlaying)
+        }
+    }
+
+    private func publishWidgetSnapshot() {
+        let snapshot = WidgetSnapshot(
+            trackId: state.currentTrack?.id,
+            title: state.currentTrack?.title ?? "Not Playing",
+            artist: state.currentTrack?.artist ?? "LastWave",
+            artworkUrl: state.currentTrack?.artworkUrl,
+            keyframeRelativePath: canvasState.localKeyframePath != nil ? AppGroupKeys.canvasKeyframeFile : nil,
+            isPlaying: state.isPlaying,
+            isFavorite: state.isFavorite,
+            isHapticsEnabled: hapticsEngine.state.config.enabled,
+            positionMs: state.positionMs,
+            durationMs: state.durationMs,
+            qualityBadge: state.playingQualityTier?.displayName
+        )
+        appGroup.saveSnapshot(snapshot)
+    }
+}

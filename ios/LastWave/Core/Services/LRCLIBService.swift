@@ -1,0 +1,314 @@
+import Foundation
+
+/// LRCLIB synced lyrics client with ms-accurate `.lrc` & enhanced word-synced parser,
+/// pure-Foundation transliteration/romanization (`CFStringTransform`), and optional translation hook.
+public actor LRCLIBService: LyricsServiceProtocol {
+    public static let shared = LRCLIBService()
+
+    private static let baseURL = "https://lrclib.net/api"
+    private let http: HTTPClient
+    private let cacheStore: OfflineCacheStore?
+
+    public init(http: HTTPClient = .shared, cacheStore: OfflineCacheStore? = nil) {
+        self.http = http
+        self.cacheStore = cacheStore
+    }
+
+    public func fetchLyrics(for track: PlayableTrack, preferredLanguage: String? = nil) async -> LyricsResult? {
+        let key = track.id
+        if let cacheStore, let cached = try? await cacheStore.loadLyrics(trackKey: key) {
+            return await applyLanguageOptions(cached, to: preferredLanguage)
+        }
+
+        // Waterfall: SwiftData cache -> Lyric Addons -> BetterLyrics (word-sync) -> LRCLIB (synced) -> Kugou (KRC) -> NetEase (YRC/LRC) -> Genius (plain)
+        if let addon = await ExtraLyricsProviders.shared.fetchFromAddons(track: track, lrcParser: { [self] lrc, key, provider in
+            self.parseLRC(lrc, trackKey: key, providerName: provider)
+        }) {
+            let enriched = await applyLanguageOptions(addon, to: preferredLanguage)
+            if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+            return enriched
+        }
+
+        if let better = await ExtraLyricsProviders.shared.fetchBetterLyrics(track: track) {
+            let enriched = await applyLanguageOptions(better, to: preferredLanguage)
+            if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+            return enriched
+        }
+
+        // Exact match first (/api/get)
+        if let exact = await fetchExact(track: track), exact.syncType != .plain {
+            let enriched = await applyLanguageOptions(exact, to: preferredLanguage)
+            if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+            return enriched
+        }
+
+        // Fallback search (/api/search)
+        var plainFallback: LyricsResult?
+        if let searched = await fetchSearch(track: track) {
+            if searched.syncType != .plain {
+                let enriched = await applyLanguageOptions(searched, to: preferredLanguage)
+                if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+                return enriched
+            }
+            plainFallback = searched
+        }
+
+        if let kugou = await ExtraLyricsProviders.shared.fetchKugouLyrics(track: track) {
+            let enriched = await applyLanguageOptions(kugou, to: preferredLanguage)
+            if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+            return enriched
+        }
+
+        if let netEase = await ExtraLyricsProviders.shared.fetchNetEaseLyrics(track: track, lrcParser: { [self] lrc, key, provider in
+            self.parseLRC(lrc, trackKey: key, providerName: provider)
+        }) {
+            let enriched = await applyLanguageOptions(netEase, to: preferredLanguage)
+            if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+            return enriched
+        }
+
+        if let plain = plainFallback ?? (await ExtraLyricsProviders.shared.fetchGeniusPlainLyrics(track: track)) {
+            let enriched = await applyLanguageOptions(plain, to: preferredLanguage)
+            if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
+            return enriched
+        }
+        return nil
+    }
+
+    public nonisolated func parseLRC(_ lrc: String, trackKey: String, providerName: String) -> LyricsResult {
+        let rawLines = lrc.components(separatedBy: .newlines)
+        var parsed: [LyricLine] = []
+        var hasWordSync = false
+
+        let lineStampRegex = try! NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#)
+        let wordStampRegex = try! NSRegularExpression(pattern: #"<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)"#)
+
+        for line in rawLines {
+            let nsLine = line as NSString
+            let matches = lineStampRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
+            guard !matches.isEmpty else { continue }
+
+            let lastEnd = matches.last!.range.location + matches.last!.range.length
+            let body = nsLine.substring(from: lastEnd).trimmingCharacters(in: .whitespaces)
+            let wordMatches = wordStampRegex.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
+
+            var syllables: [LyricSyllable] = []
+            var plainText = body
+            if !wordMatches.isEmpty {
+                hasWordSync = true
+                let nsBody = body as NSString
+                var joined = ""
+                for idx in wordMatches.indices {
+                    let wm = wordMatches[idx]
+                    let start = parseTimestampMs(nsBody, match: wm)
+                    let token = nsBody.substring(with: wm.range(at: 4))
+                    let nextStart: Int64
+                    if idx + 1 < wordMatches.count {
+                        nextStart = parseTimestampMs(nsBody, match: wordMatches[idx + 1])
+                    } else {
+                        nextStart = start + 500
+                    }
+                    syllables.append(LyricSyllable(
+                        text: token,
+                        startMs: start,
+                        endMs: max(start + 40, nextStart),
+                        isBackground: token.trimmingCharacters(in: .whitespaces).hasPrefix("("),
+                        appendToPrevious: !token.hasPrefix(" ") && idx > 0
+                    ))
+                    joined += token
+                }
+                plainText = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            for match in matches {
+                let startMs = parseTimestampMs(nsLine, match: match)
+                parsed.append(LyricLine(
+                    startMs: startMs,
+                    endMs: nil,
+                    text: plainText,
+                    romanizedText: nil,
+                    translatedText: nil,
+                    syllables: syllables
+                ))
+            }
+        }
+
+        parsed.sort { $0.startMs < $1.startMs }
+        // Populate endMs from subsequent line starts for smooth highlight transitions.
+        for idx in parsed.indices {
+            let nextStart = idx + 1 < parsed.count ? parsed[idx + 1].startMs : nil
+            let item = parsed[idx]
+            parsed[idx] = LyricLine(
+                startMs: item.startMs,
+                endMs: nextStart,
+                text: item.text,
+                romanizedText: item.romanizedText,
+                translatedText: item.translatedText,
+                syllables: item.syllables
+            )
+        }
+
+        if parsed.isEmpty {
+            let plainLines = rawLines
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .enumerated()
+                .map { LyricLine(startMs: Int64($0.offset * 1000), text: $0.element) }
+            return LyricsResult(
+                trackKey: trackKey,
+                providerName: providerName,
+                syncType: .plain,
+                lines: plainLines,
+                rawLrc: lrc
+            )
+        }
+
+        return LyricsResult(
+            trackKey: trackKey,
+            providerName: providerName,
+            syncType: hasWordSync ? .wordSynced : .lineSynced,
+            lines: parsed,
+            rawLrc: lrc
+        )
+    }
+
+    public nonisolated func romanize(_ lines: [LyricLine]) -> [LyricLine] {
+        lines.map { line in
+            let mutable = NSMutableString(string: line.text)
+            CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+            CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
+            let latin = String(mutable).trimmingCharacters(in: .whitespacesAndNewlines)
+            let changed = !latin.isEmpty && latin.caseInsensitiveCompare(line.text) != .orderedSame
+            return LyricLine(
+                startMs: line.startMs,
+                endMs: line.endMs,
+                text: line.text,
+                romanizedText: changed ? latin : line.romanizedText,
+                translatedText: line.translatedText,
+                syllables: line.syllables
+            )
+        }
+    }
+
+    public func translate(_ lines: [LyricLine], to languageCode: String) async -> [LyricLine] {
+        guard !lines.isEmpty, !languageCode.isEmpty else { return lines }
+        // Uses public Google GTX endpoint when user requests translation; falls back cleanly to originals.
+        let separator = "\n[#0001#]\n"
+        let joined = lines.map(\.text).joined(separator: separator)
+        guard var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single") else { return lines }
+        comps.queryItems = [
+            URLQueryItem(name: "client", value: "dict-chrome-ex"),
+            URLQueryItem(name: "sl", value: "auto"),
+            URLQueryItem(name: "tl", value: languageCode),
+            URLQueryItem(name: "dt", value: "t"),
+            URLQueryItem(name: "q", value: joined)
+        ]
+        guard let url = comps.url,
+              let resp = try? await http.send(url: url, headers: ["User-Agent": "LastWave/1.0", "Accept": "application/json"], timeout: 8),
+              resp.isSuccess,
+              let root = try? JSONSerialization.jsonObject(with: resp.data) as? [Any],
+              let segments = root.first as? [[Any]] else {
+            return lines
+        }
+
+        let translatedFull = segments.compactMap { $0.first as? String }.joined()
+        let split = translatedFull.components(separatedBy: "[#0001#]")
+        guard split.count == lines.count else { return lines }
+
+        return zip(lines, split).map { line, tr in
+            LyricLine(
+                startMs: line.startMs,
+                endMs: line.endMs,
+                text: line.text,
+                romanizedText: line.romanizedText,
+                translatedText: tr.trimmingCharacters(in: .whitespaces),
+                syllables: line.syllables
+            )
+        }
+    }
+
+    // MARK: - Private Network Calls
+
+    private func fetchExact(track: PlayableTrack) async -> LyricsResult? {
+        guard var comps = URLComponents(string: "\(Self.baseURL)/get") else { return nil }
+        var items = [
+            URLQueryItem(name: "track_name", value: track.title),
+            URLQueryItem(name: "artist_name", value: track.artist)
+        ]
+        if let album = track.album, !album.isEmpty {
+            items.append(URLQueryItem(name: "album_name", value: album))
+        }
+        if let dur = track.durationMs, dur > 0 {
+            items.append(URLQueryItem(name: "duration", value: "\(Int(dur / 1000))"))
+        }
+        comps.queryItems = items
+        guard let url = comps.url,
+              let resp = try? await http.send(url: url, headers: ["User-Agent": "LastWave-iOS/1.0"], timeout: 8),
+              resp.isSuccess,
+              let obj = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any] else {
+            return nil
+        }
+        return decodeLRCLIBItem(obj, trackKey: track.id)
+    }
+
+    private func fetchSearch(track: PlayableTrack) async -> LyricsResult? {
+        guard var comps = URLComponents(string: "\(Self.baseURL)/search") else { return nil }
+        comps.queryItems = [
+            URLQueryItem(name: "q", value: "\(track.title) \(track.artist)")
+        ]
+        guard let url = comps.url,
+              let resp = try? await http.send(url: url, headers: ["User-Agent": "LastWave-iOS/1.0"], timeout: 8),
+              resp.isSuccess,
+              let list = try? JSONSerialization.jsonObject(with: resp.data) as? [[String: Any]] else {
+            return nil
+        }
+        // Prefer synced lyrics over plain text.
+        if let synced = list.first(where: { ($0["syncedLyrics"] as? String)?.isEmpty == false }),
+           let parsed = decodeLRCLIBItem(synced, trackKey: track.id) {
+            return parsed
+        }
+        return list.first.flatMap { decodeLRCLIBItem($0, trackKey: track.id) }
+    }
+
+    private func decodeLRCLIBItem(_ obj: [String: Any], trackKey: String) -> LyricsResult? {
+        if let synced = obj["syncedLyrics"] as? String, !synced.isEmpty {
+            return parseLRC(synced, trackKey: trackKey, providerName: "LRCLIB")
+        }
+        if let plain = obj["plainLyrics"] as? String, !plain.isEmpty {
+            let lines = plain.components(separatedBy: .newlines).enumerated().map {
+                LyricLine(startMs: Int64($0.offset * 1000), text: $0.element)
+            }
+            return LyricsResult(trackKey: trackKey, providerName: "LRCLIB", syncType: .plain, lines: lines, rawLrc: plain)
+        }
+        return nil
+    }
+
+    private func applyLanguageOptions(_ result: LyricsResult, to languageCode: String?) async -> LyricsResult {
+        var lines = romanize(result.lines)
+        if let languageCode, !languageCode.isEmpty {
+            lines = await translate(lines, to: languageCode)
+        }
+        return LyricsResult(
+            trackKey: result.trackKey,
+            providerName: result.providerName,
+            syncType: result.syncType,
+            lines: lines,
+            rawLrc: result.rawLrc,
+            languageCode: languageCode
+        )
+    }
+
+    private nonisolated func parseTimestampMs(_ text: NSString, match: NSTextCheckingResult) -> Int64 {
+        let min = Int64(text.substring(with: match.range(at: 1))) ?? 0
+        let sec = Int64(text.substring(with: match.range(at: 2))) ?? 0
+        var ms: Int64 = 0
+        let fracRange = match.range(at: 3)
+        if fracRange.location != NSNotFound {
+            let raw = text.substring(with: fracRange)
+            if raw.count == 1 { ms = (Int64(raw) ?? 0) * 100 }
+            else if raw.count == 2 { ms = (Int64(raw) ?? 0) * 10 }
+            else { ms = Int64(raw.prefix(3)) ?? 0 }
+        }
+        return min * 60_000 + sec * 1_000 + ms
+    }
+}

@@ -1,16 +1,23 @@
-name: Build LastWave iOS (Unsigned IPA)
+name: Build iOS Unsigned IPA
 
 on:
   push:
-    branches: [ main, master, 'feat/**', 'feature/**' ]
+    branches: [main, master, ios-swift6, 'feat/**', 'feature/**']
+    paths:
+      - "ios/**"
+      - "IOS_INTERFACES.md"
+      - ".github/workflows/build-ios-ipa.yml"
   pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
   workflow_dispatch:
     inputs:
       runner:
-        description: 'GitHub hosted macOS runner label'
+        description: "GitHub-hosted macOS runner label"
         required: false
-        default: 'macos-26-intel'
+        default: "macos-26-intel"
         type: choice
         options:
           - macos-26-intel
@@ -20,6 +27,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-unsigned-ipa:
@@ -33,7 +43,16 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Select Xcode 16+
+      - name: Verify pure Swift 6 sources
+        run: |
+          BAD_FILES=$(find ios -type f \( -name '*.dart' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name 'Podfile' -o -name 'Podfile.lock' \))
+          if [ -n "$BAD_FILES" ]; then
+            echo "Disallowed non-Swift files found:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+
+      - name: Select latest Xcode 16+
         run: |
           XCODE_APP=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n1 || true)
           if [ -n "$XCODE_APP" ]; then
@@ -60,14 +79,14 @@ jobs:
         working-directory: ios
         run: xcodegen generate --spec project.yml
 
-      - name: Lint plists and entitlements
+      - name: Lint generated plists and entitlements
         run: |
           plutil -lint ios/LastWave/Info.plist
-          plutil -lint ios/LastWaveWidgets/Info.plist
           plutil -lint ios/LastWave/LastWave.entitlements
+          plutil -lint ios/LastWaveWidgets/Info.plist
           plutil -lint ios/LastWaveWidgets/LastWaveWidgets.entitlements
 
-      - name: Build Release (unsigned arm64)
+      - name: Build unsigned Release app bundle
         working-directory: ios
         run: |
           mkdir -p build
@@ -84,7 +103,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            EXPANDED_CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            SWIFT_VERSION=6.0 \
             SWIFT_STRICT_CONCURRENCY=complete \
             2>&1 | tee build/xcodebuild.log
 
@@ -105,20 +125,6 @@ jobs:
             echo "build/xcodebuild.log was not created."
           fi
 
-      - name: Package LastWave-unsigned.ipa
-        working-directory: ios
-        run: |
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/LastWave.app"
-          test -d "$APP_PATH"
-          ls -la "$APP_PATH/PlugIns" || true
-          rm -rf build/ipa_staging build/LastWave-unsigned.ipa
-          mkdir -p build/ipa_staging/Payload
-          cp -R "$APP_PATH" build/ipa_staging/Payload/LastWave.app
-          cd build/ipa_staging
-          zip -qry ../LastWave-unsigned.ipa Payload
-          unzip -l ../LastWave-unsigned.ipa | grep "Payload/LastWave.app/Info.plist"
-          ls -lh ../LastWave-unsigned.ipa
-
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -127,10 +133,25 @@ jobs:
           path: ios/build/xcodebuild.log
           if-no-files-found: warn
 
-      - name: Upload LastWave-unsigned.ipa
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/LastWave.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Missing app bundle at $APP_PATH"
+            exit 1
+          fi
+          rm -rf build/ipa Payload LastWave-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/LastWave.app
+          zip -qry LastWave-unsigned.ipa Payload
+          unzip -l LastWave-unsigned.ipa | grep "Payload/LastWave.app/Info.plist"
+          ls -lh LastWave-unsigned.ipa
+
+      - name: Upload LastWave-unsigned.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LastWave-unsigned-IPA
-          path: ios/build/LastWave-unsigned.ipa
+          name: LastWave-unsigned-ipa
+          path: ios/LastWave-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
