@@ -278,7 +278,7 @@ struct AccountsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     GlassInputField(title: "API Key", placeholder: "Last.fm API key", isSecure: true, text: binding(\.lastFmApiKey))
                     GlassInputField(title: "API Secret", placeholder: "Shared secret", isSecure: true, text: binding(\.lastFmApiSecret))
-                    GlassInputField(title: "Username", placeholder: "Last.fm username", keyboard: .username, text: binding(\.lastFmUsernameInput))
+                    GlassInputField(title: "Username", placeholder: "Last.fm username", keyboard: .emailAddress, text: binding(\.lastFmUsernameInput))
                     GlassInputField(title: "Password", placeholder: "Last.fm password", isSecure: true, text: binding(\.lastFmPasswordInput))
                     Button {
                         run("lastfm-connect") { await appModel.connectLastFM() }

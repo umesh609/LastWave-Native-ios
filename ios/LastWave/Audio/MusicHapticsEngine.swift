@@ -346,7 +346,7 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     public let state = MusicHapticsState()
     public private(set) var activeBackendLabel: String = "CoreHaptics (Auto)"
 
-    private struct SharedRuntimeState: Sendable {
+    fileprivate struct SharedRuntimeState: Sendable {
         var config = MusicHapticsConfig()
         var isPlaying = false
         var highRefreshSpectrum = false

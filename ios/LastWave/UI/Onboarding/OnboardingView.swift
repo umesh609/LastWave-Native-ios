@@ -444,6 +444,13 @@ struct OnboardingView: View {
 
     // MARK: Services
 
+    private func binding(_ keyPath: ReferenceWritableKeyPath<LastWaveAppModel, String>) -> Binding<String> {
+        Binding(
+            get: { appModel[keyPath: keyPath] },
+            set: { appModel[keyPath: keyPath] = $0 }
+        )
+    }
+
     private var servicesStep: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
@@ -531,8 +538,8 @@ struct OnboardingView: View {
                     .buttonStyle(GlassCapsuleButtonStyle(tint: Color.red, prominent: showYouTubeFields))
                     if showYouTubeFields {
                         VStack(spacing: 10) {
-                            GlassInputField(title: "Cookie header", placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…", isSecure: true, text: $appModel.ytCookieInput)
-                            GlassInputField(title: "Auth user index", placeholder: "0", text: $appModel.ytAuthUserInput)
+                            GlassInputField(title: "Cookie header", placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…", isSecure: true, text: binding(\.ytCookieInput))
+                            GlassInputField(title: "Auth user index", placeholder: "0", text: binding(\.ytAuthUserInput))
                             Button {
                                 Task {
                                     localError = nil
@@ -598,7 +605,7 @@ struct OnboardingView: View {
                     .buttonStyle(GlassCapsuleButtonStyle(tint: Color.green, prominent: showSpotifyFields))
                     if showSpotifyFields {
                         VStack(spacing: 10) {
-                            GlassInputField(title: "Client ID (for OAuth PKCE)", placeholder: "Spotify Developer Client ID", text: $appModel.spotifyClientId)
+                            GlassInputField(title: "Client ID (for OAuth PKCE)", placeholder: "Spotify Developer Client ID", text: binding(\.spotifyClientId))
                             Button {
                                 Task {
                                     localError = nil
@@ -624,7 +631,7 @@ struct OnboardingView: View {
                                     .foregroundStyle(theme.secondaryText)
                                 Rectangle().fill(theme.hairline).frame(height: 0.6)
                             }
-                            GlassInputField(title: "Bearer token or sp_dc cookie", placeholder: "BQB… or sp_dc=…", isSecure: true, text: $appModel.spotifyTokenInput)
+                            GlassInputField(title: "Bearer token or sp_dc cookie", placeholder: "BQB… or sp_dc=…", isSecure: true, text: binding(\.spotifyTokenInput))
                             Button {
                                 Task {
                                     localError = nil

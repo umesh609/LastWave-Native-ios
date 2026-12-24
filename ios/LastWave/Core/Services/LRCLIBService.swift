@@ -67,7 +67,11 @@ public actor LRCLIBService: LyricsServiceProtocol {
             return enriched
         }
 
-        if let plain = plainFallback ?? (await ExtraLyricsProviders.shared.fetchGeniusPlainLyrics(track: track)) {
+        var resolvedPlain = plainFallback
+        if resolvedPlain == nil {
+            resolvedPlain = await ExtraLyricsProviders.shared.fetchGeniusPlainLyrics(track: track)
+        }
+        if let plain = resolvedPlain {
             let enriched = await applyLanguageOptions(plain, to: preferredLanguage)
             if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
             return enriched
