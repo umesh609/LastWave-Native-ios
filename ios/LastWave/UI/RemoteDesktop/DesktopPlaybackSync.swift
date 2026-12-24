@@ -240,14 +240,14 @@ final class DesktopPlaybackSyncCoordinator {
     private(set) var statusText = "Pair a desktop to sync playback"
 
     private let defaults = AppGroupSync.shared.defaults
-    private weak var appModel: LastWaveAppModel?
-    private var dismissedPromptKeys = Set<String>()
-    private var pendingFollowKey: String?
-    private var lastPromptID: String?
-    private var lastDesktopSignature = ""
-    private var evaluationTask: Task<Void, Never>?
-    private var isApplyingChoice = false
-    private var lastFollowActionAt = Date.distantPast
+    @ObservationIgnored private weak var appModel: LastWaveAppModel?
+    @ObservationIgnored private var dismissedPromptKeys = Set<String>()
+    @ObservationIgnored private var pendingFollowKey: String?
+    @ObservationIgnored private var lastPromptID: String?
+    @ObservationIgnored private var lastDesktopSignature = ""
+    @ObservationIgnored private var evaluationTask: Task<Void, Never>?
+    @ObservationIgnored private var isApplyingChoice = false
+    @ObservationIgnored private var lastFollowActionAt = Date.distantPast
 
     /// Whether the background monitor should keep polling even when Remote Desktop isn't visible.
     var needsDesktopPolling: Bool { mode != .independent }
@@ -571,6 +571,9 @@ final class DesktopPlaybackSyncCoordinator {
                 if !playback.state.isPlaying {
                     await playback.togglePlayPause()
                 }
+                if playback.state.isPlaying, desktopPosition > 0 {
+                    await playback.seek(toMs: desktopPosition)
+                }
                 appModel.showToast("Playing on this iPhone")
 
             case .desktop:
@@ -578,8 +581,13 @@ final class DesktopPlaybackSyncCoordinator {
                 if playback.state.isPlaying {
                     await playback.togglePlayPause()
                 }
-                if remote.isOnline, snapshot?.isPlaying != true {
-                    remote.play()
+                if remote.isOnline {
+                    if snapshot?.isPlaying != true {
+                        remote.play()
+                        if phonePosition > 0 {
+                            remote.seek(toMs: phonePosition)
+                        }
+                    }
                 }
                 appModel.showToast("Playing on LastWave Desktop")
 

@@ -70,14 +70,16 @@ public enum AutoEQParser {
 /// Thread-safe holder for the realtime audio tap's haptics bridge.
 /// The tap runs on the audio render thread while `attachHapticsEngine` swaps the bridge on the main actor.
 private final class HapticsTapBridgeBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var bridge: HapticsTapBridge?
+    typealias Bridge = MusicHapticsEngine.HapticsTapBridge
 
-    init(_ bridge: HapticsTapBridge?) {
+    private let lock = NSLock()
+    private var bridge: Bridge?
+
+    init(_ bridge: Bridge?) {
         self.bridge = bridge
     }
 
-    func set(_ bridge: HapticsTapBridge?) {
+    func set(_ bridge: Bridge?) {
         lock.lock()
         self.bridge = bridge
         lock.unlock()
@@ -171,7 +173,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var skipSilenceFrameCounter = 0
     private var positionTimer: Task<Void, Never>?
     private var hapticsEngine: MusicHapticsEngine?
-    private let tapBridgeBox = HapticsTapBridgeBox(nil)
+    private let tapBridgeBox: HapticsTapBridgeBox = HapticsTapBridgeBox(nil)
     private var isConfigured = false
 
     private var nowPlayingArtworkKey: String?
@@ -179,10 +181,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var nowPlayingElapsedCounter = 0
 
     public init() {
-        self.hapticsEngine = MusicHapticsEngine { [weak self] bars in
-            self?.spectrumLevels = bars
-        }
-        tapBridgeBox.set(hapticsEngine?.makeTapBridge())
+        // The haptics engine / tap bridge is attached by `PlaybackController` through
+        // `attachHapticsEngine`; the analysis tap reads the bridge box lazily.
         setupAudioSession(preferredSampleRate: nil)
         setupEngineGraph()
         setupRemoteCommands()
@@ -193,6 +193,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public func attachHapticsEngine(_ haptics: MusicHapticsEngine) {
         self.hapticsEngine = haptics
         tapBridgeBox.set(haptics.makeTapBridge())
+        haptics.setSpectrumHandler { [weak self] bars in
+            self?.spectrumLevels = bars
+        }
     }
 
     // MARK: Audio Session
@@ -1100,20 +1103,18 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         nowPlayingArtworkKey = artworkString
         nowPlayingArtwork = nil
         let trackID = track.id
-        Task.detached(priority: .utility) { [weak self] in
+        Task { @MainActor [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: artworkURL), !Task.isCancelled else { return }
+            guard let self,
+                  self.nowPlayingArtworkKey == artworkString,
+                  self.currentTrack?.id == trackID else { return }
             #if canImport(UIKit)
             guard let image = UIImage(data: data) else { return }
-            await MainActor.run {
-                guard let self,
-                      self.nowPlayingArtworkKey == artworkString,
-                      self.currentTrack?.id == trackID else { return }
-                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                self.nowPlayingArtwork = artwork
-                guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-                updated[MPMediaItemPropertyArtwork] = artwork
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = updated
-            }
+            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.nowPlayingArtwork = artwork
+            guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+            updated[MPMediaItemPropertyArtwork] = artwork
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = updated
             #endif
         }
     }
