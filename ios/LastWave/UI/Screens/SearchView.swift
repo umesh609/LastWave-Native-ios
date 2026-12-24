@@ -47,7 +47,7 @@ struct SearchView: View {
     }
 
     private var searchField: some View {
-        GlassSearchField(
+        SearchInputField(
             placeholder: "What do you want to listen to?",
             text: Binding(
                 get: { appModel.searchQuery },
@@ -66,7 +66,7 @@ struct SearchView: View {
             SectionHeader(title: "Explore", subtitle: "Tap a mood to search instantly")
             FlowLayout(spacing: 9) {
                 ForEach(suggestions, id: \.self) { suggestion in
-                    GlassChip(
+                    ChoiceChip(
                         title: suggestion,
                         systemImage: suggestionSymbol(suggestion),
                         isSelected: appModel.searchQuery == suggestion,
@@ -77,7 +77,7 @@ struct SearchView: View {
                 }
             }
 
-            LiquidGlassCard(cornerRadius: 26, padding: 18, animated: true) {
+            SurfaceCard(cornerRadius: 26, padding: 18, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         Image(systemName: "sparkle.magnifyingglass")
@@ -171,7 +171,7 @@ struct SearchView: View {
                     } label: {
                         Label("Shuffle", systemImage: "shuffle")
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accentSecondary))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
                 }
 
                 Button {
@@ -185,7 +185,7 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
 
                 LazyVStack(spacing: 8) {
                     ForEach(Array(appModel.searchResults.enumerated()), id: \.element.id) { index, track in

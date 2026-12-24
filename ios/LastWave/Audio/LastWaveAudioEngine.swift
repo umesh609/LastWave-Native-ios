@@ -347,6 +347,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     public func resume() {
+        // LiveContainer (and interruptions / route changes) can deactivate or reset the
+        // shared audio session while we're paused; always reactivate before playing so
+        // background audio and lock-screen transport controls keep working.
+        setupAudioSession(preferredSampleRate: nil)
         isPlaying = true
         if isUsingStreamingPlayer {
             streamingPlayer?.playImmediately(atRate: effects.rate)
@@ -474,7 +478,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         isPlaying = false
         currentPositionMs = 0
         hapticsEngine?.stop()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = nil
+        center.playbackState = .stopped
     }
 
     public func buildSpecs(for stream: ResolvedAudioStream) -> TrackAudioSpecs {
@@ -668,7 +674,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         if let album = track.album {
             info[MPMediaItemPropertyAlbumTitle] = album
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
 
         if let artworkString = track.artworkUrl, let artworkURL = URL(string: artworkString) {
             Task.detached(priority: .utility) {
@@ -691,6 +699,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(currentPositionMs) / 1000.0
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? effects.rate : 0.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
     }
 }

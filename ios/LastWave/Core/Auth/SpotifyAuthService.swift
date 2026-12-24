@@ -116,8 +116,7 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             throw LastWaveError.invalidURL(Self.authorizeURL)
         }
 
-        let callbackURL = try await startWebAuthSession(url: authURL, scheme: Self.callbackScheme)
-        WebAuthSessionHolder.shared.clear()
+        let callbackURL = try await authenticateWithSpotify(url: authURL)
 
         guard let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems else {
             throw LastWaveError.unauthorized("Malformed Spotify callback URL.")
@@ -643,13 +642,58 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         )
     }
 
+    /// True when the app is running as a guest inside LiveContainer. LiveContainer's host
+    /// process does not register the guest's `lastwave://` URL scheme with iOS.
+    public static var isRunningInLiveContainer: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["LC_HOME_PATH"] != nil { return true }
+        if let bundleID = Bundle.main.bundleIdentifier?.lowercased(), bundleID.contains("livecontainer") {
+            return true
+        }
+        if Bundle.main.bundlePath.range(of: "livecontainer", options: .caseInsensitive) != nil {
+            return true
+        }
+        if NSHomeDirectory().range(of: "livecontainer", options: .caseInsensitive) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// Runs the Spotify authorize page and returns the `lastwave://callback` redirect.
+    /// Uses `ASWebAuthenticationSession` normally, and an in-app `WKWebView` sheet when
+    /// the system cannot route the custom callback scheme back (LiveContainer, etc.).
+    @MainActor
+    private func authenticateWithSpotify(url: URL) async throws -> URL {
+        if Self.isRunningInLiveContainer {
+            return try await SpotifyInAppWebAuthController(
+                authURL: url,
+                callbackScheme: Self.callbackScheme
+            ).start()
+        }
+        do {
+            let callbackURL = try await startWebAuthSession(url: url, scheme: Self.callbackScheme)
+            WebAuthSessionHolder.shared.clear()
+            return callbackURL
+        } catch {
+            WebAuthSessionHolder.shared.clear()
+            if let authError = error as? ASWebAuthenticationSessionError, authError.code == .canceledLogin {
+                throw LastWaveError.unauthorized("Spotify sign-in was cancelled.")
+            }
+            // The system auth sheet couldn't hand the callback scheme back; retry in-app.
+            return try await SpotifyInAppWebAuthController(
+                authURL: url,
+                callbackScheme: Self.callbackScheme
+            ).start()
+        }
+    }
+
     @MainActor
     private func startWebAuthSession(url: URL, scheme: String) async throws -> URL {
         let provider = WebAuthPresentationProvider()
         return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callbackURL, error in
                 if let error {
-                    continuation.resume(throwing: LastWaveError.unauthorized(error.localizedDescription))
+                    continuation.resume(throwing: error)
                 } else if let callbackURL {
                     continuation.resume(returning: callbackURL)
                 } else {

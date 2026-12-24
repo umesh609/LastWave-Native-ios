@@ -128,7 +128,7 @@ struct RemoteDesktopView: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .buttonStyle(SurfaceIconButtonStyle(size: 38))
             .accessibilityLabel("Close Remote Desktop")
 
             Spacer()
@@ -157,7 +157,7 @@ struct RemoteDesktopView: View {
     // MARK: Loading
 
     private var loadingCard: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             HStack(spacing: 12) {
                 ProgressView()
                     .tint(theme.accent)
@@ -172,7 +172,7 @@ struct RemoteDesktopView: View {
     // MARK: Pairing
 
     private var pairingCard: some View {
-        LiquidGlassCard(cornerRadius: 28, padding: 18, animated: true) {
+        SurfaceCard(cornerRadius: 28, padding: 18, animated: true) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack {
@@ -202,7 +202,7 @@ struct RemoteDesktopView: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 .allowsHitTesting(!remote.isPairing)
                 .accessibilityHint("Opens the camera to scan the QR code shown in LastWave Desktop")
 
@@ -219,7 +219,7 @@ struct RemoteDesktopView: View {
                         .frame(height: 1)
                 }
 
-                GlassInputField(
+                InputField(
                     title: "Pairing code",
                     placeholder: "LW1|192.168.x.x:47457|...",
                     isSecure: true,
@@ -243,7 +243,7 @@ struct RemoteDesktopView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 .disabled(remote.isPairing)
                 .accessibilityLabel(remote.isPairing ? "Pairing with LastWave Desktop" : "Pair with LastWave Desktop")
             }
@@ -251,7 +251,7 @@ struct RemoteDesktopView: View {
     }
 
     private var guidanceCard: some View {
-        LiquidGlassCard(cornerRadius: 24, padding: 16) {
+        SurfaceCard(cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Before you pair", systemImage: "info.circle.fill")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -291,7 +291,7 @@ struct RemoteDesktopView: View {
     // MARK: Paired Device
 
     private var deviceCard: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     ZStack {
@@ -328,7 +328,7 @@ struct RemoteDesktopView: View {
                             .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                     .accessibilityLabel("Refresh desktop state")
 
                     Button {
@@ -341,7 +341,7 @@ struct RemoteDesktopView: View {
                             .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
                     .accessibilityLabel("Forget this desktop and remove its pairing")
                 }
             }
@@ -431,7 +431,7 @@ struct RemoteDesktopView: View {
         let online = remote.isOnline
         let hasTrack = current != nil
 
-        return LiquidGlassCard(cornerRadius: 30, padding: 18, tint: theme.accent, animated: true) {
+        return SurfaceCard(cornerRadius: 30, padding: 18, tint: theme.accent, animated: true) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 8) {
                     Text("Now Playing")
@@ -536,7 +536,7 @@ struct RemoteDesktopView: View {
                     } label: {
                         Image(systemName: "backward.fill")
                     }
-                    .buttonStyle(GlassIconButtonStyle(size: 46, tint: theme.accent))
+                    .buttonStyle(SurfaceIconButtonStyle(size: 46, tint: theme.accent))
                     .disabled(!controlsEnabled)
                     .opacity(controlsEnabled ? 1 : 0.5)
                     .accessibilityLabel("Previous track on desktop")
@@ -546,7 +546,7 @@ struct RemoteDesktopView: View {
                     } label: {
                         Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
                     }
-                    .buttonStyle(GlassIconButtonStyle(size: 64, tint: theme.accent))
+                    .buttonStyle(SurfaceIconButtonStyle(size: 64, tint: theme.accent))
                     .disabled(!controlsEnabled)
                     .opacity(controlsEnabled ? 1 : 0.5)
                     .accessibilityLabel(snapshot.isPlaying ? "Pause on desktop" : "Play on desktop")
@@ -556,7 +556,7 @@ struct RemoteDesktopView: View {
                     } label: {
                         Image(systemName: "forward.fill")
                     }
-                    .buttonStyle(GlassIconButtonStyle(size: 46, tint: theme.accent))
+                    .buttonStyle(SurfaceIconButtonStyle(size: 46, tint: theme.accent))
                     .disabled(!controlsEnabled)
                     .opacity(controlsEnabled ? 1 : 0.5)
                     .accessibilityLabel("Next track on desktop")
@@ -670,7 +670,7 @@ struct RemoteDesktopView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .liquidGlass(
+            .cardSurface(
                 cornerRadius: 20,
                 tint: isCurrent ? theme.accent : nil,
                 intensity: 0.7,
@@ -696,7 +696,7 @@ struct RemoteDesktopView: View {
                 subtitle: "Search YouTube Music through LastWave Desktop and add to its queue"
             )
 
-            GlassSearchField(
+            SearchInputField(
                 placeholder: "Song, artist or album",
                 text: $searchQuery,
                 submitLabel: .search,
@@ -718,7 +718,7 @@ struct RemoteDesktopView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
             .disabled(!canSearch)
             .opacity(canSearch ? 1 : 0.55)
             .accessibilityLabel(remote.isSearching ? "Searching LastWave Desktop" : "Search LastWave Desktop")
@@ -727,7 +727,7 @@ struct RemoteDesktopView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(suggestions) { suggestion in
-                            GlassChip(
+                            ChoiceChip(
                                 title: suggestion.text,
                                 systemImage: "sparkles",
                                 tint: theme.accent
@@ -814,14 +814,14 @@ struct RemoteDesktopView: View {
             } label: {
                 Image(systemName: "plus")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 36, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 36, tint: theme.accent))
             .disabled(!canAdd)
             .opacity(canAdd ? 1 : 0.5)
             .accessibilityLabel("Add \(track.title) to the desktop queue")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .liquidGlass(cornerRadius: 20, intensity: 0.7, elevation: 0.5)
+        .cardSurface(cornerRadius: 20, intensity: 0.7, elevation: 0.5)
     }
 
     // MARK: Library Sync
@@ -829,7 +829,7 @@ struct RemoteDesktopView: View {
     private var librarySyncCard: some View {
         let canSync = remote.isOnline && !remote.isSyncingLibrary && !remote.isPairing
 
-        return LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        return SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack {
@@ -888,7 +888,7 @@ struct RemoteDesktopView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 .disabled(!canSync)
                 .opacity(canSync ? 1 : 0.55)
                 .accessibilityLabel(remote.isSyncingLibrary ? "Syncing library with LastWave Desktop" : "Sync library with LastWave Desktop")

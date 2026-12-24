@@ -46,7 +46,7 @@ struct AccountsView: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .buttonStyle(SurfaceIconButtonStyle(size: 38))
             .accessibilityLabel("Back")
             Spacer()
             if appModel.playback.authState.isSyncing {
@@ -94,19 +94,19 @@ struct AccountsView: View {
                             Label("Sync Library", systemImage: "arrow.triangle.2.circlepath")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
 
                         Button {
                             run("spotify-off") { await appModel.disconnectSpotify() }
                         } label: {
                             Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
                     }
                 }
             } else if expanded.contains("spotify") {
                 VStack(alignment: .leading, spacing: 12) {
-                    GlassInputField(
+                    InputField(
                         title: "Spotify Client ID (OAuth PKCE)",
                         placeholder: "Client ID from developer.spotify.com",
                         text: binding(\.spotifyClientId)
@@ -118,7 +118,7 @@ struct AccountsView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(ProminentGlassButtonStyle())
+                    .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     HStack(spacing: 8) {
@@ -130,7 +130,7 @@ struct AccountsView: View {
                         Rectangle().fill(theme.hairline).frame(height: 0.6)
                     }
 
-                    GlassInputField(
+                    InputField(
                         title: "Bearer token or sp_dc cookie",
                         placeholder: "BQB… access token or sp_dc=…",
                         isSecure: true,
@@ -143,7 +143,7 @@ struct AccountsView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
                     .disabled(appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -171,25 +171,25 @@ struct AccountsView: View {
                             Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: Color(hex: 0xFF0033), prominent: true))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0xFF0033), prominent: true))
 
                         Button {
                             run("ytm-off") { await appModel.disconnectYouTubeMusic() }
                         } label: {
                             Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
                     }
                 }
             } else if expanded.contains("youtube") {
                 VStack(alignment: .leading, spacing: 12) {
-                    GlassInputField(
+                    InputField(
                         title: "Cookie header",
                         placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…",
                         isSecure: true,
                         text: binding(\.ytCookieInput)
                     )
-                    GlassInputField(
+                    InputField(
                         title: "Auth user index",
                         placeholder: "0",
                         text: binding(\.ytAuthUserInput)
@@ -201,7 +201,7 @@ struct AccountsView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(ProminentGlassButtonStyle())
+                    .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Text("Use a secondary account cookie. LastWave stores it in the Keychain and never sends it to any server other than Google.")
                         .font(.system(.caption2, design: .rounded))
@@ -242,7 +242,7 @@ struct AccountsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
                 .disabled(appleMusicBusy)
 
                 Text("Apple Music access is requested through MusicKit on first import. Imported playlists appear in Library → Playlists and stream through LastWave's lossless pipeline.")
@@ -273,13 +273,13 @@ struct AccountsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
             } else if expanded.contains("lastfm") {
                 VStack(alignment: .leading, spacing: 12) {
-                    GlassInputField(title: "API Key", placeholder: "Last.fm API key", isSecure: true, text: binding(\.lastFmApiKey))
-                    GlassInputField(title: "API Secret", placeholder: "Shared secret", isSecure: true, text: binding(\.lastFmApiSecret))
-                    GlassInputField(title: "Username", placeholder: "Last.fm username", keyboard: .emailAddress, text: binding(\.lastFmUsernameInput))
-                    GlassInputField(title: "Password", placeholder: "Last.fm password", isSecure: true, text: binding(\.lastFmPasswordInput))
+                    InputField(title: "API Key", placeholder: "Last.fm API key", isSecure: true, text: binding(\.lastFmApiKey))
+                    InputField(title: "API Secret", placeholder: "Shared secret", isSecure: true, text: binding(\.lastFmApiSecret))
+                    InputField(title: "Username", placeholder: "Last.fm username", keyboard: .emailAddress, text: binding(\.lastFmUsernameInput))
+                    InputField(title: "Password", placeholder: "Last.fm password", isSecure: true, text: binding(\.lastFmPasswordInput))
                     Button {
                         run("lastfm-connect") { await appModel.connectLastFM() }
                     } label: {
@@ -287,7 +287,7 @@ struct AccountsView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(ProminentGlassButtonStyle())
+                    .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.lastFmUsernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.lastFmPasswordInput.isEmpty)
                 }
             }
@@ -314,10 +314,10 @@ struct AccountsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
             } else if expanded.contains("discord") {
                 VStack(alignment: .leading, spacing: 12) {
-                    GlassInputField(
+                    InputField(
                         title: "Discord bot token",
                         placeholder: "Bot token with presence update scope",
                         isSecure: true,
@@ -330,7 +330,7 @@ struct AccountsView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(ProminentGlassButtonStyle())
+                    .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.discordTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Text("Uses the official Gateway v10 WebSocket (`wss://gateway.discord.gg`). Presence updates automatically on play, pause and track change.")
                         .font(.system(.caption2, design: .rounded))
@@ -376,10 +376,10 @@ struct AccountsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
-            .buttonStyle(ProminentGlassButtonStyle())
+            .buttonStyle(ProminentButtonStyle())
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 28, tint: theme.palette.tertiary, animated: true, elevation: 1.0)
+        .cardSurface(cornerRadius: 28, tint: theme.palette.tertiary, animated: true, elevation: 1.0)
     }
 
     // MARK: Card Scaffold
@@ -450,7 +450,7 @@ struct AccountsView: View {
             }
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 28, tint: tint, intensity: 0.7, elevation: 0.9)
+        .cardSurface(cornerRadius: 28, tint: tint, intensity: 0.7, elevation: 0.9)
     }
 
     private func busyPrefix(_ key: String) -> String {

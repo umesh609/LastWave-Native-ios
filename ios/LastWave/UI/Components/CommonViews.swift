@@ -82,9 +82,9 @@ struct SectionHeader: View {
     }
 }
 
-// MARK: - Glass Text Field / Search
+// MARK: - Text Fields & Search
 
-struct GlassSearchField: View {
+struct SearchInputField: View {
     let placeholder: String
     @Binding var text: String
     var submitLabel: SubmitLabel = .search
@@ -119,11 +119,11 @@ struct GlassSearchField: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
-        .liquidGlass(cornerRadius: 22, tint: theme.accent, intensity: 0.6, elevation: 0.5)
+        .cardSurface(cornerRadius: 22, tint: theme.accent, intensity: 0.6, elevation: 0.5)
     }
 }
 
-struct GlassInputField: View {
+struct InputField: View {
     let title: String
     var placeholder: String = ""
     var isSecure: Bool = false
@@ -163,7 +163,7 @@ struct GlassInputField: View {
     }
 }
 
-struct GlassTextEditor: View {
+struct TextEditorField: View {
     let title: String
     @Binding var text: String
     var minHeight: CGFloat = 96
@@ -195,7 +195,7 @@ struct GlassTextEditor: View {
 
 // MARK: - Chips & Badges
 
-struct GlassChip: View {
+struct ChoiceChip: View {
     let title: String
     var systemImage: String? = nil
     var isSelected: Bool = false
@@ -292,13 +292,13 @@ struct EmptyStateCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .buttonStyle(GlassCapsuleButtonStyle(prominent: true))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(prominent: true))
                     .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(24)
-        .liquidGlass(cornerRadius: 28)
+        .cardSurface(cornerRadius: 28)
     }
 }
 
@@ -384,7 +384,7 @@ struct ToastOverlay: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
-            .liquidGlass(cornerRadius: 22, tint: theme.accent, intensity: 0.8, elevation: 1.2)
+            .cardSurface(cornerRadius: 22, tint: theme.accent, intensity: 0.8, elevation: 1.2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Dismiss notification: \(message)")
@@ -393,7 +393,7 @@ struct ToastOverlay: View {
 
 // MARK: - Toggle Row
 
-struct GlassToggleRow: View {
+struct ToggleRow: View {
     let title: String
     var subtitle: String? = nil
     var systemImage: String? = nil
@@ -434,7 +434,7 @@ struct GlassToggleRow: View {
 
 // MARK: - Sheet Chrome
 
-struct SheetGlassHeader: View {
+struct SheetHeader: View {
     let title: String
     var subtitle: String? = nil
     var onDismiss: () -> Void
@@ -458,7 +458,7 @@ struct SheetGlassHeader: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
             }
-            .buttonStyle(GlassIconButtonStyle(size: 36))
+            .buttonStyle(SurfaceIconButtonStyle(size: 36))
             .accessibilityLabel("Close")
         }
     }

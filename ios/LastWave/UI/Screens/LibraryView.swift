@@ -81,7 +81,7 @@ struct LibraryView: View {
                     .rotationEffect(.degrees(appModel.isLoadingLibrary ? 360 : 0))
                     .animation(appModel.isLoadingLibrary ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: appModel.isLoadingLibrary)
             }
-            .buttonStyle(GlassIconButtonStyle(size: 40))
+            .buttonStyle(SurfaceIconButtonStyle(size: 40))
             .disabled(appModel.isLoadingLibrary)
             .accessibilityLabel("Refresh library")
         }
@@ -94,7 +94,7 @@ struct LibraryView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(LibrarySegment.allCases) { item in
-                    GlassChip(
+                    ChoiceChip(
                         title: item.title,
                         systemImage: item.symbol,
                         isSelected: segment == item,
@@ -150,7 +150,7 @@ struct LibraryView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 13)
                     }
-                    .buttonStyle(ProminentGlassButtonStyle())
+                    .buttonStyle(ProminentButtonStyle())
 
                     Button {
                         let start = appModel.favorites.indices.randomElement() ?? 0
@@ -165,7 +165,7 @@ struct LibraryView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 13)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accentSecondary))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
                 }
 
                 LazyVStack(spacing: 8) {
@@ -221,7 +221,7 @@ struct LibraryView: View {
                     } label: {
                         Label("Play All", systemImage: "play.fill")
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 }
                 LazyVStack(spacing: 8) {
                     ForEach(Array(appModel.downloads.enumerated()), id: \.element.id) { index, track in
@@ -393,7 +393,7 @@ struct LibraryView: View {
             }
         }
         .padding(14)
-        .liquidGlass(cornerRadius: 26, tint: tint, intensity: 0.7, elevation: 0.8)
+        .cardSurface(cornerRadius: 26, tint: tint, intensity: 0.7, elevation: 0.8)
     }
 
     private func playlistSourceLabel(_ playlist: SyncedPlaylist) -> String {

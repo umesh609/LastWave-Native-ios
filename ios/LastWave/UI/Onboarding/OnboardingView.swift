@@ -18,7 +18,7 @@ enum OnboardingStep: Int, CaseIterable {
     }
 }
 
-/// First-launch Liquid Glass onboarding (also reused in Settings → Display & Onboarding).
+/// First-launch onboarding (also reused in Settings → Display & Onboarding).
 struct OnboardingView: View {
     var embedded: Bool = false
     var onFinish: (() -> Void)? = nil
@@ -112,7 +112,7 @@ struct OnboardingView: View {
                     Image(systemName: stepIndex > 0 ? "chevron.left" : "xmark")
                         .font(.system(size: 14, weight: .bold))
                 }
-                .buttonStyle(GlassIconButtonStyle(size: 38))
+                .buttonStyle(SurfaceIconButtonStyle(size: 38))
                 .accessibilityLabel(stepIndex > 0 ? "Previous step" : "Close")
                 Text("Device & Display")
                     .font(.system(.headline, design: .rounded, weight: .bold))
@@ -134,7 +134,7 @@ struct OnboardingView: View {
                     .foregroundStyle(theme.secondaryText)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .glassCapsule(tint: theme.accent, intensity: 0.5)
+                    .capsuleSurface(tint: theme.accent, intensity: 0.5)
             }
         }
         .padding(.horizontal, 20)
@@ -186,22 +186,19 @@ struct OnboardingView: View {
                     Image(systemName: "waveform.path")
                         .font(.system(size: 46, weight: .semibold))
                         .foregroundStyle(.white)
-                    LiquidSheenOverlay(intensity: 1.0, cornerRadius: 56)
-                        .frame(width: 112, height: 112)
-                        .clipShape(Circle())
                 }
                 .padding(.top, 18)
 
                 Text("LastWave")
                     .font(.system(size: 42, weight: .heavy, design: .rounded))
                     .foregroundStyle(theme.primaryText)
-                Text("Your music, in Liquid Glass.")
+                Text("Your music, beautifully.")
                     .font(.system(.title3, design: .rounded, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
             }
             .frame(maxWidth: .infinity)
 
-            LiquidGlassCard(cornerRadius: 28, padding: 18, animated: true) {
+            SurfaceCard(cornerRadius: 28, padding: 18, animated: true) {
                 VStack(alignment: .leading, spacing: 14) {
                     featureRow(symbol: "iphone.gen3", title: "Device-aware layout", detail: "Pick your iPhone or iPad and watch spacing adapt live.")
                     featureRow(symbol: "waveform.badge.magnifyingglass", title: "Hi-Res lossless addons", detail: "Up to 24-bit / 192 kHz FLAC with SponsorBlock & lyrics providers.")
@@ -217,7 +214,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
             }
-            .buttonStyle(ProminentGlassButtonStyle())
+            .buttonStyle(ProminentButtonStyle())
         }
     }
 
@@ -280,7 +277,7 @@ struct OnboardingView: View {
                     .textCase(.uppercase)
                 FlowLayout(spacing: 8) {
                     ForEach(AspectRatioPreset.allCases) { ratio in
-                        GlassChip(
+                        ChoiceChip(
                             title: ratio == .automatic ? "Auto · \(layoutPrefs.devicePreset.subtitle.components(separatedBy: " · ").last ?? "")" : ratio.label,
                             systemImage: ratio == .automatic ? "wand.and.stars" : "rectangle.dashed",
                             isSelected: layoutPrefs.aspectPreset == ratio,
@@ -307,7 +304,7 @@ struct OnboardingView: View {
                 }
             }
 
-            LiquidGlassCard(cornerRadius: 22, padding: 14) {
+            SurfaceCard(cornerRadius: 22, padding: 14) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Label("Live layout metrics", systemImage: "ruler")
@@ -465,13 +462,13 @@ struct OnboardingView: View {
             serviceCardYouTube
             serviceCardSpotify
 
-            LiquidGlassCard(cornerRadius: 26, padding: 16, animated: false) {
+            SurfaceCard(cornerRadius: 26, padding: 16, animated: false) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Audio & Addons")
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .foregroundStyle(theme.primaryText)
 
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Lossless Hi-Res Addons",
                         subtitle: "Race lossless FLAC providers up to 24-bit / 192 kHz",
                         systemImage: "waveform.badge.plus",
@@ -482,7 +479,7 @@ struct OnboardingView: View {
                         )
                     )
                     Divider().overlay(theme.hairline)
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "SponsorBlock",
                         subtitle: "Skip non-music sections automatically",
                         systemImage: "forward.end.fill",
@@ -505,7 +502,7 @@ struct OnboardingView: View {
 
     private var serviceCardYouTube: some View {
         let connected = appModel.playback.authState.youtubeAccount != nil
-        return LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        return SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     ZStack {
@@ -535,11 +532,11 @@ struct OnboardingView: View {
                         Label(showYouTubeFields ? "Hide sign-in" : "Connect YouTube Music", systemImage: "link")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: Color.red, prominent: showYouTubeFields))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.red, prominent: showYouTubeFields))
                     if showYouTubeFields {
                         VStack(spacing: 10) {
-                            GlassInputField(title: "Cookie header", placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…", isSecure: true, text: binding(\.ytCookieInput))
-                            GlassInputField(title: "Auth user index", placeholder: "0", text: binding(\.ytAuthUserInput))
+                            InputField(title: "Cookie header", placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…", isSecure: true, text: binding(\.ytCookieInput))
+                            InputField(title: "Auth user index", placeholder: "0", text: binding(\.ytAuthUserInput))
                             Button {
                                 Task {
                                     localError = nil
@@ -553,7 +550,7 @@ struct OnboardingView: View {
                                 }
                                 .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                             .disabled(appModel.playback.authState.isSyncing)
                         }
                     }
@@ -564,7 +561,7 @@ struct OnboardingView: View {
                         Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 }
             }
         }
@@ -572,7 +569,7 @@ struct OnboardingView: View {
 
     private var serviceCardSpotify: some View {
         let connected = appModel.playback.authState.spotifyAccount != nil
-        return LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        return SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     ZStack {
@@ -602,10 +599,10 @@ struct OnboardingView: View {
                         Label(showSpotifyFields ? "Hide sign-in" : "Connect Spotify", systemImage: "link")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: Color.green, prominent: showSpotifyFields))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.green, prominent: showSpotifyFields))
                     if showSpotifyFields {
                         VStack(spacing: 10) {
-                            GlassInputField(title: "Client ID (for OAuth PKCE)", placeholder: "Spotify Developer Client ID", text: binding(\.spotifyClientId))
+                            InputField(title: "Client ID (for OAuth PKCE)", placeholder: "Spotify Developer Client ID", text: binding(\.spotifyClientId))
                             Button {
                                 Task {
                                     localError = nil
@@ -621,7 +618,7 @@ struct OnboardingView: View {
                                 }
                                 .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                             .disabled(isWorking)
 
                             HStack {
@@ -631,7 +628,7 @@ struct OnboardingView: View {
                                     .foregroundStyle(theme.secondaryText)
                                 Rectangle().fill(theme.hairline).frame(height: 0.6)
                             }
-                            GlassInputField(title: "Bearer token or sp_dc cookie", placeholder: "BQB… or sp_dc=…", isSecure: true, text: binding(\.spotifyTokenInput))
+                            InputField(title: "Bearer token or sp_dc cookie", placeholder: "BQB… or sp_dc=…", isSecure: true, text: binding(\.spotifyTokenInput))
                             Button {
                                 Task {
                                     localError = nil
@@ -644,7 +641,7 @@ struct OnboardingView: View {
                                 Text("Import Session & Sync")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                             .disabled(isWorking)
                         }
                     }
@@ -655,7 +652,7 @@ struct OnboardingView: View {
                         Label("Sync Liked Songs & Playlists", systemImage: "arrow.triangle.2.circlepath")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 }
             }
         }
@@ -680,7 +677,7 @@ struct OnboardingView: View {
                 haptics.updateConfig(config)
             }
         )
-        return LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        return SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: "waveform.path.ecg")
@@ -696,7 +693,7 @@ struct OnboardingView: View {
                         StatusBadge(text: "Unavailable", symbol: "exclamationmark.circle", tint: .orange)
                     }
                 }
-                GlassToggleRow(
+                ToggleRow(
                     title: "Feel the music",
                     subtitle: "CoreHaptics + FFT beat detection, with Taptic fallback",
                     systemImage: "waveform",
@@ -705,7 +702,7 @@ struct OnboardingView: View {
                 )
                 HStack(spacing: 8) {
                     ForEach(MusicHapticsPreset.allCases, id: \.self) { item in
-                        GlassChip(title: item.label, systemImage: item == .subtle ? "wind" : (item == .balanced ? "equal" : "bolt.fill"), isSelected: preset.wrappedValue == item, tint: theme.accent) {
+                        ChoiceChip(title: item.label, systemImage: item == .subtle ? "wind" : (item == .balanced ? "equal" : "bolt.fill"), isSelected: preset.wrappedValue == item, tint: theme.accent) {
                             preset.wrappedValue = item
                         }
                     }
@@ -715,7 +712,7 @@ struct OnboardingView: View {
                     } label: {
                         Label("Preview", systemImage: "play.fill")
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 }
             }
         }
@@ -734,7 +731,7 @@ struct OnboardingView: View {
                     .foregroundStyle(theme.secondaryText)
             }
 
-            LiquidGlassCard(cornerRadius: 26, padding: 16, animated: true) {
+            SurfaceCard(cornerRadius: 26, padding: 16, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     summaryRow(icon: "iphone.gen3", title: "Device", value: layoutPrefs.devicePreset.title)
                     summaryRow(icon: "rectangle.dashed", title: "Aspect ratio", value: ratioLabel)
@@ -805,7 +802,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
             }
-            .buttonStyle(ProminentGlassButtonStyle())
+            .buttonStyle(ProminentButtonStyle())
         }
     }
 
@@ -850,7 +847,7 @@ struct OnboardingView: View {
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
             }
             if step != .welcome && step != .ready {
                 Button {
@@ -863,7 +860,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
             } else if step == .ready && embedded {
                 Button {
                     finishOnboarding()
@@ -872,7 +869,7 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
             }
         }
         .padding(.horizontal, 20)
@@ -906,9 +903,9 @@ struct OnboardingView: View {
     }
 }
 
-// MARK: - Prominent Glass Button Style
+// MARK: - Prominent Button Style
 
-struct ProminentGlassButtonStyle: ButtonStyle {
+struct ProminentButtonStyle: ButtonStyle {
     @Environment(ThemeController.self) private var theme
     @Environment(\.colorScheme) private var scheme
 
@@ -920,8 +917,6 @@ struct ProminentGlassButtonStyle: ButtonStyle {
                 ZStack {
                     Capsule(style: .continuous)
                         .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    RefractiveGlassSheet(cornerRadius: 999, strength: 10, animated: false, opacity: 0.45)
-                        .clipShape(Capsule(style: .continuous))
                     Capsule(style: .continuous)
                         .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.9)
                 }
@@ -1049,7 +1044,7 @@ struct MiniatureAppPreview: View {
                             }
                             .overlay(alignment: .bottomLeading) {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text("Liquid Hi-Fi")
+                                    Text("Lossless Hi-Fi")
                                         .font(.system(size: max(7, 9 * scale), weight: .heavy, design: .rounded))
                                     Text("Lossless · 24-bit / 192 kHz")
                                         .font(.system(size: max(5, 6.5 * scale), weight: .semibold, design: .rounded))
@@ -1079,7 +1074,7 @@ struct MiniatureAppPreview: View {
 
                     Spacer(minLength: 0)
 
-                    // Floating glass mini-player (height + artwork follow density)
+                    // Floating mini-player (height + artwork follow density)
                     HStack(spacing: 6) {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))

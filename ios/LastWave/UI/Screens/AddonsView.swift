@@ -36,7 +36,7 @@ struct AddonsView: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .buttonStyle(SurfaceIconButtonStyle(size: 38))
             .accessibilityLabel("Back")
             Spacer()
             Button {
@@ -44,7 +44,7 @@ struct AddonsView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .buttonStyle(SurfaceIconButtonStyle(size: 38))
             .accessibilityLabel("Refresh addons")
         }
     }
@@ -64,7 +64,7 @@ struct AddonsView: View {
     // MARK: Install
 
     private var installCard: some View {
-        LiquidGlassCard(cornerRadius: 28, padding: 16, animated: true) {
+        SurfaceCard(cornerRadius: 28, padding: 16, animated: true) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: "puzzlepiece.extension.fill")
@@ -74,7 +74,7 @@ struct AddonsView: View {
                         .font(.system(.headline, design: .rounded, weight: .bold))
                         .foregroundStyle(theme.primaryText)
                 }
-                GlassInputField(
+                InputField(
                     title: "Base URL (https)",
                     placeholder: "https://example.com/lossless-addon",
                     isSecure: false,
@@ -98,7 +98,7 @@ struct AddonsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
                 .disabled(appModel.isAddonBusy)
 
                 if let error = appModel.addonError {
@@ -124,9 +124,9 @@ struct AddonsView: View {
     // MARK: Feature toggles
 
     private var featureToggles: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
-                GlassToggleRow(
+                ToggleRow(
                     title: "Lossless Race Mode",
                     subtitle: "Query every enabled addon in parallel and take the highest-quality stream",
                     systemImage: "waveform.badge.plus",
@@ -137,7 +137,7 @@ struct AddonsView: View {
                     )
                 )
                 Divider().overlay(theme.hairline)
-                GlassToggleRow(
+                ToggleRow(
                     title: "Hi-Res DAC Path",
                     subtitle: "Keep the output at the source sample rate when an external DAC is attached",
                     systemImage: "hifispeaker.and.homepod.fill",
@@ -183,7 +183,7 @@ struct AddonsView: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(theme.primaryText)
                             .padding(9)
-                            .glassCapsule(tint: theme.accent, intensity: 0.5)
+                            .capsuleSurface(tint: theme.accent, intensity: 0.5)
                     }
                     .accessibilityLabel("Choose preferred audio quality")
                 }
@@ -194,9 +194,9 @@ struct AddonsView: View {
     // MARK: SponsorBlock
 
     private var sponsorBlockCard: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
-                GlassToggleRow(
+                ToggleRow(
                     title: "SponsorBlock",
                     subtitle: "Automatically skip non-music segments using community data",
                     systemImage: "forward.end.fill",
@@ -210,7 +210,7 @@ struct AddonsView: View {
                     FlowLayout(spacing: 8) {
                         ForEach(SponsorBlockCategory.allCases, id: \.self) { category in
                             let enabled = appModel.playback.addonsState.enabledSponsorCategories.contains(category)
-                            GlassChip(
+                            ChoiceChip(
                                 title: sponsorLabel(category),
                                 systemImage: enabled ? "checkmark" : "minus",
                                 isSelected: enabled,
@@ -321,7 +321,7 @@ struct AddonsView: View {
                 } label: {
                     Label("Health", systemImage: "stethoscope")
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
 
                 Button {
                     Task { @MainActor in
@@ -340,7 +340,7 @@ struct AddonsView: View {
             }
         }
         .padding(14)
-        .liquidGlass(cornerRadius: 26, tint: healthTint(health), intensity: 0.7, elevation: 0.8)
+        .cardSurface(cornerRadius: 26, tint: healthTint(health), intensity: 0.7, elevation: 0.8)
     }
 
     @ViewBuilder

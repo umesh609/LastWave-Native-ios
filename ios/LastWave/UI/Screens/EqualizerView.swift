@@ -82,7 +82,7 @@ struct EqualizerView: View {
             } label: {
                 Image(systemName: "xmark")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .buttonStyle(SurfaceIconButtonStyle(size: 38))
             .accessibilityLabel("Close studio")
         }
     }
@@ -91,7 +91,7 @@ struct EqualizerView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(StudioPanel.allCases) { item in
-                    GlassChip(
+                    ChoiceChip(
                         title: item.title,
                         systemImage: item.symbol,
                         isSelected: panel == item,
@@ -114,10 +114,10 @@ struct EqualizerView: View {
         let engine = appModel.playback.audioEngine
         let effects = engine.effects
         return VStack(alignment: .leading, spacing: 16) {
-            LiquidGlassCard(cornerRadius: 26, padding: 14) {
+            SurfaceCard(cornerRadius: 26, padding: 14) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        GlassToggleRow(
+                        ToggleRow(
                             title: "Equalizer",
                             subtitle: effects.activeAutoEQName.map { "AutoEQ · \($0)" } ?? "15 ISO bands · ±12 dB",
                             systemImage: "slider.vertical.3",
@@ -152,7 +152,7 @@ struct EqualizerView: View {
             }
 
             // Interactive EQ curve + bands
-            LiquidGlassCard(cornerRadius: 28, padding: 12) {
+            SurfaceCard(cornerRadius: 28, padding: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("42 Hz – 16 kHz")
@@ -223,7 +223,7 @@ struct EqualizerView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(presets) { preset in
-                        GlassChip(
+                        ChoiceChip(
                             title: preset.name,
                             systemImage: preset.symbol,
                             isSelected: appModel.playback.audioEngine.effects.activeAutoEQName == preset.name,
@@ -251,14 +251,14 @@ struct EqualizerView: View {
     private var autoEQCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "AutoEQ Curve Editor", subtitle: "Paste EqualizerAPO parametric EQ text from AutoEQ")
-            LiquidGlassCard(cornerRadius: 26, padding: 14) {
+            SurfaceCard(cornerRadius: 26, padding: 14) {
                 VStack(alignment: .leading, spacing: 10) {
-                    GlassInputField(
+                    InputField(
                         title: "Profile name",
                         placeholder: "e.g. Sennheiser HD 600",
                         text: $autoEQNameInput
                     )
-                    GlassTextEditor(title: "Parametric EQ (Preamp + PK/Filter lines)", text: $autoEQText, minHeight: 120)
+                    TextEditorField(title: "Parametric EQ (Preamp + PK/Filter lines)", text: $autoEQText, minHeight: 120)
                     HStack(spacing: 8) {
                         Button {
                             if let clip = UIPasteboard.general.string, !clip.isEmpty {
@@ -269,7 +269,7 @@ struct EqualizerView: View {
                         } label: {
                             Label("Paste", systemImage: "doc.on.clipboard")
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accentSecondary))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
 
                         Button {
                             applyAutoEQ()
@@ -277,7 +277,7 @@ struct EqualizerView: View {
                             Label("Apply Curve", systemImage: "wand.and.stars")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                         .disabled(autoEQText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if let sample = autoEQSample {
@@ -326,7 +326,7 @@ struct EqualizerView: View {
         let state = appModel.playback.state
         return VStack(alignment: .leading, spacing: 16) {
             // Signal path
-            LiquidGlassCard(cornerRadius: 28, padding: 16, tint: theme.accent, animated: true) {
+            SurfaceCard(cornerRadius: 28, padding: 16, tint: theme.accent, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Label("Signal Path", systemImage: "point.3.connected.trianglepath.dotted")
@@ -370,7 +370,7 @@ struct EqualizerView: View {
             }
 
             // Tempo & Pitch
-            LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Tempo & Pitch", systemImage: "metronome.fill")
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -405,12 +405,12 @@ struct EqualizerView: View {
             }
 
             // Transitions & Loudness
-            LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Transitions & Loudness", systemImage: "waveform.path")
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .foregroundStyle(theme.primaryText)
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Gapless Playback",
                         subtitle: "Preload the next track for zero-gap transitions",
                         systemImage: "infinity",
@@ -434,7 +434,7 @@ struct EqualizerView: View {
                         appModel.updateEffects { $0.crossfadeSeconds = 0 }
                     }
                     Divider().overlay(theme.hairline)
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Automix",
                         subtitle: "Beat-matched blends with live BPM & key telemetry",
                         systemImage: "shuffle",
@@ -444,7 +444,7 @@ struct EqualizerView: View {
                             set: { v in appModel.updateEffects { $0.automixEnabled = v } }
                         )
                     )
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Skip Silence",
                         subtitle: "Jump over quiet lead-ins and gaps",
                         systemImage: "forward.fill",
@@ -468,7 +468,7 @@ struct EqualizerView: View {
                         appModel.updateEffects { $0.skipSilenceThresholdDb = -48 }
                     }
                     Divider().overlay(theme.hairline)
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "ReplayGain",
                         subtitle: "Loudness-normalize using track loudness metadata",
                         systemImage: "speaker.wave.3.fill",
@@ -492,7 +492,7 @@ struct EqualizerView: View {
                         appModel.updateEffects { $0.targetLufs = -14 }
                     }
                     Divider().overlay(theme.hairline)
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Hi-Res DAC Path",
                         subtitle: "Use external DAC sample-rate capabilities up to 24-bit / 192 kHz",
                         systemImage: "hifispeaker.and.homepod.fill",
@@ -506,7 +506,7 @@ struct EqualizerView: View {
             }
 
             // Live telemetry
-            LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Label("Live Spectrum", systemImage: "chart.bar.fill")
@@ -528,9 +528,9 @@ struct EqualizerView: View {
             }
 
             // Canvas
-            LiquidGlassCard(cornerRadius: 26, padding: 16) {
+            SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Canvas Visuals",
                         subtitle: "Muted looping video behind Now Playing (auto-pauses in background)",
                         systemImage: "sparkles.rectangle.stack",
@@ -551,7 +551,7 @@ struct EqualizerView: View {
                     } label: {
                         Label("Clear Canvas Cache", systemImage: "trash")
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: .red))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
                 }
             }
         }
@@ -629,7 +629,7 @@ struct EqualizerView: View {
         let config = haptics.state.config
         let update: (MusicHapticsConfig) -> Void = { next in haptics.updateConfig(next) }
         return VStack(alignment: .leading, spacing: 16) {
-            LiquidGlassCard(cornerRadius: 28, padding: 16, tint: theme.accent, animated: true) {
+            SurfaceCard(cornerRadius: 28, padding: 16, tint: theme.accent, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
                         ZStack {
@@ -656,7 +656,7 @@ struct EqualizerView: View {
                         }
                     }
 
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Feel the music",
                         subtitle: "FFT kick / vocal / hi-hat transient detection drives CoreHaptics with Taptic fallback",
                         systemImage: "hand.tap.fill",
@@ -678,7 +678,7 @@ struct EqualizerView: View {
                             .foregroundStyle(theme.secondaryText)
                         FlowLayout(spacing: 8) {
                             ForEach(MusicHapticsPreset.allCases, id: \.self) { preset in
-                                GlassChip(
+                                ChoiceChip(
                                     title: preset.label,
                                     systemImage: preset == .subtle ? "wind" : (preset == .balanced ? "equal" : "bolt.fill"),
                                     isSelected: config.preset == preset,
@@ -699,7 +699,7 @@ struct EqualizerView: View {
                             .foregroundStyle(theme.secondaryText)
                         FlowLayout(spacing: 8) {
                             ForEach(MusicHapticsMode.allCases, id: \.self) { mode in
-                                GlassChip(
+                                ChoiceChip(
                                     title: mode.label,
                                     systemImage: mode == .wholeSong ? "waveform" : (mode == .bassAndBeats ? "speaker.wave.3.fill" : "music.mic"),
                                     isSelected: config.mode == mode,
@@ -719,7 +719,7 @@ struct EqualizerView: View {
                             .foregroundStyle(theme.secondaryText)
                         FlowLayout(spacing: 8) {
                             ForEach(MusicHapticsEngineMode.allCases, id: \.self) { mode in
-                                GlassChip(
+                                ChoiceChip(
                                     title: engineModeLabel(mode),
                                     systemImage: mode == .auto ? "gearshape.2.fill" : (mode == .coreHapticsDsp ? "cpu.fill" : "iphone.gen3.radiowaves.left.and.right"),
                                     isSelected: config.engineMode == mode,
@@ -733,7 +733,7 @@ struct EqualizerView: View {
                         }
                     }
 
-                    GlassToggleRow(
+                    ToggleRow(
                         title: "Pause in Low Power Mode",
                         subtitle: "Save battery by yielding haptics when Low Power Mode is on",
                         systemImage: "battery.25percent",
@@ -768,7 +768,7 @@ struct EqualizerView: View {
                         } label: {
                             Label("Preview", systemImage: "play.fill")
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                         .accessibilityLabel("Preview haptic pulse")
                     }
                 }

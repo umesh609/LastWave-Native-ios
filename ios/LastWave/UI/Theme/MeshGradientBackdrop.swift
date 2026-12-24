@@ -51,7 +51,7 @@ final class ArtworkImageCache {
 
 // MARK: - ArtworkImage
 
-/// Cached, rounded, aspect-fill artwork view with a glass placeholder.
+/// Cached, rounded, aspect-fill artwork view with a placeholder.
 struct ArtworkImage: View {
     let url: String?
     var cornerRadius: CGFloat = 14
@@ -194,7 +194,6 @@ enum ArtworkColorExtractor {
         let darkBase = boosted(low, factor: 0.9, bias: -0.06)
         let deepBase = boosted(low, factor: 0.8, bias: -0.14)
         let midColor = boosted(mid, factor: 1.35)
-        let brightColor = boosted(high, factor: 1.4, bias: 0.04)
         let accentColor = boosted(accent, factor: 1.55, bias: 0.04)
 
         return [
@@ -213,7 +212,7 @@ enum ArtworkColorExtractor {
 
 // MARK: - Mesh Gradient Backdrop
 
-/// A 3x3 `MeshGradient` layer with a subtle Liquid Glass bleed overlay.
+/// A 3x3 `MeshGradient` layer.
 struct MeshBackdropLayer: View {
     var colors: [Color]
     var showsBleed: Bool = true
@@ -229,11 +228,6 @@ struct MeshBackdropLayer: View {
     var body: some View {
         let safe = colors.count == 9 ? colors : theme.meshColors()
         MeshGradient(width: 3, height: 3, points: Self.points, colors: safe)
-            .overlay {
-                if showsBleed && theme.animatedBackdrop {
-                    RefractiveGlassSheet(cornerRadius: 80, strength: 16, animated: true, opacity: 0.30)
-                }
-            }
     }
 }
 
@@ -279,7 +273,7 @@ struct CrossfadingMeshBackdrop: View {
     }
 }
 
-/// Full-screen app background: theme gradient (+ optional MeshGradient + noise-free glass glow).
+/// Full-screen app background: theme gradient, optional crossfading MeshGradient and corner glow.
 struct AppBackdrop: View {
     var accentColors: [Color]? = nil
     var transitionKey: String = "app"

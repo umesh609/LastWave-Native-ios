@@ -44,7 +44,7 @@ struct ListenTogetherView: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 38))
+            .buttonStyle(SurfaceIconButtonStyle(size: 38))
             .accessibilityLabel("Back")
             Spacer()
             if appModel.isJamBusy {
@@ -69,7 +69,7 @@ struct ListenTogetherView: View {
 
     private func activeRoom(_ code: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            LiquidGlassCard(cornerRadius: 30, padding: 18, tint: theme.palette.tertiary, animated: true) {
+            SurfaceCard(cornerRadius: 30, padding: 18, tint: theme.palette.tertiary, animated: true) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -93,7 +93,7 @@ struct ListenTogetherView: View {
                         } label: {
                             Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                         }
-                        .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                         .accessibilityLabel("Copy room code \(code)")
                     }
 
@@ -143,7 +143,7 @@ struct ListenTogetherView: View {
                         }
                     }
                     .padding(12)
-                    .liquidGlass(cornerRadius: 22, tint: theme.accent, intensity: 0.6, elevation: 0.6)
+                    .cardSurface(cornerRadius: 22, tint: theme.accent, intensity: 0.6, elevation: 0.6)
                 }
                 if appModel.playback.authState.jamParticipants.isEmpty {
                     Text("Waiting for listeners to join…")
@@ -160,7 +160,7 @@ struct ListenTogetherView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: .red, prominent: true))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red, prominent: true))
             .disabled(appModel.isJamBusy)
         }
     }
@@ -169,12 +169,12 @@ struct ListenTogetherView: View {
 
     private var lobby: some View {
         VStack(alignment: .leading, spacing: 16) {
-            LiquidGlassCard(cornerRadius: 28, padding: 16, animated: true) {
+            SurfaceCard(cornerRadius: 28, padding: 16, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Your display name", systemImage: "person.fill")
                         .font(.system(.footnote, design: .rounded, weight: .bold))
                         .foregroundStyle(theme.secondaryText)
-                    GlassInputField(
+                    InputField(
                         title: "Visible to other listeners",
                         placeholder: "e.g. Krishna",
                         text: Binding(
@@ -196,7 +196,7 @@ struct ListenTogetherView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                     }
-                    .buttonStyle(ProminentGlassButtonStyle())
+                    .buttonStyle(ProminentButtonStyle())
                     .disabled(appModel.isJamBusy || appModel.jamDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -210,9 +210,9 @@ struct ListenTogetherView: View {
                 Rectangle().fill(theme.hairline).frame(height: 0.6)
             }
 
-            LiquidGlassCard(cornerRadius: 28, padding: 16) {
+            SurfaceCard(cornerRadius: 28, padding: 16) {
                 VStack(alignment: .leading, spacing: 12) {
-                    GlassInputField(
+                    InputField(
                         title: "Room code or invite link",
                         placeholder: "e.g. A1B2C3",
                         text: Binding(
@@ -234,7 +234,7 @@ struct ListenTogetherView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                     .disabled(appModel.isJamBusy || appModel.jamJoinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.jamDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -244,7 +244,7 @@ struct ListenTogetherView: View {
     // MARK: Info
 
     private var howItWorks: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 16) {
+        SurfaceCard(cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 Label("How Jam works", systemImage: "antenna.radiowaves.left.and.right")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))

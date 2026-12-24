@@ -31,7 +31,7 @@ struct TagEditorSheet: View {
             AppBackdrop()
 
             VStack(spacing: 0) {
-                SheetGlassHeader(
+                SheetHeader(
                     title: "Audio Tag Editor",
                     subtitle: track.title,
                     onDismiss: { dismiss() }
@@ -62,7 +62,7 @@ struct TagEditorSheet: View {
 
                 // Audio Specs Info Banner
                 if let bitDepth, let sampleRateHz {
-                    LiquidGlassCard(cornerRadius: 20, padding: 14) {
+                    SurfaceCard(cornerRadius: 20, padding: 14) {
                         HStack(spacing: 14) {
                             Image(systemName: "waveform.badge.magnifyingglass")
                                 .font(.system(size: 20, weight: .bold))
@@ -80,34 +80,34 @@ struct TagEditorSheet: View {
                 }
 
                 // Metadata Form
-                LiquidGlassCard(cornerRadius: 24, padding: 16) {
+                SurfaceCard(cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Metadata")
                             .font(.system(.subheadline, design: .rounded, weight: .bold))
                             .foregroundStyle(theme.primaryText)
 
-                        GlassInputField(title: "Title", placeholder: "Track Title", text: $title)
-                        GlassInputField(title: "Artist", placeholder: "Artist Name", text: $artist)
-                        GlassInputField(title: "Album", placeholder: "Album Name", text: $album)
-                        GlassInputField(title: "Album Artist", placeholder: "Album Artist", text: $albumArtist)
+                        InputField(title: "Title", placeholder: "Track Title", text: $title)
+                        InputField(title: "Artist", placeholder: "Artist Name", text: $artist)
+                        InputField(title: "Album", placeholder: "Album Name", text: $album)
+                        InputField(title: "Album Artist", placeholder: "Album Artist", text: $albumArtist)
 
                         HStack(spacing: 12) {
-                            GlassInputField(title: "Genre", placeholder: "Genre", text: $genre)
-                            GlassInputField(title: "Year", placeholder: "2026", keyboard: .numberPad, text: $yearString)
+                            InputField(title: "Genre", placeholder: "Genre", text: $genre)
+                            InputField(title: "Year", placeholder: "2026", keyboard: .numberPad, text: $yearString)
                         }
 
-                        GlassInputField(title: "Track #", placeholder: "1", keyboard: .numberPad, text: $trackNumberString)
+                        InputField(title: "Track #", placeholder: "1", keyboard: .numberPad, text: $trackNumberString)
                     }
                 }
 
                 // Embedded Lyrics
-                LiquidGlassCard(cornerRadius: 24, padding: 16) {
+                SurfaceCard(cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Embedded Lyrics")
                             .font(.system(.subheadline, design: .rounded, weight: .bold))
                             .foregroundStyle(theme.primaryText)
 
-                        GlassTextEditor(title: "Unsynced/LRC Lyrics", text: $lyrics, minHeight: 120)
+                        TextEditorField(title: "Unsynced/LRC Lyrics", text: $lyrics, minHeight: 120)
                     }
                 }
 
@@ -126,7 +126,7 @@ struct TagEditorSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
                 .disabled(isSaving)
             }
             .padding(20)

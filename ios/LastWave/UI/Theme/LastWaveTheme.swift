@@ -35,10 +35,10 @@ public enum ThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
     public var isPureBlack: Bool { self == .amoled }
 }
 
-/// 19 curated color palettes. The first mirrors LastWave's Liquid Glass signature;
+/// 19 curated color palettes. The first is LastWave's signature Cobalt;
 /// the rest cover the visual languages from the Android/Flutter reference designs.
 public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable {
-    case liquidGlass = 0
+    case cobalt = 0
     case aurora
     case sunset
     case ocean
@@ -62,7 +62,7 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
 
     public var name: String {
         switch self {
-        case .liquidGlass: return "Liquid Glass"
+        case .cobalt: return "Cobalt"
         case .aurora: return "Aurora"
         case .sunset: return "Sunset"
         case .ocean: return "Ocean"
@@ -87,7 +87,7 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
     /// Ordered `[primary, secondary, accent, highlight]` hex values.
     public var hexColors: [UInt32] {
         switch self {
-        case .liquidGlass: return [0x5E8BFF, 0xA855F7, 0x22D3EE, 0xF472B6]
+        case .cobalt: return [0x5E8BFF, 0xA855F7, 0x22D3EE, 0xF472B6]
         case .aurora: return [0x00C6A7, 0x3B82F6, 0x8B5CF6, 0x34D399]
         case .sunset: return [0xFF7A45, 0xF43F5E, 0xFBBF24, 0xA855F7]
         case .ocean: return [0x0EA5E9, 0x2563EB, 0x06B6D4, 0x14B8A6]
@@ -131,7 +131,7 @@ public extension Color {
         self.init(hex: UInt32(cleaned, radix: 16) ?? fallback)
     }
 
-    /// Resolves a `Color` into linear RGB components for Metal shader arguments.
+    /// Resolves a `Color` into linear RGB components.
     func resolvedRGB(in scheme: ColorScheme) -> SIMD3<Float> {
         let ui = UIColor(self).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .light ? .light : .dark))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -165,7 +165,6 @@ public final class ThemeController {
     private static let modeKey = "lastwave.theme.mode.v1"
     private static let paletteKey = "lastwave.theme.palette.v1"
     private static let backdropKey = "lastwave.theme.backdrop.v1"
-    private static let glassKey = "lastwave.theme.glassStrength.v1"
 
     private let defaults: UserDefaults
 
@@ -181,17 +180,12 @@ public final class ThemeController {
         didSet { defaults.set(animatedBackdrop, forKey: Self.backdropKey) }
     }
 
-    public var glassStrength: Double {
-        didSet { defaults.set(glassStrength, forKey: Self.glassKey) }
-    }
 
     public init(defaults: UserDefaults = AppGroupSync.shared.defaults) {
         self.defaults = defaults
         self.mode = ThemeMode(rawValue: defaults.string(forKey: Self.modeKey) ?? "") ?? .dark
-        self.palette = LastWavePalette(rawValue: defaults.integer(forKey: Self.paletteKey)) ?? .liquidGlass
+        self.palette = LastWavePalette(rawValue: defaults.integer(forKey: Self.paletteKey)) ?? .cobalt
         self.animatedBackdrop = defaults.object(forKey: Self.backdropKey) as? Bool ?? true
-        let storedStrength = defaults.object(forKey: Self.glassKey) as? Double ?? 1.0
-        self.glassStrength = min(max(storedStrength, 0.0), 1.6)
     }
 
     public var colorScheme: ColorScheme { mode.colorScheme }
@@ -273,6 +267,6 @@ public final class ThemeController {
     public func cyclePalette() {
         let all = LastWavePalette.allCases
         let next = (palette.rawValue + 1) % all.count
-        palette = LastWavePalette(rawValue: next) ?? .liquidGlass
+        palette = LastWavePalette(rawValue: next) ?? .cobalt
     }
 }

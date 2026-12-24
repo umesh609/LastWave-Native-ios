@@ -102,7 +102,7 @@ struct HomeView: View {
             } label: {
                 Image(systemName: "paintpalette.fill")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 40, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
             .accessibilityLabel("Cycle color palette, current \(theme.palette.name)")
 
             Button {
@@ -110,7 +110,7 @@ struct HomeView: View {
             } label: {
                 Image(systemName: "person.crop.circle.fill")
             }
-            .buttonStyle(GlassIconButtonStyle(size: 40, tint: theme.accentSecondary))
+            .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accentSecondary))
             .accessibilityLabel("Open settings and accounts")
         }
         .padding(.top, 4)
@@ -242,7 +242,7 @@ struct HomeView: View {
             }
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 30, tint: theme.accent, animated: true, elevation: 1.1)
+        .cardSurface(cornerRadius: 30, tint: theme.accent, animated: true, elevation: 1.1)
         .onTapGesture {
             withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
                 appModel.isNowPlayingPresented = true
@@ -255,7 +255,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Liquid Glass Hi-Fi")
+                    Text("Lossless Hi-Fi")
                         .font(.system(.title2, design: .rounded, weight: .heavy))
                         .foregroundStyle(theme.primaryText)
                     Text("Lossless FLAC up to 24-bit / 192 kHz, Canvas visuals, live haptics and synced lyrics.")
@@ -285,7 +285,7 @@ struct HomeView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
                 }
-                .buttonStyle(ProminentGlassButtonStyle())
+                .buttonStyle(ProminentButtonStyle())
 
                 Button {
                     appModel.selectedTab = .search
@@ -294,11 +294,11 @@ struct HomeView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 13)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accentSecondary))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
             }
         }
         .padding(18)
-        .liquidGlass(cornerRadius: 30, tint: theme.accent, animated: true, elevation: 1.1)
+        .cardSurface(cornerRadius: 30, tint: theme.accent, animated: true, elevation: 1.1)
     }
 
     // MARK: Quick Status Pills
@@ -308,7 +308,7 @@ struct HomeView: View {
         let addons = appModel.playback.addonsState.raceModeEnabled
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                GlassChip(
+                ChoiceChip(
                     title: appModel.playback.addonsState.raceModeEnabled ? "Hi-Res Race" : "Hi-Res Off",
                     systemImage: "waveform.badge.plus",
                     isSelected: addons,
@@ -316,7 +316,7 @@ struct HomeView: View {
                 ) {
                     appModel.selectedTab = .settings
                 }
-                GlassChip(
+                ChoiceChip(
                     title: haptics ? "Haptics On" : "Haptics Off",
                     systemImage: "waveform.path.ecg",
                     isSelected: haptics,
@@ -325,7 +325,7 @@ struct HomeView: View {
                     Task { @MainActor in appModel.playback.hapticsEngine.toggle() }
                     appModel.showToast(haptics ? "Music Haptics off" : "Music Haptics on")
                 }
-                GlassChip(
+                ChoiceChip(
                     title: appModel.playback.canvasState.isEnabled ? "Canvas On" : "Canvas Off",
                     systemImage: "sparkles.rectangle.stack",
                     isSelected: appModel.playback.canvasState.isEnabled,
@@ -333,7 +333,7 @@ struct HomeView: View {
                 ) {
                     appModel.playback.canvasState.isEnabled.toggle()
                 }
-                GlassChip(
+                ChoiceChip(
                     title: appModel.playback.addonsState.sponsorBlockEnabled ? "SponsorBlock" : "SB Off",
                     systemImage: "forward.end.fill",
                     isSelected: appModel.playback.addonsState.sponsorBlockEnabled,
@@ -405,7 +405,7 @@ struct HomeView: View {
             }
             .frame(width: side + 8, alignment: .leading)
             .padding(10)
-            .liquidGlass(cornerRadius: 24, tint: theme.accent, intensity: 0.7, elevation: 0.7)
+            .cardSurface(cornerRadius: 24, tint: theme.accent, intensity: 0.7, elevation: 0.7)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(section.title), \(section.items.count) tracks. Tap to play.")
@@ -440,8 +440,6 @@ struct HomeView: View {
             ZStack(alignment: .bottomLeading) {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .fill(LinearGradient(colors: [c1.opacity(0.92), c2.opacity(0.8), c3.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                RefractiveGlassSheet(cornerRadius: 24, strength: 10, animated: false, opacity: 0.42)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 Circle()
                     .fill(Color.white.opacity(0.16))
                     .frame(width: 78, height: 78)

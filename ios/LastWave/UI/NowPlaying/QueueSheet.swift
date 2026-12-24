@@ -22,7 +22,7 @@ struct QueueSheet: View {
             AppBackdrop()
 
             VStack(spacing: 0) {
-                SheetGlassHeader(
+                SheetHeader(
                     title: "Playing Queue",
                     subtitle: "\(queueState.items.count) tracks · \(queueState.sourceLabel)",
                     onDismiss: { dismiss() }
@@ -114,7 +114,7 @@ struct QueueSheet: View {
     // MARK: Sleep Timer Card
 
     private var sleepTimerCard: some View {
-        LiquidGlassCard(cornerRadius: 22, padding: 14) {
+        SurfaceCard(cornerRadius: 22, padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("Sleep Timer", systemImage: "timer")
@@ -149,7 +149,7 @@ struct QueueSheet: View {
 
     private func sleepChip(label: String, seconds: Int?) -> some View {
         let isSelected = appModel.playback.state.sleepTimerRemainingSeconds != nil && seconds != nil
-        return GlassChip(
+        return ChoiceChip(
             title: label,
             systemImage: seconds == nil ? "slash.circle" : "clock",
             isSelected: isSelected,
@@ -178,7 +178,7 @@ struct QueueSheet: View {
                 )
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: queueState.shuffleEnabled ? theme.accent : nil, prominent: queueState.shuffleEnabled))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: queueState.shuffleEnabled ? theme.accent : nil, prominent: queueState.shuffleEnabled))
 
             Button {
                 appModel.playback.cycleRepeatMode()
@@ -189,11 +189,11 @@ struct QueueSheet: View {
                 )
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: queueState.repeatMode != .off ? theme.accent : nil, prominent: queueState.repeatMode != .off))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: queueState.repeatMode != .off ? theme.accent : nil, prominent: queueState.repeatMode != .off))
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .glassCapsule(tint: theme.accent, intensity: 0.6)
+        .capsuleSurface(tint: theme.accent, intensity: 0.6)
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
     }

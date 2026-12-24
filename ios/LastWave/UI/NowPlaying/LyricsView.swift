@@ -65,7 +65,7 @@ struct LyricsView: View {
                 Text("Romaji")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: lyricsState.showRomanization ? theme.accent : nil, prominent: lyricsState.showRomanization))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: lyricsState.showRomanization ? theme.accent : nil, prominent: lyricsState.showRomanization))
 
             // Translation Menu
             Menu {
@@ -89,7 +89,7 @@ struct LyricsView: View {
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                 }
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: lyricsState.translationLanguage != nil ? theme.accent : nil, prominent: lyricsState.translationLanguage != nil))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: lyricsState.translationLanguage != nil ? theme.accent : nil, prominent: lyricsState.translationLanguage != nil))
 
             if let onToggleExpand {
                 Button {
@@ -98,7 +98,7 @@ struct LyricsView: View {
                     Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 12, weight: .bold))
                 }
-                .buttonStyle(GlassIconButtonStyle(size: 32, tint: theme.accent))
+                .buttonStyle(SurfaceIconButtonStyle(size: 32, tint: theme.accent))
             }
         }
         .padding(.horizontal, 16)

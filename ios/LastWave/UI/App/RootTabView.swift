@@ -177,7 +177,7 @@ struct RootTabView: View {
             }
             .padding(.horizontal, 14)
             .frame(height: layout.metrics.miniPlayerHeight)
-            .liquidGlass(cornerRadius: layout.metrics.miniPlayerHeight / 2, tint: theme.accent, intensity: 0.85, elevation: 0.6)
+            .cardSurface(cornerRadius: layout.metrics.miniPlayerHeight / 2, tint: theme.accent, intensity: 0.85, elevation: 0.6)
             .matchedGeometryEffect(id: "playerSurface", in: playerNS)
         }
         .buttonStyle(.plain)
@@ -211,6 +211,6 @@ struct RootTabView: View {
             }
         }
         .frame(height: 56)
-        .liquidGlass(cornerRadius: 28, tint: theme.accent, intensity: 0.9, elevation: 0.8)
+        .cardSurface(cornerRadius: 28, tint: theme.accent, intensity: 0.9, elevation: 0.8)
     }
 }

@@ -76,7 +76,7 @@ struct SettingsView: View {
     // MARK: Appearance Section
 
     private var appearanceSection: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Theme & Palettes", systemImage: "paintbrush.fill")
                     .font(.system(.headline, design: .rounded, weight: .bold))
@@ -118,7 +118,7 @@ struct SettingsView: View {
 
                 // 19 Palettes Swatch Grid
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("19 Liquid Color Palettes (\(theme.palette.name))")
+                    Text("19 Color Palettes (\(theme.palette.name))")
                         .font(.system(.caption, design: .rounded, weight: .bold))
                         .foregroundStyle(theme.secondaryText)
 
@@ -149,10 +149,10 @@ struct SettingsView: View {
 
                 Divider().overlay(theme.hairline)
 
-                // Backdrops & Refraction Controls
-                GlassToggleRow(
+                // Backdrop Controls
+                ToggleRow(
                     title: "Animated Backdrops",
-                    subtitle: "Fluid caustics and crossfading MeshGradient",
+                    subtitle: "Crossfading MeshGradient colors",
                     systemImage: "sparkles",
                     tint: theme.accent,
                     isOn: Binding(
@@ -160,27 +160,6 @@ struct SettingsView: View {
                         set: { theme.animatedBackdrop = $0 }
                     )
                 )
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Glass Refraction Strength")
-                            .font(.system(.footnote, design: .rounded, weight: .semibold))
-                            .foregroundStyle(theme.secondaryText)
-                        Spacer()
-                        Text(String(format: "%.1fx", theme.glassStrength))
-                            .font(.system(.footnote, design: .rounded, weight: .bold))
-                            .foregroundStyle(theme.accent)
-                    }
-
-                    Slider(
-                        value: Binding(
-                            get: { theme.glassStrength },
-                            set: { theme.glassStrength = $0 }
-                        ),
-                        in: 0.0...1.6
-                    )
-                    .tint(theme.accent)
-                }
             }
         }
     }
@@ -188,7 +167,7 @@ struct SettingsView: View {
     // MARK: Display & Onboarding Section
 
     private var displaySection: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Display & Device Geometry", systemImage: "iphone.gen3")
                     .font(.system(.headline, design: .rounded, weight: .bold))
@@ -220,7 +199,7 @@ struct SettingsView: View {
                         Label("Change Device & Display", systemImage: "slider.horizontal.below.rectangle")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
 
                     Button {
                         devicePrefs.resetOnboarding()
@@ -228,7 +207,7 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: "arrow.counterclockwise")
                     }
-                    .buttonStyle(GlassIconButtonStyle(size: 42, tint: theme.accent))
+                    .buttonStyle(SurfaceIconButtonStyle(size: 42, tint: theme.accent))
                     .accessibilityLabel("Reset Onboarding Flow")
                 }
             }
@@ -238,7 +217,7 @@ struct SettingsView: View {
     // MARK: Audio Studio Section
 
     private var audioStudioSection: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Audio Studio & Addons", systemImage: "waveform.path.ecg")
                     .font(.system(.headline, design: .rounded, weight: .bold))
@@ -270,7 +249,7 @@ struct SettingsView: View {
                                 .font(.system(size: 10, weight: .bold))
                         }
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 }
 
                 Button {
@@ -279,12 +258,12 @@ struct SettingsView: View {
                     Label("Open Studio (15-Band EQ · AutoEQ · DSP)", systemImage: "slider.horizontal.3")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
 
                 Divider().overlay(theme.hairline)
 
                 // Quick Audio Toggles
-                GlassToggleRow(
+                ToggleRow(
                     title: "Hi-Res DAC Output",
                     subtitle: "Direct Bit-Perfect processing for external DACs",
                     systemImage: "waveform.badge.magnifyingglass",
@@ -295,7 +274,7 @@ struct SettingsView: View {
                     )
                 )
 
-                GlassToggleRow(
+                ToggleRow(
                     title: "Canvas Video Backgrounds",
                     subtitle: "Spotify & Apple Music looping visuals",
                     systemImage: "video.fill",
@@ -306,7 +285,7 @@ struct SettingsView: View {
                     )
                 )
 
-                GlassToggleRow(
+                ToggleRow(
                     title: "Music Haptics",
                     subtitle: "Taptic Engine pulse sync",
                     systemImage: "waveform.path.ecg",
@@ -327,7 +306,7 @@ struct SettingsView: View {
     // MARK: Connections & Remote Desktop Section
 
     private var connectionsSection: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Connections & Remote Control", systemImage: "person.2.wave.2")
                     .font(.system(.headline, design: .rounded, weight: .bold))
@@ -340,7 +319,7 @@ struct SettingsView: View {
                         Label("Accounts & Sync", systemImage: "person.crop.circle.badge.plus")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
 
                     Button {
                         showAddonsSheet = true
@@ -348,7 +327,7 @@ struct SettingsView: View {
                         Label("Addons", systemImage: "puzzlepiece.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 }
 
                 HStack(spacing: 12) {
@@ -358,7 +337,7 @@ struct SettingsView: View {
                         Label("Listen Together", systemImage: "person.2.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
 
                     Button {
                         showRemoteDesktopSheet = true
@@ -366,7 +345,7 @@ struct SettingsView: View {
                         Label("Remote Desktop", systemImage: "desktopcomputer")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
                 }
             }
         }
@@ -375,7 +354,7 @@ struct SettingsView: View {
     // MARK: Storage Section
 
     private var storageSection: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Cache & Offline Storage", systemImage: "externaldrive.fill")
                     .font(.system(.headline, design: .rounded, weight: .bold))
@@ -399,7 +378,7 @@ struct SettingsView: View {
                     Label("Clear Canvas Video Cache", systemImage: "trash")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(GlassCapsuleButtonStyle(tint: .orange))
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
             }
         }
     }
@@ -407,7 +386,7 @@ struct SettingsView: View {
     // MARK: About Section
 
     private var aboutSection: some View {
-        LiquidGlassCard(cornerRadius: 26, padding: 18) {
+        SurfaceCard(cornerRadius: 26, padding: 18) {
             VStack(alignment: .center, spacing: 8) {
                 Image(systemName: "waveform.circle.fill")
                     .font(.system(size: 36))
@@ -421,7 +400,7 @@ struct SettingsView: View {
                     .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(theme.secondaryText)
 
-                Text("Liquid Glass Engine · Metal Backdrop Refraction · Music Haptics · Remote Desktop Control")
+                Text("Pure SwiftUI Surfaces · Music Haptics · Synced Lyrics · Remote Desktop Control")
                     .font(.system(size: 11, weight: .regular, design: .rounded))
                     .foregroundStyle(theme.secondaryText.opacity(0.8))
                     .multilineTextAlignment(.center)

@@ -48,7 +48,7 @@ struct NowPlayingView: View {
 
                         // Artwork Frame or Lyrics View
                         if showLyrics {
-                            LiquidGlassCard(cornerRadius: 32, padding: 12) {
+                            SurfaceCard(cornerRadius: 32, padding: 12) {
                                 LyricsView(isExpanded: true) {
                                     withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
                                         showLyrics = false
@@ -137,7 +137,7 @@ struct NowPlayingView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 16, weight: .bold))
             }
-            .buttonStyle(GlassIconButtonStyle(size: 40, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
             .accessibilityLabel("Dismiss Now Playing")
 
             Spacer()
@@ -199,7 +199,7 @@ struct NowPlayingView: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 16, weight: .bold))
             }
-            .buttonStyle(GlassIconButtonStyle(size: 40, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
         }
         .padding(.horizontal, 20)
     }
@@ -239,7 +239,7 @@ struct NowPlayingView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .glassCapsule(tint: theme.accent, intensity: 0.8)
+                    .capsuleSurface(tint: theme.accent, intensity: 0.8)
                 }
                 .buttonStyle(.plain)
             }
@@ -284,7 +284,6 @@ struct NowPlayingView: View {
             .matchedGeometryEffect(id: "playerArtwork", in: namespace)
             .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 14)
 
-            LiquidSheenOverlay(intensity: 0.75, cornerRadius: layout.metrics.cardCornerRadius)
         }
         .padding(.vertical, 8)
     }
@@ -315,7 +314,7 @@ struct NowPlayingView: View {
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(appModel.isFavorite(trackId: track.id) ? Color.red : theme.primaryText)
                 }
-                .buttonStyle(GlassIconButtonStyle(size: 48, tint: appModel.isFavorite(trackId: track.id) ? .red : theme.accent))
+                .buttonStyle(SurfaceIconButtonStyle(size: 48, tint: appModel.isFavorite(trackId: track.id) ? .red : theme.accent))
                 .accessibilityLabel(appModel.isFavorite(trackId: track.id) ? "Remove from Favorites" : "Add to Favorites")
             }
         }
@@ -382,7 +381,7 @@ struct NowPlayingView: View {
                 Image(systemName: "backward.fill")
                     .font(.system(size: 24, weight: .bold))
             }
-            .buttonStyle(GlassIconButtonStyle(size: 52, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 52, tint: theme.accent))
 
             // Play / Pause Circle
             Button {
@@ -399,7 +398,7 @@ struct NowPlayingView: View {
                     }
                 }
             }
-            .buttonStyle(GlassIconButtonStyle(size: 72, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 72, tint: theme.accent))
 
             // Skip Next
             Button {
@@ -408,7 +407,7 @@ struct NowPlayingView: View {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 24, weight: .bold))
             }
-            .buttonStyle(GlassIconButtonStyle(size: 52, tint: theme.accent))
+            .buttonStyle(SurfaceIconButtonStyle(size: 52, tint: theme.accent))
 
             Spacer()
 
@@ -444,7 +443,7 @@ struct NowPlayingView: View {
             } label: {
                 Label("Lyrics", systemImage: "quote.bubble.fill")
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: showLyrics ? theme.accent : nil, prominent: showLyrics))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: showLyrics ? theme.accent : nil, prominent: showLyrics))
 
             // Queue
             Button {
@@ -452,7 +451,7 @@ struct NowPlayingView: View {
             } label: {
                 Label("Queue", systemImage: "list.bullet")
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
 
             // Studio / EQ
             Button {
@@ -460,7 +459,7 @@ struct NowPlayingView: View {
             } label: {
                 Label("Studio", systemImage: "slider.horizontal.3")
             }
-            .buttonStyle(GlassCapsuleButtonStyle(tint: theme.accent))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
         }
     }
 
@@ -482,7 +481,7 @@ struct ShareLyricCardSheet: View {
     @Environment(LastWaveAppModel.self) private var appModel
 
     @State private var selectedLineIndex: Int = 0
-    @State private var selectedPalette: LastWavePalette = .liquidGlass
+    @State private var selectedPalette: LastWavePalette = .cobalt
     @State private var showTranslation: Bool = true
     @State private var renderedImage: UIImage?
 
@@ -495,7 +494,7 @@ struct ShareLyricCardSheet: View {
             AppBackdrop()
 
             VStack(spacing: 0) {
-                SheetGlassHeader(
+                SheetHeader(
                     title: "Share Lyric Card",
                     subtitle: track.title,
                     onDismiss: { dismiss() }
@@ -525,7 +524,7 @@ struct ShareLyricCardSheet: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 14)
                                 }
-                                .buttonStyle(ProminentGlassButtonStyle())
+                                .buttonStyle(ProminentButtonStyle())
                             }
                         }
                         .padding(20)
@@ -563,7 +562,7 @@ struct ShareLyricCardSheet: View {
     }
 
     private var lineSelectorCard: some View {
-        LiquidGlassCard(cornerRadius: 24, padding: 16) {
+        SurfaceCard(cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Select Lyric Quote")
@@ -581,7 +580,7 @@ struct ShareLyricCardSheet: View {
                     } label: {
                         Image(systemName: "chevron.left")
                     }
-                    .buttonStyle(GlassIconButtonStyle(size: 38, tint: theme.accent))
+                    .buttonStyle(SurfaceIconButtonStyle(size: 38, tint: theme.accent))
                     .disabled(selectedLineIndex <= 0)
 
                     Text(lines[selectedLineIndex].text)
@@ -596,7 +595,7 @@ struct ShareLyricCardSheet: View {
                     } label: {
                         Image(systemName: "chevron.right")
                     }
-                    .buttonStyle(GlassIconButtonStyle(size: 38, tint: theme.accent))
+                    .buttonStyle(SurfaceIconButtonStyle(size: 38, tint: theme.accent))
                     .disabled(selectedLineIndex + 1 >= lines.count)
                 }
             }
@@ -604,7 +603,7 @@ struct ShareLyricCardSheet: View {
     }
 
     private var styleOptionsCard: some View {
-        LiquidGlassCard(cornerRadius: 24, padding: 16) {
+        SurfaceCard(cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Color Palette")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -633,7 +632,7 @@ struct ShareLyricCardSheet: View {
 
                 Divider().overlay(theme.hairline)
 
-                GlassToggleRow(
+                ToggleRow(
                     title: "Include Translation / Romanization",
                     subtitle: "Show subtitle line when available",
                     systemImage: "translate",
