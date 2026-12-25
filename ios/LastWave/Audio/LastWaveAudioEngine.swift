@@ -182,6 +182,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private var nowPlayingArtworkKey: String?
     private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var canvasKeyframePath: String?
+    private var canvasTrackId: String?
+    private var canvasArtwork: MPMediaItemArtwork?
+    private var nowPlayingTrackId: String?
     private var nowPlayingElapsedCounter = 0
 
     public init() {
@@ -814,6 +818,12 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         currentTrack = nil
         playbackErrorMessage = nil
         remotePlaybackFailed = false
+        canvasKeyframePath = nil
+        canvasTrackId = nil
+        canvasArtwork = nil
+        nowPlayingTrackId = nil
+        nowPlayingArtwork = nil
+        nowPlayingArtworkKey = nil
         hapticsEngine?.stop()
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
@@ -1037,6 +1047,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = true
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: 15), NSNumber(value: 30)]
+        center.skipForwardCommand.isEnabled = true
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: 15), NSNumber(value: 30)]
+        center.skipBackwardCommand.isEnabled = true
 
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -1078,11 +1092,99 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             }
             return .success
         }
+        center.skipForwardCommand.addTarget { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
+            Task { @MainActor [weak self] in
+                await self?.handleRemoteSkip(intervalSeconds: interval)
+            }
+            return .success
+        }
+        center.skipBackwardCommand.addTarget { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
+            Task { @MainActor [weak self] in
+                await self?.handleRemoteSkip(intervalSeconds: -interval)
+            }
+            return .success
+        }
+    }
+
+    private func handleRemoteSkip(intervalSeconds: TimeInterval) async {
+        let raw = currentPositionMs + Int64(intervalSeconds * 1000)
+        let target = durationMs > 0 ? max(0, min(durationMs, raw)) : max(0, raw)
+        if let cb = onSeekCommand {
+            await cb(target)
+        } else {
+            seek(toMs: target)
+        }
+    }
+
+    // MARK: - Canvas Lock-Screen Artwork
+
+    /// Uses the Canvas keyframe as the Lock Screen / Control Center artwork while Canvas is
+    /// active, falling back to the track artwork when `nil`. iOS does not allow third-party
+    /// apps to play video on the Lock Screen, so this mirrors the live Canvas loop shown in
+    /// Now Playing with its keyframe image.
+    public func setCanvasKeyframe(_ url: URL?, trackId: String? = nil) {
+        guard let url else {
+            let hadCanvas = canvasKeyframePath != nil || canvasArtwork != nil
+            canvasKeyframePath = nil
+            canvasTrackId = nil
+            canvasArtwork = nil
+            if hadCanvas { refreshNowPlayingArtworkOverride() }
+            return
+        }
+        let path = url.path
+        guard canvasKeyframePath != path else { return }
+        canvasKeyframePath = path
+        canvasTrackId = trackId
+        canvasArtwork = nil
+        Task { @MainActor [weak self] in
+            let data = await Task.detached(priority: .utility) {
+                try? Data(contentsOf: url)
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  self.canvasKeyframePath == path,
+                  self.canvasTrackId == trackId else { return }
+            #if canImport(UIKit)
+            guard let data, let image = UIImage(data: data) else {
+                self.canvasKeyframePath = nil
+                return
+            }
+            self.canvasArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            #else
+            _ = data
+            #endif
+            self.refreshNowPlayingArtworkOverride()
+        }
+    }
+
+    /// Re-applies the artwork slot on `MPNowPlayingInfoCenter` without touching the rest of the
+    /// metadata: prefers the Canvas keyframe **only when it belongs to the track currently
+    /// published on the Lock Screen**, otherwise falls back to that track's cached artwork.
+    private func refreshNowPlayingArtworkOverride() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard var info = center.nowPlayingInfo else { return }
+        let canvasBelongsToNowPlaying = canvasTrackId == nil
+            ? (canvasArtwork != nil)
+            : (canvasTrackId == nowPlayingTrackId)
+        if let canvasArtwork, canvasBelongsToNowPlaying {
+            info[MPMediaItemPropertyArtwork] = canvasArtwork
+        } else if let key = currentTrack?.artworkUrl,
+                  let cached = nowPlayingArtwork,
+                  nowPlayingArtworkKey == key,
+                  nowPlayingTrackId == currentTrack?.id {
+            info[MPMediaItemPropertyArtwork] = cached
+        } else {
+            info.removeValue(forKey: MPMediaItemPropertyArtwork)
+        }
+        center.nowPlayingInfo = info
     }
 
     // MARK: Now Playing
 
     private func updateNowPlaying(track: PlayableTrack, stream: ResolvedAudioStream) {
+        nowPlayingTrackId = track.id
         let totalMs = max(durationMs, track.durationMs ?? 0)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
@@ -1094,7 +1196,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         if let album = track.album, !album.isEmpty {
             info[MPMediaItemPropertyAlbumTitle] = album
         }
-        if let key = track.artworkUrl, let cached = nowPlayingArtwork, nowPlayingArtworkKey == key {
+        if let canvasArtwork, canvasTrackId == nil || canvasTrackId == track.id {
+            info[MPMediaItemPropertyArtwork] = canvasArtwork
+        } else if let key = track.artworkUrl, let cached = nowPlayingArtwork, nowPlayingArtworkKey == key {
             info[MPMediaItemPropertyArtwork] = cached
         }
         let center = MPNowPlayingInfoCenter.default()
@@ -1121,11 +1225,14 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             guard let (data, _) = try? await URLSession.shared.data(from: artworkURL), !Task.isCancelled else { return }
             guard let self,
                   self.nowPlayingArtworkKey == artworkString,
-                  self.currentTrack?.id == trackID else { return }
+                  self.currentTrack?.id == trackID,
+                  self.nowPlayingTrackId == trackID else { return }
             #if canImport(UIKit)
             guard let image = UIImage(data: data) else { return }
             let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self.nowPlayingArtwork = artwork
+            // Keep the Canvas keyframe on the Lock Screen while it is the active artwork.
+            guard self.canvasArtwork == nil else { return }
             guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
             updated[MPMediaItemPropertyArtwork] = artwork
             MPNowPlayingInfoCenter.default().nowPlayingInfo = updated

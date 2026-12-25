@@ -194,6 +194,7 @@ public final class LastWaveAppModel {
     }
 
     private func restoreSession() async {
+        await restoreAccounts()
         guard let cache else { return }
         guard playback.state.currentTrack == nil else { return }
         guard let snapshot = try? await cache.loadSession(), !snapshot.queue.isEmpty else { return }
@@ -218,6 +219,37 @@ public final class LastWaveAppModel {
         playback.state.positionMs = snapshot.positionMs
         playback.state.durationMs = track.durationMs ?? 0
         playback.state.isFavorite = (try? await cache.isFavorite(trackId: track.id)) ?? false
+        let controller = playback
+        Task { @MainActor in
+            await controller.prepareCanvasForCurrentTrackIfNeeded()
+        }
+    }
+
+    /// Rehydrates connected service accounts from the Keychain after relaunch so
+    /// Settings/Accounts don't incorrectly show "Connect" while valid sessions exist.
+    private func restoreAccounts() async {
+        if playback.authState.youtubeAccount == nil {
+            playback.authState.youtubeAccount = await ytMusic.restoreSavedAccount()
+        }
+        if playback.authState.lastFmUsername == nil,
+           await KeychainStore.shared.string(forKey: CredentialKeys.lastFmSessionKey) != nil,
+           let savedUser = await KeychainStore.shared.string(forKey: CredentialKeys.lastFmUsername),
+           !savedUser.isEmpty {
+            playback.authState.lastFmUsername = savedUser
+        }
+        if playback.authState.spotifyAccount == nil, await spotify.hasSavedSession() {
+            playback.authState.spotifyAccount = AuthAccount(
+                provider: .spotify,
+                userId: "spotify",
+                displayName: "Spotify"
+            )
+            let spotifyService = spotify
+            Task { @MainActor [weak self] in
+                guard let refreshed = await spotifyService.restoreSavedAccount() else { return }
+                guard let self, self.playback.authState.spotifyAccount != nil else { return }
+                self.playback.authState.spotifyAccount = refreshed
+            }
+        }
     }
 
     public func persistSessionSnapshot() {
@@ -699,38 +731,61 @@ public final class LastWaveAppModel {
         guard playback.authState.spotifyAccount != nil else { return }
         playback.authState.isSyncing = true
         playback.authState.lastSyncError = nil
+        // Fetch each section independently so one failing endpoint (e.g. playlists) does not
+        // discard the other section that loaded successfully.
+        var liked: [PlayableTrack]?
+        var playlists: [SyncedPlaylist]?
+        var firstError: Error?
         do {
-            async let likedTask = spotify.fetchLikedSongs()
-            async let playlistTask = spotify.fetchPlaylists()
-            let liked = try await likedTask
-            let playlists = try await playlistTask
+            liked = try await spotify.fetchLikedSongs()
+        } catch {
+            firstError = firstError ?? error
+        }
+        do {
+            playlists = try await spotify.fetchPlaylists()
+        } catch {
+            firstError = firstError ?? error
+        }
+        guard liked != nil || playlists != nil else {
+            playback.authState.lastSyncError = firstError?.localizedDescription ?? "Spotify library sync failed."
+            playback.authState.isSyncing = false
+            return
+        }
 
-            if let cache {
+        if let cache {
+            if let liked {
                 for track in liked {
                     try? await cache.upsertTrack(track, isFavorite: true)
                 }
-                let likedPlaylist = SyncedPlaylist(
-                    id: "spotify:liked",
-                    provider: .spotify,
-                    title: "Spotify Liked Songs",
-                    description: "Synced from your Spotify library",
-                    artworkUrl: liked.first?.artworkUrl.flatMap(URL.init(string:)),
-                    trackCount: liked.count,
-                    tracks: liked
-                )
-                if !liked.isEmpty {
-                    mergeSyncedPlaylists([likedPlaylist])
-                    try? await cache.savePlaylist(likedPlaylist)
-                }
+            }
+            if let playlists {
                 for playlist in playlists {
                     try? await cache.savePlaylist(playlist)
                 }
             }
+        }
+        if let liked, !liked.isEmpty {
+            let likedPlaylist = SyncedPlaylist(
+                id: "spotify:liked",
+                provider: .spotify,
+                title: "Spotify Liked Songs",
+                description: "Synced from your Spotify library",
+                artworkUrl: liked.first?.artworkUrl.flatMap(URL.init(string:)),
+                trackCount: liked.count,
+                tracks: liked
+            )
+            mergeSyncedPlaylists([likedPlaylist])
+            if let cache { try? await cache.savePlaylist(likedPlaylist) }
+        }
+        if let playlists {
             mergeSyncedPlaylists(playlists)
-            await refreshLibrary()
+        }
+        await refreshLibrary()
+        if let firstError {
+            playback.authState.lastSyncError = firstError.localizedDescription
+            showToast("Spotify partially synced")
+        } else {
             showToast("Spotify library synced")
-        } catch {
-            playback.authState.lastSyncError = error.localizedDescription
         }
         playback.authState.isSyncing = false
     }
@@ -759,14 +814,33 @@ public final class LastWaveAppModel {
         }
         playback.authState.isSyncing = true
         playback.authState.lastSyncError = nil
+        var storedAccount: AuthAccount?
         do {
             let authUser = ytAuthUserInput.trimmingCharacters(in: .whitespacesAndNewlines)
             let account = try await ytMusic.storeSessionCookie(cookie, authUser: authUser.isEmpty ? "0" : authUser)
+            storedAccount = account
+            // Validate + sync before showing "Connected"; a rejected cookie is discarded so the
+            // user can paste a fresh one instead of keeping a dead session.
+            let result = try await ytMusic.syncLibraryAndHistory()
             playback.authState.youtubeAccount = account
             ytCookieInput = ""
-            showToast("YouTube Music connected")
-            await syncYouTubeMusic()
+            await applyYouTubeSyncResult(result)
+            showToast("YouTube Music connected & synced")
+        } catch let error as LastWaveError {
+            if case .unauthorized = error {
+                await ytMusic.signOut()
+                playback.authState.youtubeAccount = nil
+            } else if let storedAccount {
+                // Credentials are valid in format and stored; keep them for retry on transient errors.
+                playback.authState.youtubeAccount = storedAccount
+                ytCookieInput = ""
+            }
+            playback.authState.lastSyncError = error.localizedDescription
         } catch {
+            if let storedAccount {
+                playback.authState.youtubeAccount = storedAccount
+                ytCookieInput = ""
+            }
             playback.authState.lastSyncError = error.localizedDescription
         }
         playback.authState.isSyncing = false
@@ -778,16 +852,7 @@ public final class LastWaveAppModel {
         playback.authState.lastSyncError = nil
         do {
             let result = try await ytMusic.syncLibraryAndHistory()
-            if let cache {
-                for track in result.liked {
-                    try? await cache.upsertTrack(track, isFavorite: true)
-                }
-                for playlist in result.playlists {
-                    try? await cache.savePlaylist(playlist)
-                }
-            }
-            mergeSyncedPlaylists(result.playlists)
-            await refreshLibrary()
+            await applyYouTubeSyncResult(result)
             showToast("YouTube Music synced")
         } catch {
             playback.authState.lastSyncError = error.localizedDescription
@@ -795,9 +860,26 @@ public final class LastWaveAppModel {
         playback.authState.isSyncing = false
     }
 
+    private func applyYouTubeSyncResult(
+        _ result: (liked: [PlayableTrack], playlists: [SyncedPlaylist], history: [PlayableTrack])
+    ) async {
+        if let cache {
+            for track in result.liked {
+                try? await cache.upsertTrack(track, isFavorite: true)
+            }
+            for playlist in result.playlists {
+                try? await cache.savePlaylist(playlist)
+            }
+        }
+        mergeSyncedPlaylists(result.playlists)
+        await refreshLibrary()
+    }
+
     public func disconnectYouTubeMusic() async {
         await ytMusic.signOut()
         playback.authState.youtubeAccount = nil
+        playback.authState.lastSyncError = nil
+        ytCookieInput = ""
         let removedIds = syncedPlaylists.filter { $0.provider == .youtubeMusic }.map(\.id)
         syncedPlaylists.removeAll { $0.provider == .youtubeMusic }
         if let cache, !removedIds.isEmpty {
@@ -1096,11 +1178,18 @@ public final class LastWaveAppModel {
     }
 
     public func clearCanvasCache() async {
-        await CanvasMediaManager.shared.clearCache()
-        playback.canvasState.current = nil
-        playback.canvasState.localKeyframePath = nil
-        playback.canvasState.isMutedLoopReady = false
+        await playback.clearCanvasCacheAndReload()
         showToast("Canvas cache cleared")
+    }
+
+    /// Toggles Canvas from any screen through the playback controller so keyframes, Lock Screen
+    /// artwork, the widget snapshot and Now Playing stay in sync.
+    public func toggleCanvas() {
+        playback.toggleCanvas()
+    }
+
+    public func setCanvasEnabled(_ enabled: Bool) {
+        playback.setCanvasEnabled(enabled)
     }
 
     public func refreshArtworkColors(for track: PlayableTrack?, fallback: [Color]) async {

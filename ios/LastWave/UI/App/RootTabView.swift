@@ -152,6 +152,10 @@ struct RootTabView: View {
                 appModel.persistSessionSnapshot()
             }
         }
+        .task(id: currentTrack?.id) {
+            guard currentTrack != nil else { return }
+            await appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
+        }
     }
 
     // MARK: Mini-Player Pill
@@ -165,13 +169,27 @@ struct RootTabView: View {
             let progress = progressFraction
 
             HStack(spacing: 12) {
-                // Miniature Artwork
-                ArtworkImage(
-                    url: track.artworkUrl,
-                    cornerRadius: LastWaveRadius.artworkThumb,
-                    symbol: "music.note",
-                    size: layout.metrics.miniArtworkSize
-                )
+                // Miniature Artwork (live Canvas loop while collapsed; only one Canvas player runs
+                // at a time because this pill is removed while Now Playing is presented).
+                Group {
+                    if appModel.playback.canvasState.isEnabled,
+                       let canvas = appModel.playback.canvasState.current {
+                        CanvasVideoView(url: canvas.videoURL, isEnabled: true)
+                            .frame(width: layout.metrics.miniArtworkSize, height: layout.metrics.miniArtworkSize)
+                            .clipShape(RoundedRectangle(cornerRadius: LastWaveRadius.artworkThumb, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LastWaveRadius.artworkThumb, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
+                            )
+                    } else {
+                        ArtworkImage(
+                            url: track.artworkUrl,
+                            cornerRadius: LastWaveRadius.artworkThumb,
+                            symbol: "music.note",
+                            size: layout.metrics.miniArtworkSize
+                        )
+                    }
+                }
                 .matchedGeometryEffect(id: "playerArtwork", in: playerNS)
 
                 // Track Title & Artist

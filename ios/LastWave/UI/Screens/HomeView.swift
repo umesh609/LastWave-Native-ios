@@ -332,7 +332,7 @@ struct HomeView: View {
                     isSelected: appModel.playback.canvasState.isEnabled,
                     tint: theme.accent
                 ) {
-                    appModel.playback.canvasState.isEnabled.toggle()
+                    appModel.toggleCanvas()
                 }
                 ChoiceChip(
                     title: appModel.playback.addonsState.sponsorBlockEnabled ? "SponsorBlock" : "SB Off",

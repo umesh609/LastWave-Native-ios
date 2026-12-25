@@ -558,10 +558,16 @@ struct OnboardingView: View {
                     Button {
                         Task { await appModel.syncYouTubeMusic() }
                     } label: {
-                        Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if appModel.playback.authState.isSyncing {
+                                ProgressView().controlSize(.small).tint(theme.accent)
+                            }
+                            Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                    .disabled(appModel.playback.authState.isSyncing)
                 }
             }
         }

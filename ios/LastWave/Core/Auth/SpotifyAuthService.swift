@@ -192,6 +192,20 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return nil
     }
 
+    /// True when Keychain still holds a Spotify access token, refresh token or `sp_dc` cookie.
+    public func hasSavedSession() async -> Bool {
+        if let token = await keychain.string(forKey: CredentialKeys.spotifyAccessToken), !token.isEmpty { return true }
+        if let refresh = await keychain.string(forKey: CredentialKeys.spotifyRefreshToken), !refresh.isEmpty { return true }
+        if let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie), !spdc.isEmpty { return true }
+        return false
+    }
+
+    /// Rehydrates the signed-in Spotify profile from saved Keychain credentials.
+    public func restoreSavedAccount() async -> AuthAccount? {
+        guard await hasSavedSession() else { return nil }
+        return try? await fetchCurrentProfile()
+    }
+
     /// Obtains and caches Spotify Web Player `client-token` needed for Pathfinder & Canvas endpoints.
     public func webClientToken() async -> String? {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)

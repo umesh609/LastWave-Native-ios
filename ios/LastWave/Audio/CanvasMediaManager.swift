@@ -45,7 +45,8 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             return
         }
         let now = Date().timeIntervalSince1970
-        cache = decoded.filter { now - $0.value.savedAt < Self.cacheTTLSeconds }
+        // Only cache positive hits: a transient miss or offline lookup must not hide Canvas for 7 days.
+        cache = decoded.filter { now - $0.value.savedAt < Self.cacheTTLSeconds && $0.value.artwork != nil }
     }
 
     private func saveDiskCache() {
@@ -72,6 +73,8 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         } else {
             found = await resolveSpotifyCanvas(title: cleanTitle, artist: cleanArtist)
         }
+
+        guard let found else { return nil }
 
         if cache.count >= Self.maxCacheEntries {
             let oldestKeys = cache.sorted { $0.value.savedAt < $1.value.savedAt }

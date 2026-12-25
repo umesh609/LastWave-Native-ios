@@ -532,18 +532,12 @@ struct EqualizerView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ToggleRow(
                         title: "Canvas Visuals",
-                        subtitle: "Muted looping video behind Now Playing (auto-pauses in background)",
+                        subtitle: "Muted looping video in the hero cover + mini player (keyframe on Lock Screen; pauses in background)",
                         systemImage: "sparkles.rectangle.stack",
                         tint: theme.accent,
                         isOn: Binding(
                             get: { appModel.playback.canvasState.isEnabled },
-                            set: { newValue in
-                                appModel.playback.canvasState.isEnabled = newValue
-                                if !newValue {
-                                    appModel.playback.canvasState.current = nil
-                                    appModel.playback.canvasState.isMutedLoopReady = false
-                                }
-                            }
+                            set: { newValue in appModel.setCanvasEnabled(newValue) }
                         )
                     )
                     Button {

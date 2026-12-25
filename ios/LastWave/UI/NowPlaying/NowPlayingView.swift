@@ -62,6 +62,7 @@ struct NowPlayingView: View {
             guard let track = currentTrack else { return }
             let fallback = theme.meshColors(alpha: 0.95)
             await appModel.refreshArtworkColors(for: track, fallback: fallback)
+            await appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
         }
         .onDisappear {
             seekFlashTask?.cancel()
@@ -105,30 +106,16 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func stageBackground(isSplit: Bool) -> some View {
         ZStack {
-            if appModel.playback.canvasState.isEnabled,
-               let canvas = appModel.playback.canvasState.current {
-                CanvasVideoView(url: canvas.videoURL, isEnabled: true)
-                    .ignoresSafeArea()
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.56), location: 0.0),
-                        .init(color: .black.opacity(0.14), location: 0.30),
-                        .init(color: .black.opacity(0.22), location: 0.55),
-                        .init(color: .black.opacity(0.84), location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
-            } else {
-                NowPlayingBackdrop(
-                    artworkUrl: currentTrack?.artworkUrl,
-                    meshColors: appModel.artworkMeshColors.isEmpty
-                        ? theme.meshColors(alpha: 0.95)
-                        : appModel.artworkMeshColors,
-                    transitionKey: currentTrack?.id ?? "np"
-                )
-            }
+            // Apple Music-style stage: heavily blurred artwork + artwork-derived mesh gradient.
+            // Canvas plays inside the hero cover (and mini-player pill), so there is never a
+            // second video player running behind it.
+            NowPlayingBackdrop(
+                artworkUrl: currentTrack?.artworkUrl,
+                meshColors: appModel.artworkMeshColors.isEmpty
+                    ? theme.meshColors(alpha: 0.95)
+                    : appModel.artworkMeshColors,
+                transitionKey: currentTrack?.id ?? "np"
+            )
 
             // Split layouts darken the trailing half slightly so the controls stay legible.
             if isSplit {
@@ -140,7 +127,6 @@ struct NowPlayingView: View {
                 .ignoresSafeArea()
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: appModel.playback.canvasState.isEnabled)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: currentTrack?.id)
     }
 
@@ -343,13 +329,28 @@ struct NowPlayingView: View {
     private func artworkStage(maxDimension: CGFloat) -> some View {
         let isPlaying = playbackState.isPlaying
         let pulseScale: CGFloat = (isPlaying && !reduceMotion) ? 1.012 : 1.0
+        let canvasState = appModel.playback.canvasState
+        let showsCanvas = canvasState.isEnabled && canvasState.current != nil
+        let shape = RoundedRectangle(cornerRadius: LastWaveRadius.artworkHero, style: .continuous)
 
-        return ArtworkImage(
-            url: currentTrack?.artworkUrl,
-            cornerRadius: LastWaveRadius.artworkHero,
-            symbol: "music.note",
-            size: maxDimension
-        )
+        return Group {
+            if showsCanvas, let canvas = canvasState.current {
+                // Canvas loop lives inside the hero cover, matching Apple Music Motion artwork.
+                CanvasVideoView(url: canvas.videoURL, isEnabled: canvasState.isEnabled)
+                    .frame(width: maxDimension, height: maxDimension)
+                    .clipShape(shape)
+                    .transition(.opacity)
+            } else {
+                ArtworkImage(
+                    url: currentTrack?.artworkUrl,
+                    cornerRadius: LastWaveRadius.artworkHero,
+                    symbol: "music.note",
+                    size: maxDimension
+                )
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: showsCanvas)
         .overlay(
             RoundedRectangle(cornerRadius: LastWaveRadius.artworkHero, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.85)
@@ -531,9 +532,9 @@ struct NowPlayingView: View {
                     .accessibilityLabel("Music Haptics")
                 }
 
-                if appModel.playback.canvasState.current != nil {
+                if currentTrack != nil {
                     Button {
-                        appModel.playback.canvasState.isEnabled.toggle()
+                        appModel.playback.toggleCanvas()
                     } label: {
                         stageCapsuleLabel(
                             "Canvas",

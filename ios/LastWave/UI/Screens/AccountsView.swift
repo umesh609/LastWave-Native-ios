@@ -202,7 +202,10 @@ struct AccountsView: View {
                             .padding(.vertical, 12)
                     }
                     .buttonStyle(ProminentButtonStyle())
-                    .disabled(appModel.ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(
+                        appModel.ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || appModel.playback.authState.isSyncing
+                    )
                     Text("Use a secondary account cookie. LastWave stores it in the Keychain and never sends it to any server other than Google.")
                         .font(.system(.caption2))
                         .foregroundStyle(theme.secondaryText)

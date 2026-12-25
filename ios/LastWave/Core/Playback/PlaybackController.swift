@@ -37,6 +37,8 @@ public final class PlaybackController: PlaybackControllerProtocol {
     private var didScrobbleCurrent = false
     private var syncTask: Task<Void, Never>?
     private var sleepTimerTask: Task<Void, Never>?
+    private var canvasLoadTask: Task<Void, Never>?
+    private var canvasLoadTrackId: String?
 
     public init(
         audioEngine: LastWaveAudioEngine = LastWaveAudioEngine(),
@@ -482,6 +484,17 @@ public final class PlaybackController: PlaybackControllerProtocol {
         didScrobbleCurrent = false
         trackStartedAt = Date()
         activeSponsorSegments = []
+        lyricsState.current = nil
+        lyricsState.activeLineIndex = nil
+        resetCanvasForTrackChange()
+        // Start Canvas resolution in parallel with stream resolution so the hero loop + Lock
+        // Screen keyframe are ready as soon as playback begins (instead of waiting on lyrics).
+        if canvasState.isEnabled {
+            Task { @MainActor [weak self] in
+                guard let self, self.state.currentTrack?.id == track.id else { return }
+                await self.prepareCanvasArtwork(for: track, reuseResolvedCanvas: false)
+            }
+        }
 
         if let cacheStore {
             state.isFavorite = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
@@ -643,23 +656,138 @@ public final class PlaybackController: PlaybackControllerProtocol {
         // Lyrics
         lyricsState.isLoading = true
         let lyrics = await lyricsService.fetchLyrics(for: track, preferredLanguage: lyricsState.translationLanguage)
-        lyricsState.current = lyrics
-        lyricsState.isLoading = false
+        if state.currentTrack?.id == track.id {
+            lyricsState.current = lyrics
+            lyricsState.isLoading = false
+        }
 
-        // Canvas + App Group keyframe
-        if canvasState.isEnabled {
-            let canvas = await canvasManager.resolveCanvas(for: track)
-            canvasState.current = canvas
-            canvasState.isMutedLoopReady = canvas != nil
-            if let canvas, let kf = await canvasManager.cacheKeyframe(from: canvas, for: track.id) {
-                canvasState.localKeyframePath = kf.path
-                publishWidgetSnapshot()
-            }
+        // Canvas + App Group keyframe (also drives Lock Screen artwork while Canvas is on)
+        if state.currentTrack?.id == track.id, canvasState.isEnabled {
+            await prepareCanvasArtwork(for: track, reuseResolvedCanvas: true)
         }
 
         // SponsorBlock
         if addonsState.sponsorBlockEnabled, let videoId = track.videoId {
-            activeSponsorSegments = await addonRegistry.fetchSponsorBlockSegments(videoId: videoId)
+            let segments = await addonRegistry.fetchSponsorBlockSegments(videoId: videoId)
+            if state.currentTrack?.id == track.id {
+                activeSponsorSegments = segments
+            }
+        }
+    }
+
+    // MARK: - Canvas Lifecycle
+
+    /// Toggles Canvas (looping hero artwork in Now Playing + mini player, keyframe on the Lock Screen).
+    public func toggleCanvas() {
+        setCanvasEnabled(!canvasState.isEnabled)
+    }
+
+    public func setCanvasEnabled(_ enabled: Bool) {
+        guard canvasState.isEnabled != enabled else { return }
+        canvasState.isEnabled = enabled
+        if !enabled {
+            canvasLoadTask?.cancel()
+            canvasLoadTask = nil
+            canvasLoadTrackId = nil
+            canvasState.isMutedLoopReady = false
+            // Keep the resolved Canvas for this track so re-enabling is instant, but drop the
+            // shared keyframe/Lock Screen override right away.
+            clearCanvasKeyframe()
+            return
+        }
+        guard let track = state.currentTrack else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.state.currentTrack?.id == track.id else { return }
+            await self.prepareCanvasArtwork(for: track, reuseResolvedCanvas: self.canvasState.current != nil)
+        }
+    }
+
+    /// Resolves Canvas for the restored/current track without starting playback.
+    public func prepareCanvasForCurrentTrackIfNeeded() async {
+        guard canvasState.isEnabled, let track = state.currentTrack else { return }
+        if canvasState.current != nil, canvasState.localKeyframePath != nil { return }
+        await prepareCanvasArtwork(for: track, reuseResolvedCanvas: canvasState.current != nil)
+    }
+
+    /// Clears the Canvas disk cache + keyframe, then resolves the current track again if Canvas is on.
+    public func clearCanvasCacheAndReload() async {
+        canvasLoadTask?.cancel()
+        canvasLoadTask = nil
+        canvasLoadTrackId = nil
+        await canvasManager.clearCache()
+        canvasState.current = nil
+        canvasState.localKeyframePath = nil
+        canvasState.isMutedLoopReady = false
+        audioEngine.setCanvasKeyframe(nil)
+        publishWidgetSnapshot()
+        guard canvasState.isEnabled, let track = state.currentTrack else { return }
+        await prepareCanvasArtwork(for: track, reuseResolvedCanvas: false)
+    }
+
+    private func resetCanvasForTrackChange() {
+        canvasLoadTask?.cancel()
+        canvasLoadTask = nil
+        canvasLoadTrackId = nil
+        canvasState.current = nil
+        canvasState.isMutedLoopReady = false
+        canvasState.localKeyframePath = nil
+        appGroup.removeCanvasKeyframe(fileName: AppGroupKeys.canvasKeyframeFile)
+        audioEngine.setCanvasKeyframe(nil)
+    }
+
+    private func clearCanvasKeyframe() {
+        canvasState.localKeyframePath = nil
+        appGroup.removeCanvasKeyframe(fileName: AppGroupKeys.canvasKeyframeFile)
+        audioEngine.setCanvasKeyframe(nil)
+        publishWidgetSnapshot()
+    }
+
+    private func prepareCanvasArtwork(for track: PlayableTrack, reuseResolvedCanvas: Bool) async {
+        guard canvasState.isEnabled, state.currentTrack?.id == track.id else { return }
+        // Already resolved + keyframe cached for this track: avoid re-downloading the keyframe.
+        if reuseResolvedCanvas, canvasState.current != nil, canvasState.localKeyframePath != nil { return }
+        if let existing = canvasLoadTask, canvasLoadTrackId == track.id {
+            await existing.value
+            return
+        }
+        let trackId = track.id
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performCanvasPreparation(for: track, reuseResolvedCanvas: reuseResolvedCanvas)
+        }
+        canvasLoadTask = task
+        canvasLoadTrackId = trackId
+        await task.value
+        if canvasLoadTrackId == trackId {
+            canvasLoadTask = nil
+            canvasLoadTrackId = nil
+        }
+    }
+
+    private func performCanvasPreparation(for track: PlayableTrack, reuseResolvedCanvas: Bool) async {
+        let canvas: CanvasArtwork?
+        if reuseResolvedCanvas, let existing = canvasState.current {
+            canvas = existing
+        } else {
+            canvas = await canvasManager.resolveCanvas(for: track)
+        }
+        guard !Task.isCancelled, state.currentTrack?.id == track.id, canvasState.isEnabled else { return }
+        guard let canvas else {
+            canvasState.current = nil
+            canvasState.isMutedLoopReady = false
+            clearCanvasKeyframe()
+            return
+        }
+        canvasState.current = canvas
+        canvasState.isMutedLoopReady = true
+        if let keyframe = await canvasManager.cacheKeyframe(from: canvas, for: track.id) {
+            guard !Task.isCancelled, state.currentTrack?.id == track.id, canvasState.isEnabled else { return }
+            canvasState.localKeyframePath = keyframe.path
+            audioEngine.setCanvasKeyframe(keyframe, trackId: track.id)
+            publishWidgetSnapshot()
+        } else {
+            guard !Task.isCancelled, state.currentTrack?.id == track.id, canvasState.isEnabled else { return }
+            clearCanvasKeyframe()
         }
     }
 
@@ -754,7 +882,8 @@ public final class PlaybackController: PlaybackControllerProtocol {
             title: state.currentTrack?.title ?? "Not Playing",
             artist: state.currentTrack?.artist ?? "LastWave",
             artworkUrl: state.currentTrack?.artworkUrl,
-            keyframeRelativePath: canvasState.localKeyframePath != nil ? AppGroupKeys.canvasKeyframeFile : nil,
+            keyframeRelativePath: (canvasState.isEnabled && canvasState.localKeyframePath != nil)
+                ? AppGroupKeys.canvasKeyframeFile : nil,
             isPlaying: state.isPlaying,
             isFavorite: state.isFavorite,
             isHapticsEnabled: hapticsEngine.state.config.enabled,

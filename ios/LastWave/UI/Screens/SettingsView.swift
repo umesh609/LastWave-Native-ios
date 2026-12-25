@@ -574,12 +574,12 @@ struct SettingsView: View {
 
             ToggleRow(
                 title: "Canvas Video Backgrounds",
-                subtitle: "Looping artwork visuals behind the player",
+                subtitle: "Looping artwork visuals in the player + keyframe on the Lock Screen",
                 systemImage: "video.fill",
                 tint: theme.accent,
                 isOn: Binding(
                     get: { appModel.playback.canvasState.isEnabled },
-                    set: { enabled in appModel.playback.canvasState.isEnabled = enabled }
+                    set: { enabled in appModel.setCanvasEnabled(enabled) }
                 )
             )
 
