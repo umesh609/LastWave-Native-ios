@@ -351,12 +351,7 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
     }
 }
 
-/// Thread-safe holder for the realtime audio tap' "ae chunked loader def"
-
-$t = Replace-Once $t @'
-    private var streamingPlayer: AVPlayer?
-    private var standbyPlayer: AVPlayer?
-    private var standbyItem: AVPlayerItem?'s haptics bridge.
+/// Thread-safe holder for the realtime audio tap's haptics bridge.
 /// The tap runs on the audio render thread while `attachHapticsEngine` swaps the bridge on the main actor.
 private final class HapticsTapBridgeBox: @unchecked Sendable {
     typealias Bridge = MusicHapticsEngine.HapticsTapBridge
@@ -450,6 +445,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var streamingPlayer: AVPlayer?
     private var standbyPlayer: AVPlayer?
     private var standbyItem: AVPlayerItem?
+    private var activeResourceLoader: ChunkedStreamingLoader?
+    private var standbyResourceLoader: ChunkedStreamingLoader?
     /// Identity of the active remote stream's player/item; stale notifications and ticker
     /// failures are checked against this token instead of capturing non-Sendable AVPlayer refs.
     private var remotePlayerToken = UUID()

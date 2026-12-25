@@ -67,8 +67,8 @@ struct RootTabView: View {
             if theme.uiStyle == .clashWave {
                 ClashShellView(
                     namespace: playerNS,
-                    playTogglePulse: ,
-                    skipPulse: 
+                    playTogglePulse: $playTogglePulse,
+                    skipPulse: $skipPulse
                 )
             } else {
                 // iOS Settings-style grouped layer background (neutral gray → white / gray → black / AMOLED).
