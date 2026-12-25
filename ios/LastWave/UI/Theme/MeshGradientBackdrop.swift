@@ -92,15 +92,10 @@ struct ArtworkImage: View {
 
     private var placeholder: some View {
         ZStack {
-            LinearGradient(
-                colors: [theme.accent.opacity(0.75), theme.accentSecondary.opacity(0.65), theme.palette.tertiary.opacity(0.5)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            theme.surfaceElevated
             Image(systemName: didFail ? "music.note" : symbol)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
-                .symbolEffect(.pulse, options: .repeating, isActive: !didFail && url != nil && !reduceMotion)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(theme.secondaryText.opacity(0.65))
         }
     }
 

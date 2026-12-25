@@ -121,25 +121,16 @@ struct SearchView: View {
                 }
             }
 
-            SurfaceCard(cornerRadius: 26, padding: 18, animated: true) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "sparkle.magnifyingglass")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(theme.accentOnSurface)
-                        Text("Lossless Search")
-                            .font(.system(.headline, weight: .bold))
-                            .foregroundStyle(theme.primaryText)
-                    }
-                    Text("Every search resolves through YouTube Music, then streams the best available quality — from 320 kbps AAC up to 24-bit / 192 kHz FLAC when addons are enabled.")
-                        .font(.system(.footnote))
-                        .foregroundStyle(theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        StatusBadge(text: appModel.playback.preferredQuality.displayName, symbol: "waveform.badge.plus", tint: theme.accent)
-                    }
-                }
+            HStack(spacing: 8) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                Text("Streaming quality: \(appModel.playback.preferredQuality.displayName)")
+                    .font(.system(.caption))
+                    .foregroundStyle(theme.secondaryText)
+                Spacer(minLength: 0)
             }
+            .padding(.top, 4)
         }
     }
 
@@ -149,7 +140,7 @@ struct SearchView: View {
         if lower.contains("phonk") || lower.contains("synth") { return "bolt.fill" }
         if lower.contains("jazz") || lower.contains("r&b") { return "wineglass.fill" }
         if lower.contains("classical") { return "pianokeys" }
-        if lower.contains("k-pop") { return "sparkles" }
+        if lower.contains("k-pop") { return "music.mic" }
         return "music.note"
     }
 
@@ -174,7 +165,12 @@ struct SearchView: View {
             }
             .padding(.top, 22)
         } else if let error = appModel.searchError, appModel.searchResults.isEmpty {
-            ErrorBanner(message: error, retryTitle: "Try Again") {
+            ErrorBanner(
+                message: error,
+                title: "Couldn’t search YouTube Music",
+                systemImage: "wifi.slash",
+                retryTitle: "Retry"
+            ) {
                 Task { @MainActor in await appModel.submitSearch() }
             }
         } else if appModel.searchResults.isEmpty {

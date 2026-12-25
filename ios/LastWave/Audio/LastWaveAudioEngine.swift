@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import MediaPlayer
 import Observation
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -67,7 +68,295 @@ public enum AutoEQParser {
     }
 }
 
-/// Thread-safe holder for the realtime audio tap's haptics bridge.
+/// Streams remote audio that rejects open-ended GETs (e.g. YouTube `googlevideo.com` HTTP 403 on
+/// `Range: bytes=0-`) by translating `AVURLAsset` requests into bounded <= 512 KB byte-range calls.
+private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    static let customScheme = "lastwave-chunked"
+    private static let chunkBytes = HTTPClient.youtubeRangeChunkBytes
+
+    private final class RequestBox: @unchecked Sendable {
+        let value: AVAssetResourceLoadingRequest
+        init(_ value: AVAssetResourceLoadingRequest) { self.value = value }
+    }
+
+    private let originalURL: URL
+    private let baseHeaders: [String: String]
+    private let mimeType: String
+    private let queue = DispatchQueue(label: "com.lastwave.ios.chunked-loader")
+
+    // Accessed exclusively on `queue`.
+    private var cachedTotalLength: Int64?
+    private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var isCancelled = false
+
+    init(originalURL: URL, headers: [String: String], mimeType: String) {
+        self.originalURL = originalURL
+        self.baseHeaders = headers
+        self.mimeType = mimeType
+    }
+
+    var assetURL: URL {
+        guard var comps = URLComponents(url: originalURL, resolvingAgainstBaseURL: false) else {
+            return originalURL
+        }
+        comps.scheme = Self.customScheme
+        return comps.url ?? originalURL
+    }
+
+    func attach(to asset: AVURLAsset) {
+        asset.resourceLoader.setDelegate(self, queue: queue)
+    }
+
+    func cancelAll() {
+        queue.async { [self] in
+            isCancelled = true
+            for task in activeTasks.values { task.cancel() }
+            activeTasks.removeAll()
+        }
+    }
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        guard !isCancelled else { return false }
+        let key = ObjectIdentifier(loadingRequest)
+        let box = RequestBox(loadingRequest)
+        let knownTotal = cachedTotalLength
+        let url = originalURL
+        let headers = baseHeaders
+        let contentType = Self.resolveUTI(for: mimeType)
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.serve(
+                box: box,
+                key: key,
+                url: url,
+                baseHeaders: headers,
+                contentType: contentType,
+                knownTotal: knownTotal
+            )
+        }
+        activeTasks[key] = task
+        return true
+    }
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        didCancel loadingRequest: AVAssetResourceLoadingRequest
+    ) {
+        let key = ObjectIdentifier(loadingRequest)
+        activeTasks.removeValue(forKey: key)?.cancel()
+    }
+
+    private func serve(
+        box: RequestBox,
+        key: ObjectIdentifier,
+        url: URL,
+        baseHeaders: [String: String],
+        contentType: String,
+        knownTotal: Int64?
+    ) async {
+        defer {
+            queue.async { [weak self] in
+                self?.activeTasks.removeValue(forKey: key)
+            }
+        }
+
+        // Read request geometry on `queue` (AVAssetResourceLoadingRequest is queue-bound).
+        let plan: (wantsInfo: Bool, startOffset: Int64, endOffset: Int64?, hasData: Bool, alreadyCancelled: Bool) =
+            await withCheckedContinuation { cont in
+                queue.async { [weak self] in
+                    let req = box.value
+                    if self?.isCancelled == true || req.isCancelled {
+                        cont.resume(returning: (false, 0, nil, false, true))
+                        return
+                    }
+                    let wantsInfo = req.contentInformationRequest != nil
+                    guard let dataReq = req.dataRequest else {
+                        cont.resume(returning: (wantsInfo, 0, nil, false, false))
+                        return
+                    }
+                    let start = dataReq.currentOffset > 0 ? dataReq.currentOffset : dataReq.requestedOffset
+                    let end: Int64?
+                    if dataReq.requestsAllDataToEndOfResource {
+                        end = nil
+                    } else if dataReq.requestedLength > 0 {
+                        end = max(start, dataReq.requestedOffset + Int64(dataReq.requestedLength) - 1)
+                    } else {
+                        end = nil
+                    }
+                    cont.resume(returning: (wantsInfo, max(0, start), end, true, false))
+                }
+            }
+
+        if plan.alreadyCancelled || Task.isCancelled { return }
+
+        var totalLength = knownTotal
+        var offset = plan.startOffset
+        var filledInfo = false
+
+        // Probe-only request (`contentInformationRequest` without `dataRequest`).
+        if !plan.hasData {
+            if plan.wantsInfo {
+                do {
+                    var reqHeaders = baseHeaders
+                    reqHeaders["Range"] = "bytes=0-1"
+                    let resp = try await HTTPClient.shared.send(url: url, headers: reqHeaders, timeout: 15)
+                    guard resp.statusCode == 206 || resp.isSuccess else {
+                        throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Audio probe failed (HTTP \(resp.statusCode))")
+                    }
+                    if let parsed = Self.parseTotalLength(from: resp) {
+                        totalLength = parsed
+                    }
+                    finishInfoAndComplete(box: box, contentType: contentType, totalLength: totalLength)
+                } catch {
+                    finishWithError(box: box, error: error)
+                }
+            } else {
+                queue.async { [weak self] in
+                    guard self?.isCancelled != true, !box.value.isCancelled else { return }
+                    box.value.finishLoading()
+                }
+            }
+            return
+        }
+
+        // Stream bounded <= 512 KB chunks until the request is satisfied or EOF is reached.
+        while !Task.isCancelled {
+            let chunkEnd: Int64
+            if let requestedEnd = plan.endOffset {
+                if offset > requestedEnd { break }
+                chunkEnd = min(requestedEnd, offset + Int64(Self.chunkBytes) - 1)
+            } else if let totalLength {
+                if offset >= totalLength { break }
+                chunkEnd = min(totalLength - 1, offset + Int64(Self.chunkBytes) - 1)
+            } else {
+                chunkEnd = offset + Int64(Self.chunkBytes) - 1
+            }
+
+            var reqHeaders = baseHeaders
+            reqHeaders["Range"] = "bytes=\(offset)-\(chunkEnd)"
+            let resp: HTTPResponse
+            do {
+                resp = try await HTTPClient.shared.send(url: url, headers: reqHeaders, timeout: 15)
+                guard resp.statusCode == 206 || resp.isSuccess else {
+                    throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Stream chunk HTTP \(resp.statusCode)")
+                }
+            } catch {
+                if Task.isCancelled { return }
+                finishWithError(box: box, error: error)
+                return
+            }
+
+            if Task.isCancelled { return }
+
+            if totalLength == nil, let parsed = Self.parseTotalLength(from: resp) {
+                totalLength = parsed
+            }
+            let payload = resp.data
+            let captureTotal = totalLength
+            let needsInfo = plan.wantsInfo && !filledInfo
+            filledInfo = filledInfo || needsInfo
+
+            let shouldStop: Bool = await withCheckedContinuation { cont in
+                queue.async { [weak self] in
+                    if let captureTotal {
+                        self?.cachedTotalLength = captureTotal
+                    }
+                    let req = box.value
+                    if self?.isCancelled == true || req.isCancelled {
+                        cont.resume(returning: true)
+                        return
+                    }
+                    if needsInfo, let info = req.contentInformationRequest {
+                        info.contentType = contentType
+                        info.isByteRangeAccessSupported = true
+                        if let captureTotal { info.contentLength = captureTotal }
+                    }
+                    if !payload.isEmpty {
+                        req.dataRequest?.respond(with: payload)
+                    }
+                    cont.resume(returning: false)
+                }
+            }
+
+            if shouldStop { return }
+            if payload.isEmpty { break }
+            offset += Int64(payload.count)
+
+            if resp.statusCode == 200 { break }
+            if let totalLength, offset >= totalLength { break }
+            if let requestedEnd = plan.endOffset, offset > requestedEnd { break }
+            let expected = Int(chunkEnd - (offset - Int64(payload.count)) + 1)
+            if totalLength == nil && payload.count < expected { break }
+        }
+
+        queue.async { [weak self] in
+            guard self?.isCancelled != true, !box.value.isCancelled else { return }
+            box.value.finishLoading()
+        }
+    }
+
+    private func finishInfoAndComplete(box: RequestBox, contentType: String, totalLength: Int64?) {
+        queue.async { [weak self] in
+            if let totalLength {
+                self?.cachedTotalLength = totalLength
+            }
+            let req = box.value
+            guard self?.isCancelled != true, !req.isCancelled else { return }
+            if let info = req.contentInformationRequest {
+                info.contentType = contentType
+                info.isByteRangeAccessSupported = true
+                if let totalLength { info.contentLength = totalLength }
+            }
+            req.finishLoading()
+        }
+    }
+
+    private func finishWithError(box: RequestBox, error: Error) {
+        queue.async { [weak self] in
+            let req = box.value
+            guard self?.isCancelled != true, !req.isCancelled else { return }
+            req.finishLoading(with: error)
+        }
+    }
+
+    private static func parseTotalLength(from resp: HTTPResponse) -> Int64? {
+        if let contentRange = resp.headers["content-range"],
+           let slash = contentRange.lastIndex(of: "/"),
+           let total = Int64(contentRange[contentRange.index(after: slash)...]),
+           total > 0 {
+            return total
+        }
+        if resp.statusCode == 200,
+           let lenStr = resp.headers["content-length"],
+           let len = Int64(lenStr),
+           len > 0 {
+            return len
+        }
+        return nil
+    }
+
+    private static func resolveUTI(for mimeType: String) -> String {
+        let bare = mimeType.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? mimeType.lowercased()
+        if let ut = UTType(mimeType: bare)?.identifier {
+            return ut
+        }
+        if bare.contains("flac") { return "org.xiph.flac" }
+        if bare.contains("mpeg") || bare.contains("mp3") { return AVFileType.mp3.rawValue }
+        if bare.contains("mp4") || bare.contains("m4a") || bare.contains("aac") { return AVFileType.m4a.rawValue }
+        return "public.audio"
+    }
+}
+
+/// Thread-safe holder for the realtime audio tap' "ae chunked loader def"
+
+$t = Replace-Once $t @'
+    private var streamingPlayer: AVPlayer?
+    private var standbyPlayer: AVPlayer?
+    private var standbyItem: AVPlayerItem?'s haptics bridge.
 /// The tap runs on the audio render thread while `attachHapticsEngine` swaps the bridge on the main actor.
 private final class HapticsTapBridgeBox: @unchecked Sendable {
     typealias Bridge = MusicHapticsEngine.HapticsTapBridge
@@ -295,30 +584,42 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private func installAnalysisTap() {
         guard !analysisTapInstalled else { return }
-        let mixer = masterMixer
         // masterMixer's output bus is wired to timePitch with the canonical format, so tapping it
         // with the same format always matches (querying hardware formats before start can be empty).
         guard let format = canonicalFormat, format.sampleRate > 0, format.channelCount > 0 else { return }
-        let sampleRate = format.sampleRate
-        let bridgeBox = tapBridgeBox
-        mixer.removeTap(onBus: 0)
-        mixer.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let channelData = buffer.floatChannelData?[0] else { return }
+        let block = Self.makeRealtimeTapBlock(
+            sampleRate: format.sampleRate,
+            bridgeBox: tapBridgeBox,
+            owner: self
+        )
+        masterMixer.removeTap(onBus: 0)
+        masterMixer.installTap(onBus: 0, bufferSize: 1024, format: format, block: block)
+        analysisTapInstalled = true
+    }
+
+    /// Created in a `nonisolated` context so Swift 6 never injects a `@MainActor` executor check
+    /// into the CoreAudio realtime render callback (which would trap with `SIGTRAP` on play).
+    private nonisolated static func makeRealtimeTapBlock(
+        sampleRate: Double,
+        bridgeBox: HapticsTapBridgeBox,
+        owner: LastWaveAudioEngine
+    ) -> AVAudioNodeTapBlock {
+        { [weak owner] buffer, _ in
+            guard buffer.format.channelCount > 0,
+                  let channelData = buffer.floatChannelData?[0] else { return }
             let frameCount = Int(buffer.frameLength)
             guard frameCount > 0 else { return }
 
-            // Compute RMS dB and run FFT synchronously while buffer memory is valid.
             var rms: Float = 0
             vDSP_rmsqv(channelData, 1, &rms, vDSP_Length(frameCount))
             let db = 20.0 * log10(max(rms, 0.000_01))
 
             bridgeBox.process(samples: channelData, frameCount: frameCount, sampleRate: sampleRate)
 
-            Task { @MainActor [weak self] in
-                self?.evaluateSkipSilence(rmsDb: db)
+            Task { @MainActor [weak owner] in
+                owner?.evaluateSkipSilence(rmsDb: db)
             }
         }
-        analysisTapInstalled = true
     }
 
     private func evaluateSkipSilence(rmsDb: Float) {
@@ -375,6 +676,14 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             let standbyIsA = !activeDeckIsA
             let standbyDeck = standbyIsA ? deckA : deckB
             let standbyMixer = standbyIsA ? deckAMixer : deckBMixer
+            let existingFormat = standbyIsA ? deckFormatA : deckFormatB
+            // Never disconnect/reconnect a deck while the engine is running (raises ObjC NSException).
+            if audioEngine.isRunning, let existingFormat, !existingFormat.isEqual(file.processingFormat) {
+                return
+            }
+            if audioEngine.isRunning, existingFormat == nil {
+                return
+            }
             standbyDeck.stop()
             connectDeck(
                 standbyDeck,
@@ -386,22 +695,15 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             standbyMixer.outputVolume = 0
             let token = UUID()
             standbyToken = token
-            standbyDeck.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.activeToken == token, self.isPlaying, !self.isUsingStreamingPlayer else { return }
-                    self.activeDeckScheduled = false
-                    self.isPlaying = false
-                    await self.onTrackEnded?()
-                }
-            }
+            let completion = Self.makeStandbyCompletionBlock(token: token, owner: self)
+            standbyDeck.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack, completionHandler: completion)
         } else {
-            let asset = AVURLAsset(
-                url: stream.url,
-                options: stream.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
-            )
+            standbyResourceLoader?.cancelAll()
+            let (asset, loader) = makeRemoteAsset(for: stream)
             let item = AVPlayerItem(asset: asset)
             let player = AVPlayer(playerItem: item)
             player.volume = 0
+            standbyResourceLoader = loader
             standbyPlayer = player
             standbyItem = item
         }
@@ -443,26 +745,50 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
         let frameCount = AVAudioFrameCount(clamping: remaining)
         activeDeckScheduled = true
+        let completion = Self.makeActiveSegmentCompletionBlock(deckIsA: deckIsA, token: token, owner: self)
         deck.scheduleSegment(
             file,
             startingFrame: clampedStart,
             frameCount: frameCount,
             at: nil,
-            completionCallbackType: .dataPlayedBack
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.activeToken == token,
-                      self.activeDeckIsA == deckIsA,
-                      self.isPlaying,
-                      !self.isUsingStreamingPlayer,
-                      self.activeDeckScheduled else { return }
-                self.activeDeckScheduled = false
-                self.isPlaying = false
-                await self.onTrackEnded?()
+            completionCallbackType: .dataPlayedBack,
+            completionHandler: completion
+        )
+        return true
+    }
+
+    private nonisolated static func makeStandbyCompletionBlock(
+        token: UUID,
+        owner: LastWaveAudioEngine
+    ) -> @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void {
+        { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner, owner.activeToken == token, owner.isPlaying, !owner.isUsingStreamingPlayer else { return }
+                owner.activeDeckScheduled = false
+                owner.isPlaying = false
+                await owner.onTrackEnded?()
             }
         }
-        return true
+    }
+
+    private nonisolated static func makeActiveSegmentCompletionBlock(
+        deckIsA: Bool,
+        token: UUID,
+        owner: LastWaveAudioEngine
+    ) -> @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void {
+        { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner,
+                      owner.activeToken == token,
+                      owner.activeDeckIsA == deckIsA,
+                      owner.isPlaying,
+                      !owner.isUsingStreamingPlayer,
+                      owner.activeDeckScheduled else { return }
+                owner.activeDeckScheduled = false
+                owner.isPlaying = false
+                await owner.onTrackEnded?()
+            }
+        }
     }
 
     private func playLocalFile(url: URL, startPositionMs: Int64) throws {
@@ -534,10 +860,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         deckA.stop()
         deckB.stop()
 
-        let asset = AVURLAsset(
-            url: stream.url,
-            options: stream.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
-        )
+        let (asset, loader) = makeRemoteAsset(for: stream)
+        activeResourceLoader = loader
         let item = AVPlayerItem(asset: asset)
         let player = AVPlayer(playerItem: item)
         player.volume = userVolume * replayGainLinear
@@ -557,6 +881,24 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
         isPlaying = true
         player.playImmediately(atRate: clampedRate(effects.rate))
+    }
+
+    private func makeRemoteAsset(for stream: ResolvedAudioStream) -> (AVURLAsset, ChunkedStreamingLoader?) {
+        if stream.isChunkedRangeRequired, !stream.url.isFileURL {
+            let loader = ChunkedStreamingLoader(
+                originalURL: stream.url,
+                headers: stream.headers,
+                mimeType: stream.mimeType
+            )
+            let asset = AVURLAsset(url: loader.assetURL)
+            loader.attach(to: asset)
+            return (asset, loader)
+        }
+        let asset = AVURLAsset(
+            url: stream.url,
+            options: stream.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
+        )
+        return (asset, nil)
     }
 
     private func observeRemoteItem(_ item: AVPlayerItem, token: UUID) {
@@ -605,6 +947,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         remotePlaybackFailed = true
         isPlaying = false
         streamingPlayer?.pause()
+        activeResourceLoader?.cancelAll()
         let friendly = "Playback stopped: \(message)"
         playbackErrorMessage = friendly
         hapticsEngine?.stop()
@@ -794,6 +1137,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 try? await Task.sleep(nanoseconds: sleepNs)
             }
             outgoing?.pause()
+            activeResourceLoader?.cancelAll()
+            activeResourceLoader = standbyResourceLoader
+            standbyResourceLoader = nil
             streamingPlayer = incoming
             standbyPlayer = nil
             isUsingStreamingPlayer = true
@@ -831,7 +1177,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     public func buildSpecs(for stream: ResolvedAudioStream) -> TrackAudioSpecs {
-        let outRate = AVAudioSession.sharedInstance().sampleRate
+        let rawRate = AVAudioSession.sharedInstance().sampleRate
+        let outRate = (rawRate.isFinite && rawRate > 0) ? rawRate : 48_000
         let depth = stream.bitDepth
         let isHiRes = stream.isLossless && ((depth ?? 0) > 16 || (stream.sampleRateHz ?? 0) > 48_000)
         let pathParts = [
@@ -892,8 +1239,12 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         deckB.stop()
         streamingPlayer?.pause()
         streamingPlayer = nil
+        activeResourceLoader?.cancelAll()
+        activeResourceLoader = nil
         standbyPlayer?.pause()
         standbyPlayer = nil
+        standbyResourceLoader?.cancelAll()
+        standbyResourceLoader = nil
         standbyItem = nil
         removeRemoteObservers()
         remotePlayerToken = UUID()
@@ -1052,57 +1403,64 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         center.skipBackwardCommand.preferredIntervals = [NSNumber(value: 15), NSNumber(value: 30)]
         center.skipBackwardCommand.isEnabled = true
 
-        center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if self.hasActiveMedia {
-                    self.resume()
-                } else if let callback = self.onRemoteCommand {
+        Self.attachRemoteTargets(owner: self)
+    }
+
+    /// Registers `MPRemoteCommandCenter` handlers from a `nonisolated` context so Swift 6
+    /// does not insert `@MainActor` assertions if the OS invokes a target off the main queue.
+    private nonisolated static func attachRemoteTargets(owner: LastWaveAudioEngine) {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner else { return }
+                if owner.hasActiveMedia {
+                    owner.resume()
+                } else if let callback = owner.onRemoteCommand {
                     await callback(.playPause)
                 }
             }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in self?.pause() }
+        center.pauseCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in owner?.pause() }
             return .success
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let cb = self.onRemoteCommand { await cb(.playPause) }
-                else { self.isPlaying ? self.pause() : self.resume() }
+        center.togglePlayPauseCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner else { return }
+                if let cb = owner.onRemoteCommand { await cb(.playPause) }
+                else { owner.isPlaying ? owner.pause() : owner.resume() }
             }
             return .success
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in await self?.onRemoteCommand?(.nextTrack) }
+        center.nextTrackCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in await owner?.onRemoteCommand?(.nextTrack) }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in await self?.onRemoteCommand?(.previousTrack) }
+        center.previousTrackCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in await owner?.onRemoteCommand?(.previousTrack) }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        center.changePlaybackPositionCommand.addTarget { [weak owner] event in
             guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let targetMs = Int64(posEvent.positionTime * 1000)
-            Task { @MainActor [weak self] in
-                if let cb = self?.onSeekCommand { await cb(targetMs) }
-                else { self?.seek(toMs: targetMs) }
+            Task { @MainActor [weak owner] in
+                if let cb = owner?.onSeekCommand { await cb(targetMs) }
+                else { owner?.seek(toMs: targetMs) }
             }
             return .success
         }
-        center.skipForwardCommand.addTarget { [weak self] event in
+        center.skipForwardCommand.addTarget { [weak owner] event in
             let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
-            Task { @MainActor [weak self] in
-                await self?.handleRemoteSkip(intervalSeconds: interval)
+            Task { @MainActor [weak owner] in
+                await owner?.handleRemoteSkip(intervalSeconds: interval)
             }
             return .success
         }
-        center.skipBackwardCommand.addTarget { [weak self] event in
+        center.skipBackwardCommand.addTarget { [weak owner] event in
             let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
-            Task { @MainActor [weak self] in
-                await self?.handleRemoteSkip(intervalSeconds: -interval)
+            Task { @MainActor [weak owner] in
+                await owner?.handleRemoteSkip(intervalSeconds: -interval)
             }
             return .success
         }
@@ -1151,7 +1509,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 self.canvasKeyframePath = nil
                 return
             }
-            self.canvasArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.canvasArtwork = Self.makeArtworkNonisolated(data: data, size: image.size)
             #else
             _ = data
             #endif
@@ -1222,14 +1580,17 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         nowPlayingArtwork = nil
         let trackID = track.id
         Task { @MainActor [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: artworkURL), !Task.isCancelled else { return }
+            guard let resp = try? await HTTPClient.shared.send(url: artworkURL, timeout: 10),
+                  resp.isSuccess,
+                  !Task.isCancelled else { return }
+            let data = resp.data
             guard let self,
                   self.nowPlayingArtworkKey == artworkString,
                   self.currentTrack?.id == trackID,
                   self.nowPlayingTrackId == trackID else { return }
             #if canImport(UIKit)
             guard let image = UIImage(data: data) else { return }
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            let artwork = Self.makeArtworkNonisolated(data: data, size: image.size)
             self.nowPlayingArtwork = artwork
             // Keep the Canvas keyframe on the Lock Screen while it is the active artwork.
             guard self.canvasArtwork == nil else { return }
@@ -1239,6 +1600,16 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             #endif
         }
     }
+
+    #if canImport(UIKit)
+    /// Built in a `nonisolated` context because MediaRemote invokes the artwork handler off-main;
+    /// an inline closure inside `@MainActor` traps under Swift 6 dynamic isolation checking.
+    private nonisolated static func makeArtworkNonisolated(data: Data, size: CGSize) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: size) { _ in
+            UIImage(data: data) ?? UIImage()
+        }
+    }
+    #endif
 
     private func updateNowPlayingElapsed() {
         let center = MPNowPlayingInfoCenter.default()

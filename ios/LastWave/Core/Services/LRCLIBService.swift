@@ -84,8 +84,10 @@ public actor LRCLIBService: LyricsServiceProtocol {
         var parsed: [LyricLine] = []
         var hasWordSync = false
 
-        let lineStampRegex = try! NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#)
-        let wordStampRegex = try! NSRegularExpression(pattern: #"<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)"#)
+        guard let lineStampRegex = try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#),
+              let wordStampRegex = try? NSRegularExpression(pattern: #"<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)"#) else {
+            return LyricsResult(trackKey: trackKey, providerName: providerName, syncType: .plain, lines: [], rawLrc: lrc)
+        }
 
         for line in rawLines {
             let nsLine = line as NSString

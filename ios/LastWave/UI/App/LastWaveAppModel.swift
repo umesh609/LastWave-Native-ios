@@ -384,31 +384,57 @@ public final class LastWaveAppModel {
 
     public func loadHome(force: Bool = false) async {
         if isHomeLoading { return }
-        if hasLoadedHome && !force && !quickPicks.isEmpty { return }
+        if hasLoadedHome && !force && (!quickPicks.isEmpty || !moodRadios.isEmpty) { return }
         isHomeLoading = true
         homeError = nil
 
         async let picksTask = innerTube.fetchQuickPicks()
         async let moodsTask = innerTube.fetchMoodRadios()
 
-        var failure: String?
+        var failure: Error?
         do {
             quickPicks = try await picksTask
         } catch {
-            failure = error.localizedDescription
+            if !Self.isCancellation(error) { failure = error }
         }
         do {
             moodRadios = try await moodsTask
         } catch {
-            if failure == nil { failure = error.localizedDescription }
+            if !Self.isCancellation(error), failure == nil { failure = error }
         }
 
         if quickPicks.isEmpty && moodRadios.isEmpty {
-            homeError = failure ?? "Could not reach YouTube Music. Check your connection and retry."
+            if let failure {
+                homeError = Self.friendlyNetworkMessage(for: failure)
+            } else {
+                homeError = "YouTube Music didn’t return any picks right now. Try refreshing or search for a song."
+            }
         } else {
             hasLoadedHome = true
+            homeError = nil
         }
         isHomeLoading = false
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case LastWaveError.cancelled = error { return true }
+        if (error as? URLError)?.code == .cancelled { return true }
+        return false
+    }
+
+    private static func friendlyNetworkMessage(for error: Error) -> String {
+        if case LastWaveError.httpError(let code, _) = error {
+            return "YouTube Music returned an error (HTTP \(code)). Try again in a moment."
+        }
+        if case LastWaveError.unauthorized = error {
+            return "Your saved YouTube Music sign-in expired. Refreshing or signing in again may help."
+        }
+        if case LastWaveError.networkFailure(let detail) = error {
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Check your internet connection and try again." : trimmed
+        }
+        return error.localizedDescription
     }
 
     // MARK: - Search
@@ -458,18 +484,16 @@ public final class LastWaveAppModel {
             let results = try await innerTube.search(query: query)
             guard generation == searchGeneration else { return }
             searchResults = results
-            if results.isEmpty {
-                searchError = "No songs found for “\(query)”."
-            }
+            searchError = nil
             isSearching = false
         } catch {
             guard generation == searchGeneration else { return }
-            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+            if Task.isCancelled || Self.isCancellation(error) {
                 isSearching = false
                 return
             }
             searchResults = []
-            searchError = error.localizedDescription
+            searchError = Self.friendlyNetworkMessage(for: error)
             isSearching = false
         }
     }

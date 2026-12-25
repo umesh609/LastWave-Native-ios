@@ -103,27 +103,29 @@ public final class DownloadManager {
             guard isCurrent(token, trackId: trackId) else { return }
 
             let ext = stream.isLossless ? "flac" : (stream.mimeType.contains("mpeg") ? "mp3" : "m4a")
-            let safeName = trackId.replacingOccurrences(of: #"[^A-Za-z0-9._-]"#, with: "_", options: .regularExpression)
+            let sanitized = trackId.replacingOccurrences(of: #"[^A-Za-z0-9._-]"#, with: "_", options: .regularExpression)
+            let shortHash = String(CryptoHelpers.sha1Hex(trackId).prefix(10))
+            let safeName = "\(sanitized.prefix(48))-\(shortHash)"
             let dir = await cacheStore.downloadDirectoryURL()
             let destination = dir.appendingPathComponent("\(safeName).\(ext)")
+            // Preserve the media extension on the staging file so `AudioTagEditor` detects MP3/FLAC cleanly.
+            let stagingURL = dir.appendingPathComponent("\(safeName).part.\(ext)")
 
             guard isCurrent(token, trackId: trackId) else { return }
 
-            // Track the destination before writing so a failed or cancelled chunked download
-            // also cleans up any partial file left behind.
-            writtenFile = destination
+            writtenFile = stagingURL
             if stream.isChunkedRangeRequired {
-                _ = try await http.downloadChunked(url: stream.url, to: destination, headers: stream.headers)
+                _ = try await http.downloadChunked(url: stream.url, to: stagingURL, headers: stream.headers)
             } else {
                 let resp = try await http.send(url: stream.url, headers: stream.headers, timeout: 60)
                 guard resp.isSuccess else {
                     throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Audio download failed")
                 }
-                try resp.data.write(to: destination, options: .atomic)
+                try resp.data.write(to: stagingURL, options: .atomic)
             }
 
             guard isCurrent(token, trackId: trackId) else {
-                try? FileManager.default.removeItem(at: destination)
+                try? FileManager.default.removeItem(at: stagingURL)
                 return
             }
 
@@ -135,7 +137,7 @@ public final class DownloadManager {
                     coverData = artResp.data
                 }
                 guard isCurrent(token, trackId: trackId) else {
-                    try? FileManager.default.removeItem(at: destination)
+                    try? FileManager.default.removeItem(at: stagingURL)
                     return
                 }
                 let tag = LocalAudioTag(
@@ -148,13 +150,19 @@ public final class DownloadManager {
                     bitDepth: stream.bitDepth,
                     sampleRateHz: stream.sampleRateHz
                 )
-                try? tagEditor.writeTags(tag, to: destination)
+                try? tagEditor.writeTags(tag, to: stagingURL)
             }
 
             guard isCurrent(token, trackId: trackId) else {
-                try? FileManager.default.removeItem(at: destination)
+                try? FileManager.default.removeItem(at: stagingURL)
                 return
             }
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destination.path) {
+                try fm.removeItem(at: destination)
+            }
+            try fm.moveItem(at: stagingURL, to: destination)
+            writtenFile = destination
             try await cacheStore.setLocalDownload(track: track, fileURL: destination, qualityTier: stream.qualityTier)
             writtenFile = nil
             guard isCurrent(token, trackId: trackId) else { return }
@@ -164,6 +172,8 @@ public final class DownloadManager {
             if let writtenFile {
                 try? FileManager.default.removeItem(at: writtenFile)
             }
+            if error is CancellationError { return }
+            if case LastWaveError.cancelled = error { return }
             guard isCurrent(token, trackId: trackId) else { return }
             statusByTrackId[trackId] = .failed(message: error.localizedDescription)
             DiagnosticsLog.shared.record(category: "download", level: "error", message: "\(track.title): \(error.localizedDescription)")

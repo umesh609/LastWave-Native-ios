@@ -13,6 +13,8 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
     private var heartbeatTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var isConnected = false
+    private var socketGeneration: Int = 0
+    private var awaitingHeartbeatAck = false
     private var lastSignature = ""
     private var lastPushDate = Date.distantPast
 
@@ -32,6 +34,8 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
             throw LastWaveError.invalidURL(Self.gatewayURL)
         }
         await disconnect()
+        socketGeneration += 1
+        let gen = socketGeneration
         let ws = session.webSocketTask(with: url)
         self.socket = ws
         ws.resume()
@@ -51,7 +55,7 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
         ])
 
         receiveTask = Task { [weak self] in
-            await self?.receiveLoop()
+            await self?.receiveLoop(generation: gen)
         }
     }
 
@@ -63,6 +67,7 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         isConnected = false
+        awaitingHeartbeatAck = false
         lastSignature = ""
     }
 
@@ -81,7 +86,7 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
 
         let title = clip(track.title, limit: 120)
         let stateText = clip(isPlaying ? track.artist : "Paused · \(track.artist)", limit: 125)
-        let artwork = (track.artworkUrl?.hasPrefix("http") == true) ? track.artworkUrl! : Self.logoURL
+        let artwork = if let candidate = track.artworkUrl, candidate.hasPrefix("http") { candidate } else { Self.logoURL }
 
         var activity: [String: Any] = [
             "type": 2, // Listening
@@ -124,32 +129,62 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
         socket?.send(.string(text)) { _ in }
     }
 
-    private func receiveLoop() async {
-        while let ws = socket, isConnected {
+    private func receiveLoop(generation: Int) async {
+        while isConnected, socketGeneration == generation, let ws = socket {
             do {
                 let message = try await ws.receive()
-                if case .string(let text) = message,
-                   let data = text.data(using: .utf8),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let op = json["op"] as? Int, op == 10,
-                   let intervalMs = (json["d"] as? [String: Any])?["heartbeat_interval"] as? Double {
-                    startHeartbeat(interval: max(5, intervalMs / 1000.0))
+                guard socketGeneration == generation else { return }
+                guard case .string(let text) = message,
+                      let data = text.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let op = json["op"] as? Int else { continue }
+                switch op {
+                case 10:
+                    if let intervalMs = (json["d"] as? [String: Any])?["heartbeat_interval"] as? Double {
+                        awaitingHeartbeatAck = false
+                        startHeartbeat(interval: max(5, intervalMs / 1000.0), generation: generation)
+                    }
+                case 11:
+                    awaitingHeartbeatAck = false
+                case 7, 9:
+                    await disconnectIfCurrent(generation)
+                    return
+                default:
+                    break
                 }
             } catch {
-                await disconnect()
+                await disconnectIfCurrent(generation)
                 return
             }
         }
     }
 
-    private func startHeartbeat(interval: TimeInterval) {
+    private func startHeartbeat(interval: TimeInterval, generation: Int) {
         heartbeatTask?.cancel()
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
-                await self?.sendJSON(["op": 1, "d": NSNull()])
+                guard !Task.isCancelled, let self else { return }
+                let stale = await self.markHeartbeatSentAndCheckStale(generation: generation)
+                if stale {
+                    await self.disconnectIfCurrent(generation)
+                    return
+                }
             }
         }
+    }
+
+    private func markHeartbeatSentAndCheckStale(generation: Int) -> Bool {
+        guard isConnected, socketGeneration == generation else { return true }
+        if awaitingHeartbeatAck { return true }
+        awaitingHeartbeatAck = true
+        sendJSON(["op": 1, "d": NSNull()])
+        return false
+    }
+
+    private func disconnectIfCurrent(_ generation: Int) async {
+        guard socketGeneration == generation else { return }
+        await disconnect()
     }
 
     private func clip(_ value: String, limit: Int) -> String {

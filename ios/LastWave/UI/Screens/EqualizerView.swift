@@ -295,8 +295,8 @@ struct EqualizerView: View {
                     }
                     if let error = autoEQError {
                         Text(error)
-                            .font(.system(.caption, weight: .semibold))
-                            .foregroundStyle(.orange)
+                            .font(.system(.caption, weight: .medium))
+                            .foregroundStyle(Color.red.opacity(0.88))
                     }
                 }
             }
@@ -338,7 +338,7 @@ struct EqualizerView: View {
                             .foregroundStyle(theme.primaryText)
                         Spacer()
                         if state.audioSpecs?.isHiRes == true {
-                            StatusBadge(text: "Hi-Res", symbol: "sparkles", tint: theme.accent)
+                            StatusBadge(text: "Hi-Res", symbol: "hifispeaker.fill", tint: theme.accent)
                         } else if state.audioSpecs?.isLossless == true {
                             StatusBadge(text: "Lossless", symbol: "checkmark.seal.fill", tint: .green)
                         }
@@ -537,7 +537,7 @@ struct EqualizerView: View {
                     ToggleRow(
                         title: "Canvas Visuals",
                         subtitle: "Muted looping video in the hero cover + mini player (keyframe on Lock Screen; pauses in background)",
-                        systemImage: "sparkles.rectangle.stack",
+                        systemImage: "rectangle.stack",
                         tint: theme.accent,
                         isOn: Binding(
                             get: { appModel.playback.canvasState.isEnabled },
@@ -634,8 +634,8 @@ struct EqualizerView: View {
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 46, height: 46)
+                                .fill(theme.accent)
+                                .frame(width: 44, height: 44)
                             Image(systemName: "waveform.path.ecg")
                                 .font(.system(size: 19, weight: .bold))
                                 .foregroundStyle(theme.accent.contrastingForeground)
@@ -652,7 +652,7 @@ struct EqualizerView: View {
                         if haptics.state.isHardwareSupported {
                             StatusBadge(text: haptics.state.isActive ? "Active" : "Ready", symbol: "checkmark.seal.fill", tint: haptics.state.isActive ? .green : theme.accent)
                         } else {
-                            StatusBadge(text: "No Taptic Engine", symbol: "exclamationmark.triangle.fill", tint: .orange)
+                            StatusBadge(text: "No Taptic Engine", symbol: "exclamationmark.circle", tint: theme.secondaryText)
                         }
                     }
 

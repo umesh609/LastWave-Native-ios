@@ -54,9 +54,6 @@ struct OnboardingView: View {
     var body: some View {
         ZStack {
             AppBackdrop()
-            if !theme.isPureBlack {
-                decorativeOrbs
-            }
 
             VStack(spacing: 0) {
                 header
@@ -80,24 +77,6 @@ struct OnboardingView: View {
         }
     }
 
-    private var decorativeOrbs: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Circle()
-                    .fill(theme.accent.opacity(0.10))
-                    .frame(width: proxy.size.width * 0.7)
-                    .blur(radius: 90)
-                    .offset(x: -proxy.size.width * 0.25, y: -proxy.size.height * 0.30)
-                Circle()
-                    .fill(theme.accentSecondary.opacity(0.08))
-                    .frame(width: proxy.size.width * 0.65)
-                    .blur(radius: 100)
-                    .offset(x: proxy.size.width * 0.30, y: proxy.size.height * 0.28)
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
 
     // MARK: Header
 
@@ -148,7 +127,7 @@ struct OnboardingView: View {
         HStack(spacing: 6) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, _ in
                 Capsule()
-                    .fill(index <= stepIndex ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(theme.subtleFill))
+                    .fill(index <= stepIndex ? theme.accent : theme.subtleFill)
                     .frame(height: 4)
             }
         }
@@ -185,9 +164,8 @@ struct OnboardingView: View {
             VStack(spacing: 18) {
                 ZStack {
                     Circle()
-                        .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary, theme.palette.tertiary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 112, height: 112)
-                        .shadow(color: theme.accent.opacity(0.55), radius: 28, x: 0, y: 12)
+                        .fill(theme.accent)
+                        .frame(width: 96, height: 96)
                     Image(systemName: "waveform.path")
                         .font(.system(size: 46, weight: .semibold))
                         .foregroundStyle(theme.accent.contrastingForeground)
@@ -208,9 +186,11 @@ struct OnboardingView: View {
                     featureRow(symbol: "iphone.gen3", title: "Device-aware layout", detail: "Pick your iPhone or iPad and watch spacing adapt live.")
                     featureRow(symbol: "waveform.badge.magnifyingglass", title: "Hi-Res lossless addons", detail: "Up to 24-bit / 192 kHz FLAC with SponsorBlock & lyrics providers.")
                     featureRow(symbol: "waveform.path.ecg", title: "Music Haptics", detail: "Feel bass, drums and vocals through CoreHaptics + vDSP.")
-                    featureRow(symbol: "sparkles.rectangle.stack", title: "Canvas & widgets", detail: "Looping Canvas video, Lock Screen lyrics and Home Screen controls.")
+                    featureRow(symbol: "rectangle.stack", title: "Canvas & widgets", detail: "Looping Canvas video, Lock Screen lyrics and Home Screen controls.")
                 }
             }
+
+            uiStylePickerSection
 
             Button {
                 advance()
@@ -220,6 +200,62 @@ struct OnboardingView: View {
                     .padding(.vertical, 15)
             }
             .buttonStyle(ProminentButtonStyle())
+        }
+    }
+
+    private var uiStylePickerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interface Experience")
+                .font(.system(.caption, weight: .bold))
+                .foregroundStyle(theme.secondaryText)
+                .textCase(.uppercase)
+
+            HStack(spacing: 10) {
+                ForEach(UIExperienceStyle.allCases) { style in
+                    let isSelected = theme.uiStyle == style
+                    let fg = theme.accent.contrastingForeground
+                    Button {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            theme.uiStyle = style
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Image(systemName: style.symbol)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(isSelected ? fg : theme.accentOnSurface)
+                                Spacer()
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(fg)
+                                }
+                            }
+                            Text(style.title)
+                                .font(.system(.footnote, weight: .bold))
+                                .foregroundStyle(isSelected ? fg : theme.primaryText)
+                            Text(style.subtitle)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(isSelected ? fg.opacity(0.84) : theme.secondaryText)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+                        .background {
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(isSelected ? theme.accent : theme.surface)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .strokeBorder(isSelected ? fg.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.8)
+                                )
+                        }
+
+                    }
+                    .pressScaleFeedback(scale: 0.96)
+                    .accessibilityLabel("\(style.title): \(style.subtitle)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
         }
     }
 
@@ -258,6 +294,8 @@ struct OnboardingView: View {
             livePreview
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
+
+            uiStylePickerSection
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("Device")
@@ -334,14 +372,15 @@ struct OnboardingView: View {
         let m = layoutPrefs.metrics
         return VStack(spacing: 10) {
             DeviceBezelFrame(device: layoutPrefs.devicePreset, ratio: layoutPrefs.effectiveRatio, isTablet: layoutPrefs.effectiveBucket == .tablet) {
-                MiniatureAppPreview(metrics: m, accent: theme.accent, accentSecondary: theme.accentSecondary, isLight: theme.colorScheme == .light)
+                MiniatureAppPreview(metrics: m, accent: theme.accent, accentSecondary: theme.accentSecondary, isLight: theme.colorScheme == .light, uiStyle: theme.uiStyle)
             }
             .frame(width: previewWidth, height: previewWidth / layoutPrefs.effectiveRatio)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.effectiveRatio)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.devicePreset)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.density)
+            .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: theme.uiStyle)
 
-            Text("\(layoutPrefs.devicePreset.title) · \(ratioLabel) · \(layoutPrefs.density.label)")
+            Text("\(theme.uiStyle.title) · \(layoutPrefs.devicePreset.title) · \(ratioLabel)")
                 .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(theme.secondaryText)
         }
@@ -390,13 +429,12 @@ struct OnboardingView: View {
             .frame(width: 158, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(theme.surface))
+                    .fill(selected ? theme.accent : theme.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(selected ? fg.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.8)
+                            .strokeBorder(selected ? Color.clear : theme.hairlineBorder, lineWidth: 0.7)
                     )
             }
-            .shadow(color: selected ? theme.accent.opacity(0.32) : .clear, radius: 14, x: 0, y: 8)
             .scaleEffect((selected || reduceMotion) ? 1.0 : 0.97)
         }
         .pressScaleFeedback(scale: 0.96)
@@ -424,7 +462,7 @@ struct OnboardingView: View {
             .padding(.vertical, 12)
             .background {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(theme.surface))
+                    .fill(selected ? theme.accent : theme.surface)
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? fg.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.75))
             }
         }
@@ -703,7 +741,7 @@ struct OnboardingView: View {
                     if haptics.state.isHardwareSupported {
                         StatusBadge(text: "Taptic Ready", symbol: "iphone.radiowaves.left.and.right", tint: theme.accent)
                     } else {
-                        StatusBadge(text: "Unavailable", symbol: "exclamationmark.circle", tint: .orange)
+                        StatusBadge(text: "Unavailable", symbol: "exclamationmark.circle", tint: theme.secondaryText)
                     }
                 }
                 ToggleRow(
@@ -746,6 +784,7 @@ struct OnboardingView: View {
 
             SurfaceCard(cornerRadius: 26, padding: 16, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
+                    summaryRow(icon: theme.uiStyle.symbol, title: "Interface", value: theme.uiStyle.title)
                     summaryRow(icon: "iphone.gen3", title: "Device", value: layoutPrefs.devicePreset.title)
                     summaryRow(icon: "rectangle.dashed", title: "Aspect ratio", value: ratioLabel)
                     summaryRow(icon: "arrow.up.left.and.arrow.down.right", title: "Density", value: "\(layoutPrefs.density.label) · \(Int(layoutPrefs.density.scale * 100))%")
@@ -777,7 +816,7 @@ struct OnboardingView: View {
                             .padding(.vertical, 12)
                             .background {
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(theme.mode == mode ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(theme.surface))
+                                    .fill(theme.mode == mode ? theme.accent : theme.surface)
                                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.mode == mode ? theme.accent.contrastingForeground.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.75))
                             }
                         }
@@ -814,7 +853,7 @@ struct OnboardingView: View {
             Button {
                 finishOnboarding()
             } label: {
-                Label(embedded ? "Apply Display Settings" : "Enter LastWave", systemImage: "sparkles")
+                Label(embedded ? "Apply Display Settings" : "Enter LastWave", systemImage: "arrow.right")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
             }
@@ -922,27 +961,29 @@ struct OnboardingView: View {
 // MARK: - Prominent Button Style
 
 struct ProminentButtonStyle: ButtonStyle {
-    @Environment(ThemeController.self) private var theme
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(.headline, weight: .bold))
-            .foregroundStyle(theme.accent.contrastingForeground)
-            .frame(minHeight: 44)
-            .background(
-                ZStack {
+        ProminentButtonBody(configuration: configuration)
+    }
+
+    private struct ProminentButtonBody: View {
+        let configuration: Configuration
+        @Environment(ThemeController.self) private var theme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .font(.system(.headline, weight: .semibold))
+                .foregroundStyle(theme.accent.contrastingForeground)
+                .frame(minHeight: 44)
+                .background(
                     Capsule(style: .continuous)
-                        .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.36), lineWidth: 0.9)
-                }
-            )
-            .clipShape(Capsule(style: .continuous))
-            .shadow(color: theme.accent.opacity(scheme == .light ? 0.24 : 0.44), radius: configuration.isPressed ? 8 : 16, x: 0, y: configuration.isPressed ? 4 : 9)
-            .scaleEffect(configuration.isPressed ? (reduceMotion ? 0.99 : 0.97) : 1.0)
-            .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: configuration.isPressed)
+                        .fill(theme.accent)
+                )
+                .clipShape(Capsule(style: .continuous))
+                .opacity(configuration.isPressed ? 0.88 : 1.0)
+                .scaleEffect(configuration.isPressed ? (reduceMotion ? 0.99 : 0.97) : 1.0)
+                .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: configuration.isPressed)
+        }
     }
 }
 
@@ -1000,6 +1041,7 @@ struct MiniatureAppPreview: View {
     let accent: Color
     let accentSecondary: Color
     let isLight: Bool
+    var uiStyle: UIExperienceStyle = .liquidGlass
 
     var body: some View {
         GeometryReader { proxy in
@@ -1049,15 +1091,23 @@ struct MiniatureAppPreview: View {
                             .foregroundStyle(isLight ? Color.black.opacity(0.5) : Color.white.opacity(0.65))
                     }
 
-                    // Hero artwork
+                    // Hero artwork (adapts preview visually to selected UI style)
                     ZStack(alignment: .bottomLeading) {
-                        RoundedRectangle(cornerRadius: max(8, 12 * scale), style: .continuous)
-                            .fill(LinearGradient(colors: [accent, accentSecondary, accent.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(height: artSize)
+                        RoundedRectangle(cornerRadius: max(8, (uiStyle == .clashWave ? 14 : 11) * scale), style: .continuous)
+                            .fill(
+                                uiStyle == .clashWave
+                                    ? AnyShapeStyle(accent.opacity(isLight ? 0.20 : 0.30))
+                                    : AnyShapeStyle(LinearGradient(colors: [accent, accentSecondary, accent.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: max(8, (uiStyle == .clashWave ? 14 : 11) * scale), style: .continuous)
+                                    .strokeBorder(accent.opacity(uiStyle == .clashWave ? 0.5 : 0), lineWidth: 0.8)
+                            )
+                            .frame(height: artSize * (uiStyle == .clashWave ? 0.82 : 1.0))
                             .overlay(alignment: .topTrailing) {
                                 Image(systemName: "waveform")
                                     .font(.system(size: max(14, 20 * scale), weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.55))
+                                    .foregroundStyle(((uiStyle == .clashWave && isLight) ? Color(hex: 0x0B1020) : Color.white).opacity(0.55))
                                     .padding(8)
                             }
                             .overlay(alignment: .bottomLeading) {
@@ -1068,24 +1118,46 @@ struct MiniatureAppPreview: View {
                                         .font(.system(size: max(5, 6.5 * scale), weight: .semibold))
                                         .opacity(0.85)
                                 }
-                                .foregroundStyle(.white)
+                                .foregroundStyle((uiStyle == .clashWave && isLight) ? Color(hex: 0x0B1020) : .white)
                                 .padding(8)
                             }
                     }
 
-                    // Grid of cards
-                    HStack(spacing: 6) {
-                        ForEach(0..<metrics.gridColumns, id: \.self) { idx in
-                            VStack(alignment: .leading, spacing: 3) {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(LinearGradient(colors: [accent.opacity(0.85 - Double(idx) * 0.12), accentSecondary.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .frame(height: max(22, artSize * 0.42 * scale))
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35))
-                                    .frame(width: w * 0.22, height: max(3, 3.5 * scale))
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.16))
-                                    .frame(width: w * 0.15, height: max(2.5, 3 * scale))
+                    if uiStyle == .clashWave {
+                        VStack(spacing: 2.5) {
+                            ForEach(0..<3, id: \.self) { idx in
+                                HStack(spacing: 5) {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(idx == 0 ? accent : accentSecondary.opacity(0.75))
+                                        .frame(width: max(12, 14 * scale), height: max(12, 14 * scale))
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(isLight ? Color.black.opacity(0.32) : Color.white.opacity(0.5))
+                                        .frame(width: w * 0.34, height: max(3, 3.5 * scale))
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: idx == 1 ? 3 : 8, style: .continuous)
+                                        .fill(isLight ? Color.white.opacity(0.86) : Color.white.opacity(0.11))
+                                )
+                            }
+                        }
+                    } else {
+                        // Grid of cards
+                        HStack(spacing: 6) {
+                            ForEach(0..<metrics.gridColumns, id: \.self) { idx in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(LinearGradient(colors: [accent.opacity(0.85 - Double(idx) * 0.12), accentSecondary.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        .frame(height: max(22, artSize * 0.42 * scale))
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35))
+                                        .frame(width: w * 0.22, height: max(3, 3.5 * scale))
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.16))
+                                        .frame(width: w * 0.15, height: max(2.5, 3 * scale))
+                                }
                             }
                         }
                     }

@@ -242,6 +242,62 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         settingsSection("Appearance") {
+            // Interface Style Switcher (Liquid Glass vs Wave Signature)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Interface Style · \(theme.uiStyle.title)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+
+                HStack(spacing: 10) {
+                    ForEach(UIExperienceStyle.allCases) { style in
+                        let isSelected = theme.uiStyle == style
+                        let fg = theme.accent.contrastingForeground
+                        Button {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                                theme.uiStyle = style
+                            }
+                            appModel.showToast("Interface · \(style.title)")
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Image(systemName: style.symbol)
+                                        .font(.system(size: 15, weight: .semibold))
+                                    Spacer()
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 14))
+                                    }
+                                }
+                                Text(style.title)
+                                    .font(.caption.weight(.bold))
+                                    .lineLimit(1)
+                                Text(style.subtitle)
+                                    .font(.system(size: 10))
+                                    .opacity(isSelected ? 0.85 : 0.72)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .foregroundStyle(isSelected ? fg : theme.primaryText)
+                            .padding(11)
+                            .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                            .background {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(isSelected ? theme.accent : theme.subtleFill)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .strokeBorder(isSelected ? Color.white.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.7)
+                                    )
+                            }
+                        }
+                        .pressScaleFeedback(scale: 0.96)
+                        .accessibilityLabel("\(style.title), \(style.subtitle)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+            }
+
+            rowDivider()
+
             // Theme Mode Selector
             HStack(spacing: 10) {
                 ForEach(ThemeMode.allCases) { mode in
@@ -261,9 +317,7 @@ struct SettingsView: View {
                         .padding(.vertical, 12)
                         .background {
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(theme.mode == mode
-                                      ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                      : AnyShapeStyle(theme.subtleFill))
+                                .fill(theme.mode == mode ? theme.accent : theme.subtleFill)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                                         .strokeBorder(theme.mode == mode ? Color.white.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.7)
@@ -316,7 +370,7 @@ struct SettingsView: View {
             ToggleRow(
                 title: "Animated Backdrops",
                 subtitle: "Crossfade artwork colors on the Now Playing stage",
-                systemImage: "sparkles",
+                systemImage: "circle.lefthalf.filled",
                 tint: theme.accent,
                 isOn: Binding(
                     get: { theme.animatedBackdrop },
@@ -361,7 +415,7 @@ struct SettingsView: View {
 
             settingsRow(
                 symbol: "arrow.counterclockwise",
-                tint: .orange,
+                tint: theme.secondaryText,
                 title: "Reset Onboarding Flow",
                 subtitle: "Show the first-launch walkthrough again",
                 showChevron: false,
@@ -381,10 +435,10 @@ struct SettingsView: View {
             return ("Connected", .green)
         }
         if remote.isPairing || remote.isSearching {
-            return ("Connecting…", .orange)
+            return ("Connecting…", theme.accentOnSurface)
         }
         if remote.isPaired {
-            return ("Offline", .orange)
+            return ("Offline", theme.secondaryText)
         }
         return ("Not paired", theme.secondaryText)
     }
@@ -401,7 +455,7 @@ struct SettingsView: View {
                         .foregroundStyle(.white)
                         .frame(width: 38, height: 38)
                         .background(
-                            LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            theme.accent,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
                     VStack(alignment: .leading, spacing: 2) {
@@ -645,7 +699,7 @@ struct SettingsView: View {
                 Label("Clear Canvas Video Cache", systemImage: "trash")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
 
             Button {
                 appModel.clearArtworkCache()
@@ -653,7 +707,7 @@ struct SettingsView: View {
                 Label("Clear Artwork Cache", systemImage: "photo.on.rectangle.angled")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
 
             Button {
                 showClearHistoryConfirm = true
@@ -661,7 +715,7 @@ struct SettingsView: View {
                 Label("Clear Listening History", systemImage: "clock.arrow.circlepath")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
         }
     }
 

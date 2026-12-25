@@ -64,48 +64,56 @@ struct RootTabView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // iOS Settings-style grouped layer background (neutral gray → white / gray → black / AMOLED).
-            AppBackdrop()
-                .ignoresSafeArea()
+            if theme.uiStyle == .clashWave {
+                ClashShellView(
+                    namespace: playerNS,
+                    playTogglePulse: ,
+                    skipPulse: 
+                )
+            } else {
+                // iOS Settings-style grouped layer background (neutral gray → white / gray → black / AMOLED).
+                AppBackdrop()
+                    .ignoresSafeArea()
 
-            // Selected Tab Content
-            Group {
-                switch appModel.selectedTab {
-                case .home:
-                    HomeView()
-                case .search:
-                    SearchView()
-                case .library:
-                    LibraryView()
-                case .settings:
-                    SettingsView()
-                }
-            }
-            .transition(reduceMotion ? .opacity : .opacity.animation(.easeInOut(duration: 0.2)))
-
-            // Floating Liquid Glass playback bar + navigation dock
-            if !appModel.isNowPlayingPresented {
-                VStack(spacing: 8) {
-                    if currentTrack != nil {
-                        miniPlayerPill
-                            .frame(maxWidth: 560)
-                            .padding(.horizontal, max(layout.metrics.screenPadding, 12))
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                // Selected Tab Content
+                Group {
+                    switch appModel.selectedTab {
+                    case .home:
+                        HomeView()
+                    case .search:
+                        SearchView()
+                    case .library:
+                        LibraryView()
+                    case .settings:
+                        SettingsView()
                     }
-
-                    bottomTabBar
-                        .padding(.horizontal, max(layout.metrics.screenPadding, 12))
-                        .padding(.bottom, 6)
                 }
-                .frame(maxWidth: .infinity)
-                .zIndex(10)
-            }
+                .transition(reduceMotion ? .opacity : .opacity.animation(.easeInOut(duration: 0.2)))
 
-            // Full-Screen Now Playing Overlay
-            if appModel.isNowPlayingPresented {
-                NowPlayingView(namespace: playerNS)
-                    .zIndex(100)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                // Floating Liquid Glass playback bar + navigation dock
+                if !appModel.isNowPlayingPresented {
+                    VStack(spacing: 8) {
+                        if currentTrack != nil {
+                            miniPlayerPill
+                                .frame(maxWidth: 560)
+                                .padding(.horizontal, max(layout.metrics.screenPadding, 12))
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        bottomTabBar
+                            .padding(.horizontal, max(layout.metrics.screenPadding, 12))
+                            .padding(.bottom, 6)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .zIndex(10)
+                }
+
+                // Full-Screen Now Playing Overlay
+                if appModel.isNowPlayingPresented {
+                    NowPlayingView(namespace: playerNS)
+                        .zIndex(100)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
 
             // Toast Overlay
@@ -137,6 +145,7 @@ struct RootTabView: View {
         .tint(theme.accent)
         .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: playbackState.isPlaying)
         .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: appModel.isNowPlayingPresented)
+        .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: theme.uiStyle)
         .sensoryFeedback(.impact(weight: .medium), trigger: playTogglePulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
         .sheet(item: $syncCoordinator.prompt, onDismiss: {

@@ -402,7 +402,7 @@ struct LibraryView: View {
                     } label: {
                         Label("Clear History", systemImage: "trash")
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
                 }
                 LazyVStack(spacing: 8) {
                     ForEach(Array(appModel.history.enumerated()), id: \.element.id) { index, track in
@@ -528,7 +528,7 @@ struct LibraryView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(tint.contrastingForeground)
                         .frame(width: 44, height: 44)
-                        .background(Circle().fill(LinearGradient(colors: [tint, tint.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .background(Circle().fill(tint))
                         .contentShape(Circle())
                 }
                 .pressScaleFeedback(scale: 0.90)

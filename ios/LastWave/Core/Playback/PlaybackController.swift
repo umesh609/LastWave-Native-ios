@@ -39,6 +39,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
     private var sleepTimerTask: Task<Void, Never>?
     private var canvasLoadTask: Task<Void, Never>?
     private var canvasLoadTrackId: String?
+    private var playRequestToken: Int = 0
 
     public init(
         audioEngine: LastWaveAudioEngine = LastWaveAudioEngine(),
@@ -476,6 +477,9 @@ public final class PlaybackController: PlaybackControllerProtocol {
 
     private func startCurrentTrack(startAtMs: Int64 = 0) async {
         guard let track = state.queue.currentTrack else { return }
+        playRequestToken += 1
+        let token = playRequestToken
+
         state.currentTrack = track
         state.isBuffering = true
         state.errorMessage = nil
@@ -491,19 +495,24 @@ public final class PlaybackController: PlaybackControllerProtocol {
         // Screen keyframe are ready as soon as playback begins (instead of waiting on lyrics).
         if canvasState.isEnabled {
             Task { @MainActor [weak self] in
-                guard let self, self.state.currentTrack?.id == track.id else { return }
+                guard let self, self.playRequestToken == token, self.state.currentTrack?.id == track.id else { return }
                 await self.prepareCanvasArtwork(for: track, reuseResolvedCanvas: false)
             }
         }
 
         if let cacheStore {
-            state.isFavorite = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
+            let fav = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
+            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
+            state.isFavorite = fav
             try? await cacheStore.upsertTrack(track, markPlayed: true)
+            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
         }
 
         do {
             let stream = try await resolveBestStream(for: track)
+            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
             try await audioEngine.loadAndPlay(stream: stream, track: track, startPositionMs: max(0, startAtMs))
+            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
             state.isPlaying = true
             state.isBuffering = false
             state.playingQualityTier = stream.qualityTier
@@ -511,10 +520,14 @@ public final class PlaybackController: PlaybackControllerProtocol {
             state.outputRouteName = audioEngine.activeRoute?.name ?? "Speaker"
 
             Task { await scrobbler.updateNowPlaying(track) }
-            Task { await fetchSidecarMetadata(for: track) }
+            Task { await fetchSidecarMetadata(for: track, requestToken: token) }
             await broadcastExternalPresence()
+            guard playRequestToken == token else { return }
             publishWidgetSnapshot()
         } catch {
+            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
+            if error is CancellationError { return }
+            if case LastWaveError.cancelled = error { return }
             state.isBuffering = false
             state.isPlaying = false
             state.errorMessage = error.localizedDescription
@@ -652,27 +665,34 @@ public final class PlaybackController: PlaybackControllerProtocol {
         return cleaned.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    private func fetchSidecarMetadata(for track: PlayableTrack) async {
-        // Lyrics
+    private func fetchSidecarMetadata(for track: PlayableTrack, requestToken: Int) async {
         lyricsState.isLoading = true
-        let lyrics = await lyricsService.fetchLyrics(for: track, preferredLanguage: lyricsState.translationLanguage)
-        if state.currentTrack?.id == track.id {
+        let language = lyricsState.translationLanguage
+        let shouldFetchSponsor = addonsState.sponsorBlockEnabled && track.videoId != nil
+        let videoId = track.videoId
+
+        async let lyricsTask = lyricsService.fetchLyrics(for: track, preferredLanguage: language)
+        async let sponsorTask = fetchSponsorSegmentsIfEnabled(enabled: shouldFetchSponsor, videoId: videoId)
+
+        let lyrics = await lyricsTask
+        if playRequestToken == requestToken, state.currentTrack?.id == track.id {
             lyricsState.current = lyrics
             lyricsState.isLoading = false
         }
 
-        // Canvas + App Group keyframe (also drives Lock Screen artwork while Canvas is on)
-        if state.currentTrack?.id == track.id, canvasState.isEnabled {
+        if playRequestToken == requestToken, state.currentTrack?.id == track.id, canvasState.isEnabled {
             await prepareCanvasArtwork(for: track, reuseResolvedCanvas: true)
         }
 
-        // SponsorBlock
-        if addonsState.sponsorBlockEnabled, let videoId = track.videoId {
-            let segments = await addonRegistry.fetchSponsorBlockSegments(videoId: videoId)
-            if state.currentTrack?.id == track.id {
-                activeSponsorSegments = segments
-            }
+        let segments = await sponsorTask
+        if shouldFetchSponsor, playRequestToken == requestToken, state.currentTrack?.id == track.id {
+            activeSponsorSegments = segments
         }
+    }
+
+    private func fetchSponsorSegmentsIfEnabled(enabled: Bool, videoId: String?) async -> [SponsorBlockSegment] {
+        guard enabled, let videoId else { return [] }
+        return await addonRegistry.fetchSponsorBlockSegments(videoId: videoId)
     }
 
     // MARK: - Canvas Lifecycle

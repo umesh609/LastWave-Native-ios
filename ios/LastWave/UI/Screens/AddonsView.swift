@@ -103,8 +103,8 @@ struct AddonsView: View {
 
                 if let error = appModel.addonError {
                     Text(error)
-                        .font(.system(.caption, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .font(.system(.caption, weight: .medium))
+                        .foregroundStyle(Color.red.opacity(0.88))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let notice = appModel.addonNotice {
@@ -277,12 +277,12 @@ struct AddonsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(LinearGradient(colors: [theme.accent.opacity(0.9), theme.accentSecondary.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "puzzlepiece.extension.fill")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(theme.surfaceElevated)
+                        .frame(width: 42, height: 42)
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(theme.accentOnSurface)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(addon.name)
@@ -355,7 +355,7 @@ struct AddonsView: View {
         case .some(.ok(let info)):
             StatusBadge(text: "Healthy\((info?.isEmpty == false) ? " · \(info ?? "")" : "")", symbol: "checkmark.seal.fill", tint: .green)
         case .some(.unreachable(let reason)):
-            StatusBadge(text: "Unreachable", symbol: "wifi.exclamationmark", tint: .orange)
+            StatusBadge(text: "Unreachable", symbol: "wifi.exclamationmark", tint: theme.secondaryText)
                 .help(reason)
         case .some(.rejected(let reason)):
             StatusBadge(text: "Rejected", symbol: "xmark.octagon.fill", tint: .red)
@@ -368,7 +368,7 @@ struct AddonsView: View {
     private func healthTint(_ health: AddonHealth?) -> Color {
         switch health {
         case .some(.ok): return .green
-        case .some(.unreachable): return .orange
+        case .some(.unreachable): return theme.secondaryText
         case .some(.rejected): return .red
         case .none: return theme.accent
         }

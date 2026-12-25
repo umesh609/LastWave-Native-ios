@@ -123,11 +123,11 @@ struct ListenTogetherView: View {
                     HStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(LinearGradient(colors: [theme.accent.opacity(0.9), theme.accentSecondary.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .fill(theme.surfaceElevated)
                                 .frame(width: 38, height: 38)
                             Text(String(participant.displayName.prefix(1)).uppercased())
-                                .font(.system(.subheadline, weight: .heavy))
-                                .foregroundStyle(.white)
+                                .font(.system(.subheadline, weight: .bold))
+                                .foregroundStyle(theme.accentOnSurface)
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(participant.displayName)
@@ -139,7 +139,7 @@ struct ListenTogetherView: View {
                         }
                         Spacer()
                         if participant.isHost {
-                            StatusBadge(text: "Host", symbol: "crown.fill", tint: .orange)
+                            StatusBadge(text: "Host", symbol: "crown.fill", tint: theme.accent)
                         }
                     }
                     .padding(12)

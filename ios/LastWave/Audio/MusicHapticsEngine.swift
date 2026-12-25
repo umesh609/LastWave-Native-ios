@@ -193,7 +193,10 @@ final class HapticFFTAnalyzer: @unchecked Sendable {
             }
         }
 
-        vDSP_vmul(monoBuf, 1, window, 1, &monoBuf, 1, vDSP_Length(fftSize))
+        monoBuf.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            vDSP_vmul(base, 1, window, 1, base, 1, vDSP_Length(fftSize))
+        }
 
         realBuf.withUnsafeMutableBufferPointer { rBuf in
             imagBuf.withUnsafeMutableBufferPointer { iBuf in
@@ -586,16 +589,24 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
 
     /// Creates a Sendable tap bridge so AVAudioEngine render threads never hop to @MainActor for FFT work.
     public func makeTapBridge() -> HapticsTapBridge {
-        HapticsTapBridge(analyzer: analyzer, runtimeLock: runtimeLock) { [weak self] spectrum, bass, shouldPulse, kind, strength, isSharp in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+        Self.makeTapBridgeNonisolated(analyzer: analyzer, runtimeLock: runtimeLock, owner: self)
+    }
+
+    private nonisolated static func makeTapBridgeNonisolated(
+        analyzer: HapticFFTAnalyzer,
+        runtimeLock: OSAllocatedUnfairLock<SharedRuntimeState>,
+        owner: MusicHapticsEngine
+    ) -> HapticsTapBridge {
+        HapticsTapBridge(analyzer: analyzer, runtimeLock: runtimeLock) { [weak owner] spectrum, bass, shouldPulse, kind, strength, isSharp in
+            Task { @MainActor [weak owner] in
+                guard let owner else { return }
                 if let spectrum {
-                    self.state.currentBassEnergy = bass
-                    self.onSpectrumUpdate?(spectrum)
+                    owner.state.currentBassEnergy = bass
+                    owner.onSpectrumUpdate?(spectrum)
                 }
                 if shouldPulse {
-                    self.state.lastBeatTimestamp = Date()
-                    self.dispatchPulse(kind: kind, strength: strength, isSharp: isSharp)
+                    owner.state.lastBeatTimestamp = Date()
+                    owner.dispatchPulse(kind: kind, strength: strength, isSharp: isSharp)
                 }
             }
         }
@@ -735,21 +746,8 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
                 created.playsHapticsOnly = true
                 // Stay warm during active playback so sub-bass drops never incur wake latency.
                 created.isAutoShutdownEnabled = false
-                created.stoppedHandler = { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        self?.engineStarted = false
-                        self?.state.isActive = false
-                        self?.recordEngineStop()
-                    }
-                }
-                created.resetHandler = { [weak self] in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.engineStarted = false
-                        self.recordEngineStop()
-                        self.reconcileEngine()
-                    }
-                }
+                created.stoppedHandler = Self.makeStoppedHandler(owner: self)
+                created.resetHandler = Self.makeResetHandler(owner: self)
                 self.engine = created
             } catch {
                 markCoreHapticsFailure()
@@ -765,6 +763,29 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
             engineStarted = false
             state.isActive = false
             markCoreHapticsFailure()
+        }
+    }
+
+    /// Created in a `nonisolated` context so CoreHaptics' background callbacks never trigger
+    /// Swift 6 `@MainActor` dynamic isolation traps.
+    private nonisolated static func makeStoppedHandler(owner: MusicHapticsEngine) -> @Sendable (CHHapticEngine.StoppedReason) -> Void {
+        { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                owner?.engineStarted = false
+                owner?.state.isActive = false
+                owner?.recordEngineStop()
+            }
+        }
+    }
+
+    private nonisolated static func makeResetHandler(owner: MusicHapticsEngine) -> @Sendable () -> Void {
+        { [weak owner] in
+            Task { @MainActor [weak owner] in
+                guard let owner else { return }
+                owner.engineStarted = false
+                owner.recordEngineStop()
+                owner.reconcileEngine()
+            }
         }
     }
 

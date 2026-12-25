@@ -22,7 +22,12 @@ struct HomeView: View {
                 pillsRow
 
                 if let error = appModel.homeError, appModel.quickPicks.isEmpty, appModel.moodRadios.isEmpty {
-                    ErrorBanner(message: error, retryTitle: "Retry") {
+                    ErrorBanner(
+                        message: error,
+                        title: error.lowercased().contains("didn’t return") ? "No picks right now" : "Couldn’t reach YouTube Music",
+                        systemImage: error.lowercased().contains("didn’t return") ? "music.note" : "wifi.slash",
+                        retryTitle: "Retry"
+                    ) {
                         Task { @MainActor in await appModel.loadHome(force: true) }
                     }
                 }
@@ -51,10 +56,10 @@ struct HomeView: View {
 
                 if appModel.quickPicks.isEmpty, appModel.moodRadios.isEmpty, !appModel.isHomeLoading, appModel.homeError == nil {
                     EmptyStateCard(
-                        symbol: "sparkles",
+                        symbol: "music.note.list",
                         title: "Nothing here yet",
-                        message: "Search for a song or connect YouTube Music to get personalized Quick Picks and Mood radios.",
-                        actionTitle: "Explore Search"
+                        message: "Search for a song or connect YouTube Music to load mixes and recent listening.",
+                        actionTitle: "Search"
                     ) {
                         appModel.selectedTab = .search
                     }
@@ -92,14 +97,13 @@ struct HomeView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(greeting)
-                    .font(.system(.caption, weight: .bold))
-                    .foregroundStyle(theme.accentOnBackground)
-                    .textCase(.uppercase)
+                    .font(.system(.footnote, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
                 Text("LastWave")
-                    .font(.system(size: 30, weight: .heavy))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(theme.primaryText)
             }
             Spacer(minLength: 8)
@@ -107,19 +111,31 @@ struct HomeView: View {
                 withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                     theme.cyclePalette()
                 }
-                appModel.showToast("Palette · \(theme.palette.name)")
+                appModel.showToast("Theme · \(theme.palette.name)")
             } label: {
-                Image(systemName: "paintpalette.fill")
+                Image(systemName: "paintpalette")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(theme.primaryText)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(theme.subtleFill))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 42, tint: theme.accent))
+            .pressScaleFeedback(scale: 0.92)
             .accessibilityLabel("Cycle color palette, current \(theme.palette.name)")
 
             Button {
                 appModel.selectedTab = .settings
             } label: {
-                Image(systemName: "person.crop.circle.fill")
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(theme.primaryText)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(theme.subtleFill))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(SurfaceIconButtonStyle(size: 42, tint: theme.accentSecondary))
+            .pressScaleFeedback(scale: 0.92)
             .accessibilityLabel("Open settings and accounts")
         }
         .padding(.top, 4)
@@ -131,7 +147,7 @@ struct HomeView: View {
         case 5..<12: return "Good morning"
         case 12..<17: return "Good afternoon"
         case 17..<22: return "Good evening"
-        default: return "Late night session"
+        default: return "Listening late"
         }
     }
 
@@ -141,8 +157,6 @@ struct HomeView: View {
     private var heroCard: some View {
         if let track = appModel.playback.state.currentTrack {
             nowPlayingHero(track)
-        } else {
-            startHero
         }
     }
 
@@ -199,8 +213,8 @@ struct HomeView: View {
                                         .tint(theme.accent.contrastingForeground)
                                 }
                             }
-                            .frame(width: 44, height: 44)
-                            .background(Circle().fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                            .frame(width: 42, height: 42)
+                            .background(Circle().fill(theme.accent))
                         }
                         .pressScaleFeedback(scale: 0.90)
                         .accessibilityLabel(state.isPlaying ? "Pause" : "Play")
@@ -246,8 +260,8 @@ struct HomeView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(theme.hairline).frame(height: 4)
                         Capsule()
-                            .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(4, proxy.size.width * fraction), height: 4)
+                            .fill(theme.accent)
+                            .frame(width: max(3, proxy.size.width * fraction), height: 3)
                     }
                     .frame(maxHeight: .infinity, alignment: .center)
                 }
@@ -261,8 +275,15 @@ struct HomeView: View {
                 .foregroundStyle(theme.secondaryText)
             }
         }
-        .padding(16)
-        .cardSurface(cornerRadius: 30, tint: theme.accent, animated: true, elevation: 1.1)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(theme.hairlineBorder, lineWidth: 0.5)
+                )
+        )
         .onTapGesture {
             withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                 appModel.isNowPlayingPresented = true
@@ -271,94 +292,46 @@ struct HomeView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var startHero: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Lossless Hi-Fi")
-                        .font(.system(.title2, weight: .heavy))
-                        .foregroundStyle(theme.primaryText)
-                    Text("Lossless FLAC up to 24-bit / 192 kHz, Canvas visuals, live haptics and synced lyrics.")
-                        .font(.system(.footnote, weight: .medium))
-                        .foregroundStyle(theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 10)
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 54, height: 54)
-                    Image(systemName: "waveform.path")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(theme.accent.contrastingForeground)
-                }
-            }
-            HStack(spacing: 10) {
-                Button {
-                    if let first = appModel.quickPicks.first {
-                        Task { @MainActor in await appModel.playSection(first) }
-                    } else {
-                        appModel.selectedTab = .search
-                    }
-                } label: {
-                    Label("Start Listening", systemImage: "play.fill")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                }
-                .buttonStyle(ProminentButtonStyle())
-
-                Button {
-                    appModel.selectedTab = .search
-                } label: {
-                    Label("Search", systemImage: "magnifyingglass")
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 13)
-                }
-                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
-            }
-        }
-        .padding(18)
-        .cardSurface(cornerRadius: 30, tint: theme.accent, animated: true, elevation: 1.1)
-    }
-
     // MARK: Quick Status Pills
 
     private var pillsRow: some View {
         let haptics = appModel.playback.hapticsEngine.state.config.enabled
-        let addons = appModel.playback.addonsState.raceModeEnabled
+        let lossless = appModel.playback.addonsState.raceModeEnabled
+        let canvas = appModel.playback.canvasState.isEnabled
+        let skipIntros = appModel.playback.addonsState.sponsorBlockEnabled
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ChoiceChip(
-                    title: appModel.playback.addonsState.raceModeEnabled ? "Hi-Res Race" : "Hi-Res Off",
-                    systemImage: "waveform.badge.plus",
-                    isSelected: addons,
+                    title: "Lossless",
+                    systemImage: "waveform",
+                    isSelected: lossless,
                     tint: theme.accent
                 ) {
                     appModel.selectedTab = .settings
                 }
                 ChoiceChip(
-                    title: haptics ? "Haptics On" : "Haptics Off",
-                    systemImage: "waveform.path.ecg",
+                    title: "Haptics",
+                    systemImage: "iphone.radiowaves.left.and.right",
                     isSelected: haptics,
-                    tint: theme.accentSecondary
+                    tint: theme.accent
                 ) {
                     Task { @MainActor in appModel.playback.hapticsEngine.toggle() }
                     appModel.showToast(haptics ? "Music Haptics off" : "Music Haptics on")
                 }
                 ChoiceChip(
-                    title: appModel.playback.canvasState.isEnabled ? "Canvas On" : "Canvas Off",
-                    systemImage: "sparkles.rectangle.stack",
-                    isSelected: appModel.playback.canvasState.isEnabled,
+                    title: "Canvas",
+                    systemImage: "play.rectangle.on.rectangle",
+                    isSelected: canvas,
                     tint: theme.accent
                 ) {
                     canvasPulse += 1
                     appModel.toggleCanvas()
                 }
                 ChoiceChip(
-                    title: appModel.playback.addonsState.sponsorBlockEnabled ? "SponsorBlock" : "SB Off",
-                    systemImage: "forward.end.fill",
-                    isSelected: appModel.playback.addonsState.sponsorBlockEnabled,
-                    tint: theme.palette.tertiary
+                    title: "Skip intros",
+                    systemImage: "forward.end",
+                    isSelected: skipIntros,
+                    tint: theme.accent
                 ) {
                     appModel.playback.addonsState.sponsorBlockEnabled.toggle()
                 }
@@ -406,27 +379,25 @@ struct HomeView: View {
                     }
                 }
                 .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.7)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(theme.hairlineBorder, lineWidth: 0.5)
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(section.title)
-                        .font(.system(.subheadline, weight: .bold))
+                        .font(.system(.subheadline, weight: .semibold))
                         .foregroundStyle(theme.primaryText)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("\(section.items.count) tracks")
-                        .font(.system(.caption2, weight: .medium))
+                        .font(.system(.caption))
                         .foregroundStyle(theme.secondaryText)
                 }
             }
-            .frame(width: side + 8, alignment: .leading)
-            .padding(10)
-            .cardSurface(cornerRadius: 24, tint: theme.accent, intensity: 0.7, elevation: 0.7)
+            .frame(width: side, alignment: .leading)
         }
         .pressScaleFeedback(scale: 0.97)
         .accessibilityLabel("\(section.title), \(section.items.count) tracks. Tap to play.")
@@ -451,52 +422,47 @@ struct HomeView: View {
     }
 
     private func moodCard(_ mood: BrowseSection, index: Int) -> some View {
-        let palette = theme.palette.colors
-        let c1 = palette[index % palette.count]
-        let c2 = palette[(index + 1) % palette.count]
-        let c3 = palette[(index + 2) % palette.count]
+        let swatches: [Color] = [
+            Color(hex: 0x2F4858),
+            Color(hex: 0x4A3F55),
+            Color(hex: 0x2E5339),
+            Color(hex: 0x6B4423),
+            Color(hex: 0x5C3141),
+            Color(hex: 0x354F52)
+        ]
+        let bg = swatches[index % swatches.count]
         return Button {
             Task { @MainActor in await appModel.playSection(mood) }
         } label: {
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(LinearGradient(colors: [c1.opacity(0.92), c2.opacity(0.8), c3.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                Circle()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(width: 78, height: 78)
-                    .blur(radius: 8)
-                    .offset(x: 92, y: -36)
-                VStack(alignment: .leading, spacing: 4) {
-                    Image(systemName: moodSymbol(index))
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                    Spacer(minLength: 0)
-                    Text(mood.title)
-                        .font(.system(.subheadline, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("\(mood.items.count) songs")
-                        .font(.system(.caption2, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
-                }
-                .padding(14)
+            VStack(alignment: .leading, spacing: 4) {
+                Image(systemName: moodSymbol(index))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.82))
+                Spacer(minLength: 0)
+                Text(mood.title)
+                    .font(.system(.headline, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(mood.items.count) songs")
+                    .font(.system(.caption))
+                    .foregroundStyle(.white.opacity(0.72))
             }
-            .frame(width: 148, height: 132)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
+            .padding(14)
+            .frame(width: 148, height: 112, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(bg)
             )
-            .shadow(color: c1.opacity(0.32), radius: 14, x: 0, y: 8)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .pressScaleFeedback(scale: 0.97)
         .accessibilityLabel("\(mood.title) radio, \(mood.items.count) songs")
     }
 
     private func moodSymbol(_ index: Int) -> String {
-        let symbols = ["moon.stars.fill", "sun.max.fill", "bolt.fill", "heart.fill", "cloud.rain.fill", "flame.fill", "leaf.fill", "sparkles"]
+        let symbols = ["moon.stars", "headphones", "figure.run", "sun.max", "music.note", "bed.double"]
         return symbols[index % symbols.count]
     }
 
@@ -507,8 +473,9 @@ struct HomeView: View {
             SectionHeader(title: "Recently Played", subtitle: "Jump back in", actionTitle: "Library") {
                 appModel.selectedTab = .library
             }
-            VStack(spacing: 8) {
-                ForEach(Array(appModel.history.prefix(5).enumerated()), id: \.element.id) { index, track in
+            let recent = Array(appModel.history.prefix(5))
+            VStack(spacing: 0) {
+                ForEach(Array(recent.enumerated()), id: \.element.id) { index, track in
                     TrackRow(
                         track: track,
                         index: index + 1,
@@ -522,6 +489,10 @@ struct HomeView: View {
                             Task { @MainActor in await appModel.toggleFavorite(for: track) }
                         }
                     )
+                    if index < recent.count - 1 {
+                        Divider()
+                            .padding(.leading, 62)
+                    }
                 }
             }
         }
@@ -565,11 +536,11 @@ struct TrackRow: View {
             Button(action: onPlay) {
                 HStack(spacing: 11) {
                     ZStack {
-                        ArtworkImage(url: track.artworkUrl, cornerRadius: 12, symbol: "music.note", size: 50)
+                        ArtworkImage(url: track.artworkUrl, cornerRadius: 8, symbol: "music.note", size: 48)
                         if isCurrent && isPlaying {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.black.opacity(0.4))
-                                .frame(width: 50, height: 50)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.black.opacity(0.42))
+                                .frame(width: 48, height: 48)
                             PlayingBarsView(isAnimating: true, color: .white, barCount: 3)
                         }
                     }
@@ -634,15 +605,11 @@ struct TrackRow: View {
                 .accessibilityLabel("More options")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, isCurrent ? 8 : 2)
+        .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(isCurrent ? theme.accent.opacity(0.14) : theme.surface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(isCurrent ? theme.accent.opacity(0.4) : theme.hairlineBorder, lineWidth: 0.7)
-                )
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isCurrent ? theme.subtleFill : Color.clear)
         )
     }
 }

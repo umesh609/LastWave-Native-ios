@@ -222,6 +222,36 @@ public extension UIColor {
     }
 }
 
+// MARK: - UI Experience Style
+
+public enum UIExperienceStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case liquidGlass = "liquid_glass"
+    case clashWave = "clash_wave"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .liquidGlass: return "Liquid Glass"
+        case .clashWave: return "Wave Signature"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .liquidGlass: return "Apple Music translucent floating bars"
+        case .clashWave: return "Connected tonal cards & expressive wave controls"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .liquidGlass: return "rectangle.stack"
+        case .clashWave: return "square.stack.3d.up.fill"
+        }
+    }
+}
+
 // MARK: - Theme Controller
 
 @MainActor
@@ -230,6 +260,7 @@ public final class ThemeController {
     private static let modeKey = "lastwave.theme.mode.v1"
     private static let paletteKey = "lastwave.theme.palette.v1"
     private static let backdropKey = "lastwave.theme.backdrop.v1"
+    private static let uiStyleKey = "lastwave.theme.ui_style.v1"
 
     private let defaults: UserDefaults
 
@@ -246,11 +277,17 @@ public final class ThemeController {
         didSet { defaults.set(animatedBackdrop, forKey: Self.backdropKey) }
     }
 
+    /// Active visual shell experience chosen in Onboarding or Settings.
+    public var uiStyle: UIExperienceStyle {
+        didSet { defaults.set(uiStyle.rawValue, forKey: Self.uiStyleKey) }
+    }
+
     public init(defaults: UserDefaults = AppGroupSync.shared.defaults) {
         self.defaults = defaults
         self.mode = ThemeMode(rawValue: defaults.string(forKey: Self.modeKey) ?? "") ?? .dark
         self.palette = LastWavePalette(rawValue: defaults.integer(forKey: Self.paletteKey)) ?? .cobalt
         self.animatedBackdrop = defaults.object(forKey: Self.backdropKey) as? Bool ?? true
+        self.uiStyle = UIExperienceStyle(rawValue: defaults.string(forKey: Self.uiStyleKey) ?? "") ?? .liquidGlass
     }
 
     public var colorScheme: ColorScheme { mode.colorScheme }

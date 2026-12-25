@@ -529,7 +529,7 @@ struct NowPlayingView: View {
                         isActive: specs.isHiRes || specs.isLossless
                     )
                 } else if let quality = playbackState.playingQualityTier {
-                    stageCapsuleLabel(quality.displayName, symbol: "sparkles", isActive: true)
+                    stageCapsuleLabel(quality.displayName, symbol: "waveform", isActive: true)
                 }
 
                 if appModel.playback.hapticsEngine.state.config.enabled {

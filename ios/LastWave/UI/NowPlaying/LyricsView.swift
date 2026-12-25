@@ -51,7 +51,7 @@ struct LyricsView: View {
             if let syncType = lyricsState.current?.syncType {
                 StatusBadge(
                     text: syncType == .wordSynced ? "Word-Synced" : (syncType == .lineSynced ? "Line-Synced" : "Plain"),
-                    symbol: syncType == .wordSynced ? "sparkles" : "lines.measurement.horizontal",
+                    symbol: syncType == .wordSynced ? "waveform" : "lines.measurement.horizontal",
                     tint: theme.accent
                 )
             }
@@ -87,6 +87,7 @@ struct LyricsView: View {
                 Button("Tamil (ta)") { Task { await appModel.translateLyrics(to: "ta") } }
                 Button("Telugu (te)") { Task { await appModel.translateLyrics(to: "te") } }
             } label: {
+                let isTranslated = lyricsState.translationLanguage != nil
                 HStack(spacing: 4) {
                     Image(systemName: "translate")
                         .font(.system(size: 11, weight: .bold))
@@ -95,9 +96,22 @@ struct LyricsView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
+                .foregroundStyle(isTranslated ? theme.accent.contrastingForeground : theme.primaryText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isTranslated ? theme.accent : theme.subtleFill)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(isTranslated ? Color.clear : theme.hairlineBorder, lineWidth: 0.7)
+                )
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .menuStyle(.button)
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: lyricsState.translationLanguage != nil ? theme.accent : nil, prominent: lyricsState.translationLanguage != nil))
+            .buttonStyle(.plain)
             .accessibilityLabel("Translate Lyrics")
 
             if let onToggleExpand {

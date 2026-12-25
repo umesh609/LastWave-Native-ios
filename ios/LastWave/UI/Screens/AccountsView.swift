@@ -353,7 +353,7 @@ struct AccountsView: View {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(LinearGradient(colors: [theme.palette.tertiary, theme.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .fill(theme.accent)
                         .frame(width: 44, height: 44)
                     Image(systemName: "person.2.wave.2.fill")
                         .font(.system(size: 18, weight: .bold))

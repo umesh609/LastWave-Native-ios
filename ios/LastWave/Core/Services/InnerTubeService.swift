@@ -19,6 +19,24 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         let androidSdkVersion: Int?
     }
 
+    private struct PlaylistCard: Sendable {
+        let browseId: String
+        let title: String
+    }
+
+    private struct MoodTile: Sendable {
+        let title: String
+        let browseId: String
+        let params: String?
+    }
+
+    private static let maxHomePlaylistResolutions = 4
+    private static let maxMoodResolutions = 6
+    private static let maxTracksPerSection = 25
+    private static let preferredMoodNames = [
+        "chill", "focus", "workout", "feel good", "party", "sleep", "romance", "commute"
+    ]
+
     private static let musicBaseURL = "https://music.youtube.com/youtubei/v1"
     private static let youtubeBaseURL = "https://www.youtube.com/youtubei/v1"
     private static let fallbackWebKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
@@ -107,6 +125,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
 
     private let http: HTTPClient
     private let keychain: KeychainStore
+    private var visitorData: String?
 
     public init(http: HTTPClient = .shared, keychain: KeychainStore = .shared) {
         self.http = http
@@ -121,17 +140,143 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             "query": trimmed,
             "params": "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
         ]
-        let data = try await post(base: Self.musicBaseURL, endpoint: "search", body: body, profile: Self.webRemixProfile, apiKey: Self.fallbackWebKey)
+        let data = try await post(
+            base: Self.musicBaseURL,
+            endpoint: "search",
+            body: body,
+            profile: Self.webRemixProfile,
+            apiKey: Self.fallbackWebKey,
+            allowAnonymousRetry: true
+        )
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        captureVisitorData(from: root)
         return extractTracksRecursively(from: root)
     }
 
     public func fetchQuickPicks() async throws -> [BrowseSection] {
-        try await fetchBrowseSections(browseId: "FEmusic_home", fallbackTitle: "Quick Picks")
+        // Fetch Home and Explore concurrently. Signed-out `FEmusic_home` currently returns
+        // playlist cards (`browseEndpoint`) with zero direct `watchEndpoint` items, while
+        // `FEmusic_explore` returns directly playable `Trending` and `New music videos` shelves.
+        async let homeFetch = fetchBrowseResult(browseId: "FEmusic_home")
+        async let exploreFetch = fetchBrowseResult(browseId: "FEmusic_explore")
+
+        var sections: [BrowseSection] = []
+        var seenTitles = Set<String>()
+        var firstError: Error?
+
+        func appendUnique(_ incoming: [BrowseSection]) {
+            for section in incoming where !section.items.isEmpty {
+                let key = section.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if seenTitles.insert(key).inserted {
+                    sections.append(section)
+                }
+            }
+        }
+
+        var homeRoot: [String: Any]?
+        switch await homeFetch {
+        case .success(let data):
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                captureVisitorData(from: root)
+                homeRoot = root
+                var directHome: [BrowseSection] = []
+                collectShelves(in: root, out: &directHome)
+                appendUnique(directHome)
+            }
+        case .failure(let error):
+            if isCancellation(error) { throw error }
+            firstError = error
+        }
+
+        var exploreRoot: [String: Any]?
+        switch await exploreFetch {
+        case .success(let data):
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                captureVisitorData(from: root)
+                exploreRoot = root
+                var exploreShelves: [BrowseSection] = []
+                collectShelves(in: root, out: &exploreShelves)
+                appendUnique(exploreShelves)
+            }
+        case .failure(let error):
+            if isCancellation(error) { throw error }
+            if firstError == nil { firstError = error }
+        }
+
+        if let homeRoot {
+            let cards = extractPlaylistCards(from: homeRoot)
+            if sections.count < 3, !cards.isEmpty {
+                let resolved = await resolvePlaylistSections(
+                    Array(cards.prefix(Self.maxHomePlaylistResolutions)),
+                    idPrefix: "home-pl"
+                )
+                appendUnique(resolved)
+            }
+        }
+
+        if sections.isEmpty {
+            switch await fetchBrowseResult(browseId: "FEmusic_charts") {
+            case .success(let data):
+                if let chartsRoot = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    captureVisitorData(from: chartsRoot)
+                    var chartShelves: [BrowseSection] = []
+                    collectShelves(in: chartsRoot, out: &chartShelves)
+                    appendUnique(chartShelves)
+                }
+            case .failure(let error):
+                if isCancellation(error) { throw error }
+                if firstError == nil { firstError = error }
+            }
+        }
+
+        if sections.isEmpty, let exploreRoot {
+            let fallbackCards = extractPlaylistCards(from: exploreRoot)
+            if !fallbackCards.isEmpty {
+                let resolved = await resolvePlaylistSections(
+                    Array(fallbackCards.prefix(Self.maxHomePlaylistResolutions)),
+                    idPrefix: "explore-pl"
+                )
+                appendUnique(resolved)
+            }
+        }
+
+        if sections.isEmpty, let firstError {
+            throw firstError
+        }
+        return sections
     }
 
     public func fetchMoodRadios() async throws -> [BrowseSection] {
-        try await fetchBrowseSections(browseId: "FEmusic_moods_and_genres", fallbackTitle: "Mood Radios")
+        let root = try await fetchBrowseRoot(browseId: "FEmusic_moods_and_genres", allowAnonymousRetry: true)
+
+        var directShelves: [BrowseSection] = []
+        collectShelves(in: root, out: &directShelves)
+        if !directShelves.isEmpty {
+            return directShelves
+        }
+
+        // Live `FEmusic_moods_and_genres` returns `gridRenderer` tiles backed by
+        // `musicNavigationButtonRenderer` (`browseId` + `params`), not track shelves.
+        let tiles = selectFeaturedMoods(extractMoodTiles(from: root), limit: Self.maxMoodResolutions)
+        guard !tiles.isEmpty else { return [] }
+
+        return await withTaskGroup(of: BrowseSection?.self) { group in
+            for (index, tile) in tiles.enumerated() {
+                group.addTask {
+                    await self.resolveMoodSection(tile: tile, orderIndex: index)
+                }
+            }
+            var collected: [BrowseSection] = []
+            for await section in group {
+                if let section, !section.items.isEmpty {
+                    collected.append(section)
+                }
+            }
+            let rank = Dictionary(uniqueKeysWithValues: tiles.enumerated().map { ($1.title.lowercased(), $0) })
+            return collected.sorted {
+                (rank[$0.title.lowercased()] ?? Int.max) < (rank[$1.title.lowercased()] ?? Int.max)
+            }
+        }
     }
 
     public func resolveStream(videoId: String) async throws -> ResolvedAudioStream {
@@ -147,6 +292,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
                     return stream
                 }
             } catch {
+                if isCancellation(error) { throw error }
                 lastError = error
                 // Prefer a concrete playability/format reason over a transport error from a later profile.
                 if informativeError == nil, case LastWaveError.notFound = error {
@@ -161,23 +307,122 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
 
     // MARK: - Helpers
 
-    private func fetchBrowseSections(browseId: String, fallbackTitle: String) async throws -> [BrowseSection] {
-        let body: [String: Any] = [
+    private func fetchBrowseResult(browseId: String, params: String? = nil) async -> Result<Data, Error> {
+        var body: [String: Any] = [
             "context": makeContext(for: Self.webRemixProfile),
             "browseId": browseId
         ]
-        let data = try await post(base: Self.musicBaseURL, endpoint: "browse", body: body, profile: Self.webRemixProfile, apiKey: Self.fallbackWebKey)
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        do {
+            let data = try await post(
+                base: Self.musicBaseURL,
+                endpoint: "browse",
+                body: body,
+                profile: Self.webRemixProfile,
+                apiKey: Self.fallbackWebKey,
+                allowAnonymousRetry: true
+            )
+            return .success(data)
+        } catch {
+            return .failure(error)
+        }
+    }
 
-        var sections: [BrowseSection] = []
-        collectShelves(in: root, out: &sections)
-        if sections.isEmpty {
-            let tracks = extractTracksRecursively(from: root)
-            if !tracks.isEmpty {
-                sections.append(BrowseSection(id: browseId, title: fallbackTitle, items: tracks))
+    private func fetchBrowseRoot(
+        browseId: String,
+        params: String? = nil,
+        allowAnonymousRetry: Bool
+    ) async throws -> [String: Any] {
+        var body: [String: Any] = [
+            "context": makeContext(for: Self.webRemixProfile),
+            "browseId": browseId
+        ]
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        let data = try await post(
+            base: Self.musicBaseURL,
+            endpoint: "browse",
+            body: body,
+            profile: Self.webRemixProfile,
+            apiKey: Self.fallbackWebKey,
+            allowAnonymousRetry: allowAnonymousRetry
+        )
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw LastWaveError.decodingFailure("InnerTube browse returned unreadable data.")
+        }
+        captureVisitorData(from: root)
+        return root
+    }
+
+    private func resolvePlaylistSections(_ cards: [PlaylistCard], idPrefix: String) async -> [BrowseSection] {
+        await withTaskGroup(of: BrowseSection?.self) { group in
+            for (index, card) in cards.enumerated() {
+                group.addTask {
+                    await self.resolvePlaylistSection(card: card, idPrefix: idPrefix, orderIndex: index)
+                }
+            }
+            var sections: [BrowseSection] = []
+            for await section in group {
+                if let section, !section.items.isEmpty {
+                    sections.append(section)
+                }
+            }
+            let rank = Dictionary(uniqueKeysWithValues: cards.enumerated().map { ($1.browseId, $0) })
+            return sections.sorted { lhs, rhs in
+                let lId = lhs.id.replacingOccurrences(of: "\(idPrefix)-", with: "")
+                let rId = rhs.id.replacingOccurrences(of: "\(idPrefix)-", with: "")
+                return (rank[lId] ?? Int.max) < (rank[rId] ?? Int.max)
             }
         }
-        return sections
+    }
+
+    private func resolvePlaylistSection(card: PlaylistCard, idPrefix: String, orderIndex: Int) async -> BrowseSection? {
+        let browseId = card.browseId.hasPrefix("VL") ? card.browseId : "VL\(card.browseId)"
+        guard let root = try? await fetchBrowseRoot(browseId: browseId, allowAnonymousRetry: true) else {
+            return nil
+        }
+        let tracks = Array(extractTracksRecursively(from: root).prefix(Self.maxTracksPerSection))
+        guard !tracks.isEmpty else { return nil }
+        return BrowseSection(
+            id: "\(idPrefix)-\(card.browseId)",
+            title: card.title.isEmpty ? "Mix \(orderIndex + 1)" : card.title,
+            items: tracks
+        )
+    }
+
+    private func resolveMoodSection(tile: MoodTile, orderIndex: Int) async -> BrowseSection? {
+        guard let categoryRoot = try? await fetchBrowseRoot(
+            browseId: tile.browseId,
+            params: tile.params,
+            allowAnonymousRetry: true
+        ) else {
+            return nil
+        }
+        let directTracks = Array(extractTracksRecursively(from: categoryRoot).prefix(Self.maxTracksPerSection))
+        if !directTracks.isEmpty {
+            return BrowseSection(
+                id: "mood-\(tile.params ?? "\(orderIndex)")",
+                title: tile.title,
+                items: directTracks
+            )
+        }
+        guard let firstCard = extractPlaylistCards(from: categoryRoot).first else {
+            return nil
+        }
+        let browseId = firstCard.browseId.hasPrefix("VL") ? firstCard.browseId : "VL\(firstCard.browseId)"
+        guard let playlistRoot = try? await fetchBrowseRoot(browseId: browseId, allowAnonymousRetry: true) else {
+            return nil
+        }
+        let tracks = Array(extractTracksRecursively(from: playlistRoot).prefix(Self.maxTracksPerSection))
+        guard !tracks.isEmpty else { return nil }
+        return BrowseSection(
+            id: "mood-\(tile.params ?? "\(orderIndex)")",
+            title: tile.title,
+            items: tracks
+        )
     }
 
     private func resolveWithProfile(videoId: String, profile: ClientProfile) async throws -> ResolvedAudioStream? {
@@ -273,7 +518,15 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         return score
     }
 
-    private func post(base: String, endpoint: String, body: [String: Any], profile: ClientProfile, apiKey: String) async throws -> Data {
+    private func post(
+        base: String,
+        endpoint: String,
+        body: [String: Any],
+        profile: ClientProfile,
+        apiKey: String,
+        includeAuth: Bool = true,
+        allowAnonymousRetry: Bool = false
+    ) async throws -> Data {
         guard let url = URL(string: "\(base)/\(endpoint)?key=\(apiKey)&prettyPrint=false") else {
             throw LastWaveError.invalidURL(endpoint)
         }
@@ -288,16 +541,35 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             "X-YouTube-Client-Version": profile.version,
             "Accept-Language": "en-US,en;q=0.9"
         ]
-        if let cookie = await keychain.string(forKey: CredentialKeys.youtubeCookie),
+        if let visitorData, !visitorData.isEmpty {
+            headers["X-Goog-Visitor-Id"] = visitorData
+        }
+        var sentAuth = false
+        if includeAuth,
+           let cookie = await keychain.string(forKey: CredentialKeys.youtubeCookie),
+           !cookie.isEmpty,
            let sapisid = await keychain.string(forKey: CredentialKeys.youtubeSapisid),
+           !sapisid.isEmpty,
            profile.name == "WEB_REMIX" {
             headers["Cookie"] = cookie
             headers["Authorization"] = CryptoHelpers.sapisidHashHeader(sapisid: sapisid)
             headers["X-Goog-AuthUser"] = (await keychain.string(forKey: CredentialKeys.youtubeAuthUser)) ?? "0"
+            sentAuth = true
         }
         let encoded = try JSONSerialization.data(withJSONObject: body)
         let resp = try await http.send(url: url, method: "POST", headers: headers, body: encoded)
         guard resp.isSuccess else {
+            if sentAuth, allowAnonymousRetry, (resp.statusCode == 401 || resp.statusCode == 403) {
+                return try await post(
+                    base: base,
+                    endpoint: endpoint,
+                    body: body,
+                    profile: profile,
+                    apiKey: apiKey,
+                    includeAuth: false,
+                    allowAnonymousRetry: false
+                )
+            }
             throw LastWaveError.httpError(statusCode: resp.statusCode, message: "InnerTube \(endpoint) HTTP \(resp.statusCode)")
         }
         return resp.data
@@ -310,6 +582,9 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             "hl": "en",
             "gl": "US"
         ]
+        if let visitorData, !visitorData.isEmpty {
+            client["visitorData"] = visitorData
+        }
         for (k, v) in profile.extraClientFields {
             client[k] = v
         }
@@ -317,6 +592,21 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             client["androidSdkVersion"] = sdk
         }
         return ["client": client]
+    }
+
+    private func captureVisitorData(from root: [String: Any]) {
+        guard visitorData == nil,
+              let ctx = root["responseContext"] as? [String: Any],
+              let value = ctx["visitorData"] as? String,
+              !value.isEmpty else { return }
+        visitorData = value
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case LastWaveError.cancelled = error { return true }
+        if (error as? URLError)?.code == .cancelled { return true }
+        return false
     }
 
     private func collectShelves(in node: Any, out: inout [BrowseSection]) {
@@ -337,10 +627,85 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
                     out.append(BrowseSection(id: "\(title)-\(out.count)", title: title, items: items))
                 }
             }
+            if let shelf = dict["musicPlaylistShelfRenderer"] as? [String: Any] {
+                let title = textRuns(shelf["title"]) ?? "Playlist"
+                let items = extractTracksRecursively(from: shelf["contents"] ?? [])
+                if !items.isEmpty {
+                    out.append(BrowseSection(id: "\(title)-\(out.count)", title: title, items: items))
+                }
+            }
             for child in dict.values { collectShelves(in: child, out: &out) }
         } else if let arr = node as? [Any] {
             for el in arr { collectShelves(in: el, out: &out) }
         }
+    }
+
+    private func extractPlaylistCards(from node: Any) -> [PlaylistCard] {
+        var cards: [PlaylistCard] = []
+        var seen = Set<String>()
+        func walk(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                if let card = dict["musicTwoRowItemRenderer"] as? [String: Any],
+                   let nav = card["navigationEndpoint"] as? [String: Any],
+                   let browse = nav["browseEndpoint"] as? [String: Any],
+                   let browseId = browse["browseId"] as? String,
+                   (browseId.hasPrefix("VL") || browseId.hasPrefix("PL")),
+                   seen.insert(browseId).inserted {
+                    let title = textRuns(card["title"]) ?? ""
+                    cards.append(PlaylistCard(browseId: browseId, title: title))
+                }
+                for child in dict.values { walk(child) }
+            } else if let arr = value as? [Any] {
+                for el in arr { walk(el) }
+            }
+        }
+        walk(node)
+        return cards
+    }
+
+    private func extractMoodTiles(from node: Any) -> [MoodTile] {
+        var tiles: [MoodTile] = []
+        var seen = Set<String>()
+        func walk(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                if let btn = dict["musicNavigationButtonRenderer"] as? [String: Any],
+                   let title = textRuns(btn["buttonText"]),
+                   let cmd = btn["clickCommand"] as? [String: Any],
+                   let browse = cmd["browseEndpoint"] as? [String: Any],
+                   let browseId = browse["browseId"] as? String,
+                   !browseId.isEmpty {
+                    let params = browse["params"] as? String
+                    let key = "\(browseId)|\(params ?? title)"
+                    if seen.insert(key).inserted {
+                        tiles.append(MoodTile(title: title, browseId: browseId, params: params))
+                    }
+                }
+                for child in dict.values { walk(child) }
+            } else if let arr = value as? [Any] {
+                for el in arr { walk(el) }
+            }
+        }
+        walk(node)
+        return tiles
+    }
+
+    private func selectFeaturedMoods(_ tiles: [MoodTile], limit: Int) -> [MoodTile] {
+        guard tiles.count > limit else { return tiles }
+        var picked: [MoodTile] = []
+        var usedTitles = Set<String>()
+        for target in Self.preferredMoodNames {
+            if picked.count >= limit { break }
+            if let match = tiles.first(where: { $0.title.lowercased() == target }) {
+                picked.append(match)
+                usedTitles.insert(match.title.lowercased())
+            }
+        }
+        for tile in tiles where picked.count < limit {
+            if usedTitles.insert(tile.title.lowercased()).inserted {
+                picked.append(tile)
+            }
+        }
+        return picked
     }
 
     private func extractTracksRecursively(from node: Any) -> [PlayableTrack] {
@@ -387,10 +752,14 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
     }
 
     private func parseTwoRowTrack(_ card: [String: Any]) -> PlayableTrack? {
-        guard let nav = card["navigationEndpoint"] as? [String: Any],
-              let watch = nav["watchEndpoint"] as? [String: Any],
-              let vid = watch["videoId"] as? String,
-              !vid.isEmpty else { return nil }
+        let nav = card["navigationEndpoint"] as? [String: Any]
+        let directVid = (nav?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        let overlay = (card["thumbnailOverlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any]
+        let playButton = (overlay?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any]
+        let overlayVid = ((playButton?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        guard let vid = (directVid?.isEmpty == false ? directVid : nil) ?? (overlayVid?.isEmpty == false ? overlayVid : nil) else {
+            return nil
+        }
         let title = textRuns(card["title"]) ?? "Unknown"
         let subtitle = textRuns(card["subtitle"]) ?? ""
         let parts = splitMetadata(subtitle)

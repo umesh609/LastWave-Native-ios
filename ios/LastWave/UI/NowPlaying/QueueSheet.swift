@@ -101,7 +101,7 @@ struct QueueSheet: View {
                                         appModel.showToast("Upcoming queue cleared")
                                     }
                                     .font(.system(.caption, weight: .bold))
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(theme.secondaryText)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                                     .pressScaleFeedback(scale: 0.94)

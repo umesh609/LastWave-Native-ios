@@ -227,12 +227,11 @@ struct ChoiceChip: View {
         .background {
             if isSelected {
                 Capsule(style: .continuous)
-                    .fill(LinearGradient(colors: [activeTint, activeTint.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(Capsule(style: .continuous).strokeBorder(activeTint.contrastingForeground.opacity(0.18), lineWidth: 0.6))
+                    .fill(activeTint)
             } else {
                 Capsule(style: .continuous)
                     .fill(theme.subtleFill)
-                    .overlay(Capsule(style: .continuous).strokeBorder(theme.hairlineBorder, lineWidth: 0.7))
+                    .overlay(Capsule(style: .continuous).strokeBorder(theme.hairlineBorder, lineWidth: 0.5))
             }
         }
         .frame(minHeight: 40)
@@ -286,64 +285,85 @@ struct EmptyStateCard: View {
     @Environment(ThemeController.self) private var theme
 
     var body: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 64, height: 64)
-                Image(systemName: symbol)
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(theme.accent.contrastingForeground)
-            }
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 32, weight: .regular))
+                .foregroundStyle(theme.secondaryText.opacity(0.85))
+                .padding(.bottom, 2)
             Text(title)
-                .font(.system(.headline, weight: .bold))
+                .font(.system(.headline, weight: .semibold))
                 .foregroundStyle(theme.primaryText)
             Text(message)
-                .font(.system(.footnote))
+                .font(.system(.subheadline))
                 .foregroundStyle(theme.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .buttonStyle(SurfaceCapsuleButtonStyle(prominent: true))
-                    .padding(.top, 4)
+                    .font(.system(.subheadline, weight: .semibold))
+                    .foregroundStyle(theme.accentOnSurface)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(Capsule(style: .continuous).fill(theme.subtleFill))
+                    .padding(.top, 6)
+                    .pressScaleFeedback(scale: 0.96)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(24)
-        .cardSurface(cornerRadius: 28)
+        .padding(.vertical, 32)
+        .padding(.horizontal, 20)
     }
 }
 
 struct ErrorBanner: View {
     let message: String
+    var title: String? = nil
+    var systemImage: String = "exclamationmark.circle"
     var retryTitle: String? = nil
     var onRetry: (() -> Void)? = nil
 
     @Environment(ThemeController.self) private var theme
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(message)
-                    .font(.system(.footnote, weight: .medium))
-                    .foregroundStyle(theme.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let retryTitle, let onRetry {
-                    Button(retryTitle, action: onRetry)
-                        .font(.system(.footnote, weight: .bold))
-                        .foregroundStyle(theme.accent)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(theme.secondaryText)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                if let title, !title.isEmpty {
+                    Text(title)
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundStyle(theme.primaryText)
                 }
+                Text(message)
+                    .font(.system(.footnote))
+                    .foregroundStyle(title == nil ? theme.primaryText : theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 6)
+            if let retryTitle, let onRetry {
+                Button(retryTitle, action: onRetry)
+                    .font(.system(.footnote, weight: .semibold))
+                    .foregroundStyle(theme.primaryText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Capsule(style: .continuous).fill(theme.subtleFill))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .pressScaleFeedback(scale: 0.94)
+            }
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.orange.opacity(0.12))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.8))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(theme.hairlineBorder, lineWidth: 0.5)
+                )
         )
     }
 }
@@ -385,6 +405,7 @@ struct LoadingShimmerCard: View {
 
 struct ToastOverlay: View {
     let message: String
+    var systemImage: String = "checkmark.circle.fill"
     var onTap: () -> Void = {}
 
     @Environment(ThemeController.self) private var theme
@@ -392,16 +413,22 @@ struct ToastOverlay: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .foregroundStyle(theme.accentOnSurface)
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.secondaryText)
                 Text(message)
-                    .font(.system(.footnote, weight: .semibold))
+                    .font(.system(.footnote, weight: .medium))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(2)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .cardSurface(cornerRadius: 22, tint: theme.accent, intensity: 0.8, elevation: 1.2)
+            .padding(.vertical, 10)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(theme.surfaceElevated)
+                    .overlay(Capsule(style: .continuous).strokeBorder(theme.hairlineBorder, lineWidth: 0.5))
+                    .shadow(color: .black.opacity(theme.isDark ? 0.32 : 0.10), radius: 10, x: 0, y: 4)
+            )
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Dismiss notification: \(message)")
