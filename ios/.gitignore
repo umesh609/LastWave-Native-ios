@@ -1,0 +1,7 @@
+build/
+*.xcodeproj
+xcuserdata/
+LastWave/Info.plist
+LastWave/LastWave.entitlements
+LastWaveWidgets/Info.plist
+LastWaveWidgets/LastWaveWidgets.entitlements

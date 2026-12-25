@@ -1,0 +1,169 @@
+name: Build iOS Unsigned IPA
+
+on:
+  push:
+    branches: [main, master, ios-swift6, 'feat/**', 'feature/**']
+    paths:
+      - "ios/**"
+      - "IOS_INTERFACES.md"
+      - ".github/workflows/build-ios-ipa.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub-hosted macOS runner label"
+        required: false
+        default: "macos-26-intel"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-latest
+          - macos-26
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-ipa:
+    name: Build Unsigned IPA (iOS 18+ / Swift 6)
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Verify pure Swift 6 sources
+        run: |
+          BAD_FILES=$(find ios -type f \( -name '*.dart' -o -name '*.m' -o -name '*.mm' -o -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name 'Podfile' -o -name 'Podfile.lock' \))
+          if [ -n "$BAD_FILES" ]; then
+            echo "Disallowed non-Swift files found:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+
+      - name: Select Xcode 26
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -z "$XCODE_APP" ] && [ -d /Applications/Xcode.app ] \
+            && /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -version 2>/dev/null | grep -q "Xcode 26"; then
+            XCODE_APP=/Applications/Xcode.app
+          fi
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode 26 installation found. Available Xcode apps:"
+            ls -d /Applications/Xcode*.app 2>/dev/null || true
+            exit 1
+          fi
+          echo "Using $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          swift --version
+          xcrun -sdk iphoneos swiftc --version
+
+      - name: Ensure Metal Toolchain is installed
+        run: |
+          if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk iphoneos metal --version || true
+
+      - name: Install XcodeGen
+        timeout-minutes: 6
+        run: |
+          # Download the official release directly instead of `brew install` (no auto-update, no formula tap).
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-dist"
+          sudo bash "$RUNNER_TEMP/xcodegen-dist/xcodegen/install.sh" /usr/local
+          xcodegen --version
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate --spec project.yml
+
+      - name: Lint generated plists and entitlements
+        run: |
+          plutil -lint ios/LastWave/Info.plist
+          plutil -lint ios/LastWave/LastWave.entitlements
+          plutil -lint ios/LastWaveWidgets/Info.plist
+          plutil -lint ios/LastWaveWidgets/LastWaveWidgets.entitlements
+
+      - name: Build unsigned Release app bundle
+        working-directory: ios
+        run: |
+          mkdir -p build
+          set -o pipefail
+          xcodebuild build \
+            -project LastWave.xcodeproj \
+            -scheme LastWave \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            SWIFT_VERSION=6.0 \
+            SWIFT_STRICT_CONCURRENCY=complete \
+            2>&1 | tee build/xcodebuild.log
+
+      - name: Print compiler errors summary
+        if: failure()
+        working-directory: ios
+        run: |
+          echo "=== Compiler / Build Errors ==="
+          if [ -f build/xcodebuild.log ]; then
+            grep -E "(error:|fatal error:|BUILD FAILED|xcodebuild: error)" build/xcodebuild.log | head -n 120 || tail -n 120 build/xcodebuild.log
+            {
+              echo "### iOS Build Errors"
+              echo '```text'
+              grep -E "(error:|fatal error:|BUILD FAILED|xcodebuild: error)" build/xcodebuild.log | head -n 120 || tail -n 120 build/xcodebuild.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build/xcodebuild.log was not created."
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-iOS-build-log
+          path: ios/build/xcodebuild.log
+          if-no-files-found: warn
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/LastWave.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Missing app bundle at $APP_PATH"
+            exit 1
+          fi
+          rm -rf build/ipa Payload LastWave-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/LastWave.app
+          zip -qry LastWave-unsigned.ipa Payload
+          unzip -l LastWave-unsigned.ipa | grep "Payload/LastWave.app/Info.plist"
+          ls -lh LastWave-unsigned.ipa
+
+      - name: Upload LastWave-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-unsigned-ipa
+          path: ios/LastWave-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

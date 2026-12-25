@@ -1,0 +1,484 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Screen Scaffold
+
+/// Standard scrollable screen with consistent safe-area padding and section rhythm.
+struct ScreenScaffold<Content: View>: View {
+    var title: String? = nil
+    var subtitle: String? = nil
+    var showsBackdrop: Bool = false
+    @ViewBuilder var content: () -> Content
+
+    @Environment(ThemeController.self) private var theme
+    @Environment(LayoutPreferences.self) private var layout
+    @Environment(\.lastWaveBottomClearance) private var bottomClearance
+
+    var body: some View {
+        let metrics = layout.metrics
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
+                if title != nil || subtitle != nil {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let title {
+                            Text(title)
+                                .font(.system(.largeTitle, weight: .bold))
+                                .foregroundStyle(theme.primaryText)
+                        }
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(.subheadline))
+                                .foregroundStyle(theme.secondaryText)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                content()
+            }
+            .padding(.horizontal, metrics.screenPadding)
+            .padding(.top, 8)
+            .padding(.bottom, bottomClearance + 12)
+            .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .background {
+            if showsBackdrop {
+                AppBackdrop()
+            }
+        }
+    }
+}
+
+// MARK: - Section Header
+
+struct SectionHeader: View {
+    let title: String
+    var subtitle: String? = nil
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(.title3, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(.caption))
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+            Spacer(minLength: 12)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.system(.footnote, weight: .semibold))
+                    .foregroundStyle(theme.accentOnBackground)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .pressScaleFeedback(scale: 0.94)
+            }
+        }
+    }
+}
+
+// MARK: - Text Fields & Search
+
+struct SearchInputField: View {
+    let placeholder: String
+    @Binding var text: String
+    var submitLabel: SubmitLabel = .search
+    var onSubmit: (() -> Void)? = nil
+
+    @Environment(ThemeController.self) private var theme
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isFocused ? theme.accentOnSurface : theme.secondaryText)
+            TextField(placeholder, text: $text)
+                .font(.system(.body))
+                .foregroundStyle(theme.primaryText)
+                .focused($isFocused)
+                .submitLabel(submitLabel)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit { onSubmit?() }
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(theme.secondaryText)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .pressScaleFeedback(scale: 0.90)
+                .accessibilityLabel("Clear text")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .cardSurface(cornerRadius: 22, tint: theme.accent, intensity: 0.6, elevation: 0.5)
+    }
+}
+
+struct InputField: View {
+    let title: String
+    var placeholder: String = ""
+    var isSecure: Bool = false
+    var keyboard: UIKeyboardType = .default
+    @Binding var text: String
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(.caption, weight: .semibold))
+                .foregroundStyle(theme.secondaryText)
+            Group {
+                if isSecure {
+                    SecureField(placeholder, text: $text)
+                } else {
+                    TextField(placeholder, text: $text)
+                }
+            }
+            .font(.system(.subheadline))
+            .foregroundStyle(theme.primaryText)
+            .keyboardType(keyboard)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(theme.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(theme.hairline, lineWidth: 0.7)
+            )
+        }
+    }
+}
+
+struct TextEditorField: View {
+    let title: String
+    @Binding var text: String
+    var minHeight: CGFloat = 96
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(.caption, weight: .semibold))
+                .foregroundStyle(theme.secondaryText)
+            TextEditor(text: $text)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(theme.primaryText)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: minHeight)
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(theme.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(theme.hairline, lineWidth: 0.7)
+                )
+        }
+    }
+}
+
+// MARK: - Chips & Badges
+
+struct ChoiceChip: View {
+    let title: String
+    var systemImage: String? = nil
+    var isSelected: Bool = false
+    var tint: Color? = nil
+    var action: (() -> Void)? = nil
+
+    @Environment(ThemeController.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let activeTint = tint ?? theme.accent
+        let label = HStack(spacing: 5) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            Text(title)
+                .font(.system(.caption, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(isSelected ? activeTint.contrastingForeground : theme.primaryText)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background {
+            if isSelected {
+                Capsule(style: .continuous)
+                    .fill(LinearGradient(colors: [activeTint, activeTint.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(Capsule(style: .continuous).strokeBorder(activeTint.contrastingForeground.opacity(0.18), lineWidth: 0.6))
+            } else {
+                Capsule(style: .continuous)
+                    .fill(theme.subtleFill)
+                    .overlay(Capsule(style: .continuous).strokeBorder(theme.hairlineBorder, lineWidth: 0.7))
+            }
+        }
+        .frame(minHeight: 40)
+        .contentShape(Capsule(style: .continuous))
+        .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: isSelected)
+
+        if let action {
+            Button(action: action) { label }
+                .pressScaleFeedback(scale: 0.95)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+        } else {
+            label
+        }
+    }
+}
+
+struct StatusBadge: View {
+    let text: String
+    var symbol: String = "checkmark.seal.fill"
+    var tint: Color? = nil
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        let rawColor = tint ?? theme.accent
+        let readableColor = rawColor.contrastRatio(against: theme.surface) >= 3.2 ? rawColor : theme.accentOnSurface
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+            Text(text)
+                .font(.system(size: 10, weight: .bold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(readableColor)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Capsule(style: .continuous).fill(rawColor.opacity(theme.isDark ? 0.18 : 0.14)))
+        .overlay(Capsule(style: .continuous).strokeBorder(readableColor.opacity(0.34), lineWidth: 0.6))
+    }
+}
+
+// MARK: - Empty / Error / Loading States
+
+struct EmptyStateCard: View {
+    let symbol: String
+    let title: String
+    let message: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 64, height: 64)
+                Image(systemName: symbol)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(theme.accent.contrastingForeground)
+            }
+            Text(title)
+                .font(.system(.headline, weight: .bold))
+                .foregroundStyle(theme.primaryText)
+            Text(message)
+                .font(.system(.footnote))
+                .foregroundStyle(theme.secondaryText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(SurfaceCapsuleButtonStyle(prominent: true))
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(24)
+        .cardSurface(cornerRadius: 28)
+    }
+}
+
+struct ErrorBanner: View {
+    let message: String
+    var retryTitle: String? = nil
+    var onRetry: (() -> Void)? = nil
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message)
+                    .font(.system(.footnote, weight: .medium))
+                    .foregroundStyle(theme.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let retryTitle, let onRetry {
+                    Button(retryTitle, action: onRetry)
+                        .font(.system(.footnote, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.orange.opacity(0.12))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.8))
+        )
+    }
+}
+
+struct LoadingShimmerCard: View {
+    var height: CGFloat = 150
+    @Environment(ThemeController.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase: CGFloat = -1
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .fill(theme.surfaceElevated)
+            .frame(height: height)
+            .overlay {
+                if !reduceMotion {
+                    GeometryReader { proxy in
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.22), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: proxy.size.width * 0.55)
+                        .offset(x: phase * proxy.size.width * 1.5)
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                    phase = 1
+                }
+            }
+    }
+}
+
+// MARK: - Toast
+
+struct ToastOverlay: View {
+    let message: String
+    var onTap: () -> Void = {}
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(theme.accentOnSurface)
+                Text(message)
+                    .font(.system(.footnote, weight: .semibold))
+                    .foregroundStyle(theme.primaryText)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .cardSurface(cornerRadius: 22, tint: theme.accent, intensity: 0.8, elevation: 1.2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss notification: \(message)")
+    }
+}
+
+// MARK: - Toggle Row
+
+struct ToggleRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var systemImage: String? = nil
+    var tint: Color? = nil
+    @Binding var isOn: Bool
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        let rawTint = tint ?? theme.accent
+        let iconFg = rawTint.contrastRatio(against: theme.surface) >= 3.2 ? rawTint : theme.accentOnSurface
+        HStack(spacing: 12) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(iconFg)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(rawTint.opacity(0.16)))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(.subheadline, weight: .semibold))
+                    .foregroundStyle(theme.primaryText)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(.caption))
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .tint(tint ?? theme.accent)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Sheet Chrome
+
+struct SheetHeader: View {
+    let title: String
+    var subtitle: String? = nil
+    var onDismiss: () -> Void
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(.title3, weight: .bold))
+                    .foregroundStyle(theme.primaryText)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(.caption))
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+            Spacer()
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+            }
+            .buttonStyle(SurfaceIconButtonStyle(size: 40))
+            .accessibilityLabel("Close")
+        }
+    }
+}

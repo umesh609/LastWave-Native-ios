@@ -1,0 +1,723 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+@MainActor
+private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        #if canImport(UIKit)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+            return keyWindow
+        }
+        if let anyWindow = scenes.flatMap(\.windows).first {
+            return anyWindow
+        }
+        if let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first {
+            return ASPresentationAnchor(windowScene: active)
+        }
+        return UIWindow()
+        #else
+        return ASPresentationAnchor()
+        #endif
+    }
+}
+
+/// Keeps the active `ASWebAuthenticationSession` and its presentation provider alive while the
+/// system auth sheet is on screen. Retained references are released on `clear()` once the
+/// callback URL or an error arrives.
+private final class WebAuthSessionHolder: @unchecked Sendable {
+    static let shared = WebAuthSessionHolder()
+
+    private let lock = NSLock()
+    private var activeSession: ASWebAuthenticationSession?
+    private var presentationProvider: WebAuthPresentationProvider?
+
+    func retain(_ session: ASWebAuthenticationSession, provider: WebAuthPresentationProvider) {
+        lock.lock()
+        activeSession = session
+        presentationProvider = provider
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        activeSession = nil
+        presentationProvider = nil
+        lock.unlock()
+    }
+}
+
+public actor SpotifyAuthService: SpotifyAuthProtocol {
+    public static let shared = SpotifyAuthService()
+
+    public static let callbackScheme = "lastwave"
+    public static let redirectURI = "lastwave://callback"
+    private static let authorizeURL = "https://accounts.spotify.com/authorize"
+    private static let tokenURL = "https://accounts.spotify.com/api/token"
+    private static let apiBase = "https://api.spotify.com/v1"
+    private static let clientTokenURL = "https://clienttoken.spotify.com/v1/clienttoken"
+    private static let serverTimeURL = "https://open.spotify.com/api/server-time"
+    private static let sessionTokenURL = "https://open.spotify.com/api/token"
+    private static let secretsDictURL = "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/refs/heads/main/secrets/secretDict.json"
+    private static let spotifyAppVersion = "1.2.62.476.g2ad6e7f3"
+    private static let spotifyWebClientID = "d8a5ed958d274c2e8ee717e6a4b0971d"
+    private static let webUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    private static let macUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    private static let scopes = "user-library-read playlist-read-private playlist-read-collaborative user-read-private"
+
+    private static let keyWebToken = "spotify.web_access_token"
+    private static let keyWebExpires = "spotify.web_expires_at"
+    private static let keyClientToken = "spotify.client_token"
+    private static let keyClientTokenExpires = "spotify.client_token_expires"
+    private static let keyDeviceId = "spotify.device_id"
+
+    private let http: HTTPClient
+    private let keychain: KeychainStore
+    private var clientId: String
+
+    public init(http: HTTPClient = .shared, keychain: KeychainStore = .shared, clientId: String = "") {
+        self.http = http
+        self.keychain = keychain
+        self.clientId = clientId.isEmpty
+            ? (AppGroupSync.shared.defaults.string(forKey: "spotify.client_id") ?? "")
+            : clientId
+    }
+
+    public func setClientId(_ id: String) {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.clientId = trimmed
+        AppGroupSync.shared.defaults.set(trimmed, forKey: "spotify.client_id")
+    }
+
+    public func signInWithPKCE() async throws -> AuthAccount {
+        guard !clientId.isEmpty else {
+            throw LastWaveError.unauthorized("Configure your Spotify Client ID before signing in (Redirect URI: \(Self.redirectURI)).")
+        }
+
+        let verifier = CryptoHelpers.generateCodeVerifier()
+        let challenge = CryptoHelpers.sha256Base64URL(verifier)
+        let state = String(CryptoHelpers.generateCodeVerifier(byteCount: 18))
+
+        var comps = URLComponents(string: Self.authorizeURL)!
+        comps.queryItems = [
+            URLQueryItem(name: "client_id", value: clientId),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "scope", value: Self.scopes)
+        ]
+        guard let authURL = comps.url else {
+            throw LastWaveError.invalidURL(Self.authorizeURL)
+        }
+
+        let callbackURL = try await authenticateWithSpotify(url: authURL)
+
+        guard let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems else {
+            throw LastWaveError.unauthorized("Malformed Spotify callback URL.")
+        }
+        if let err = items.first(where: { $0.name == "error" })?.value {
+            throw LastWaveError.unauthorized("Spotify denied login: \(err)")
+        }
+        guard items.first(where: { $0.name == "state" })?.value == state,
+              let code = items.first(where: { $0.name == "code" })?.value else {
+            throw LastWaveError.unauthorized("Invalid Spotify OAuth state or missing code.")
+        }
+
+        try await exchangeToken(params: [
+            "client_id": clientId,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": Self.redirectURI,
+            "code_verifier": verifier
+        ])
+        return try await fetchCurrentProfile()
+    }
+
+    public func importBearerOrSpDcCookie(_ rawValue: String) async throws -> AuthAccount {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LastWaveError.unauthorized("Empty Spotify token or sp_dc cookie.")
+        }
+
+        if trimmed.contains("sp_dc=") || (!trimmed.hasPrefix("BQ") && trimmed.count > 80 && !trimmed.contains(" ")) {
+            let cookieValue = trimmed.hasPrefix("sp_dc=")
+                ? (String(trimmed.dropFirst("sp_dc=".count)).components(separatedBy: ";").first ?? trimmed)
+                : trimmed
+            let clean = cookieValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await keychain.setString(clean, forKey: CredentialKeys.spotifySpDcCookie)
+            await keychain.removeValue(forKey: Self.keyWebToken)
+            await keychain.removeValue(forKey: Self.keyWebExpires)
+
+            // Verify sp_dc immediately via TOTP web token exchange.
+            guard let exchanged = await refreshSpDcPersonalToken(spdc: clean), !exchanged.isEmpty else {
+                return AuthAccount(
+                    provider: .spotify,
+                    userId: "sp_dc",
+                    displayName: "Spotify Web Session (Unverified)",
+                    isPremium: false
+                )
+            }
+            if let profile = try? await fetchCurrentProfile(tokenOverride: exchanged) {
+                return profile
+            }
+            return AuthAccount(
+                provider: .spotify,
+                userId: "sp_dc",
+                displayName: "Spotify Web Session",
+                isPremium: false
+            )
+        }
+
+        let token = trimmed.hasPrefix("Bearer ")
+            ? String(trimmed.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+            : trimmed
+        try await keychain.setString(token, forKey: CredentialKeys.spotifyAccessToken)
+        return try await fetchCurrentProfile()
+    }
+
+    /// Returns the best usable Spotify access token (auto-refreshing OAuth PKCE or sp_dc TOTP).
+    public func validAccessTokenOrNil() async -> String? {
+        if let token = try? await validAccessToken(), !token.isEmpty {
+            return token
+        }
+        if let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie), !spdc.isEmpty {
+            return await refreshSpDcPersonalToken(spdc: spdc)
+        }
+        return nil
+    }
+
+    /// True when Keychain still holds a Spotify access token, refresh token or `sp_dc` cookie.
+    public func hasSavedSession() async -> Bool {
+        if let token = await keychain.string(forKey: CredentialKeys.spotifyAccessToken), !token.isEmpty { return true }
+        if let refresh = await keychain.string(forKey: CredentialKeys.spotifyRefreshToken), !refresh.isEmpty { return true }
+        if let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie), !spdc.isEmpty { return true }
+        return false
+    }
+
+    /// Rehydrates the signed-in Spotify profile from saved Keychain credentials.
+    public func restoreSavedAccount() async -> AuthAccount? {
+        guard await hasSavedSession() else { return nil }
+        return try? await fetchCurrentProfile()
+    }
+
+    /// Obtains and caches Spotify Web Player `client-token` needed for Pathfinder & Canvas endpoints.
+    public func webClientToken() async -> String? {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if let cached = await keychain.string(forKey: Self.keyClientToken), !cached.isEmpty,
+           let expStr = await keychain.string(forKey: Self.keyClientTokenExpires),
+           let exp = Int64(expStr),
+           nowMs < exp - 60_000 {
+            return cached
+        }
+
+        let deviceId: String
+        if let stored = await keychain.string(forKey: Self.keyDeviceId), !stored.isEmpty {
+            deviceId = stored
+        } else {
+            deviceId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            try? await keychain.setString(deviceId, forKey: Self.keyDeviceId)
+        }
+
+        let payload: [String: Any] = [
+            "client_data": [
+                "client_version": Self.spotifyAppVersion,
+                "client_id": Self.spotifyWebClientID,
+                "js_sdk_data": [
+                    "device_brand": "Apple",
+                    "device_model": "unknown",
+                    "os": "macos",
+                    "os_version": "10.15.7",
+                    "device_id": deviceId,
+                    "device_type": "computer"
+                ]
+            ]
+        ]
+
+        guard let url = URL(string: Self.clientTokenURL),
+              let body = try? JSONSerialization.data(withJSONObject: payload),
+              let resp = try? await http.send(
+                url: url,
+                method: "POST",
+                headers: [
+                    "User-Agent": Self.macUA,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json"
+                ],
+                body: body
+              ),
+              resp.isSuccess,
+              let obj = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+              let granted = obj["granted_token"] as? [String: Any],
+              let token = granted["token"] as? String, !token.isEmpty else {
+            return nil
+        }
+
+        let ttlSec = (granted["expires_after_seconds"] as? NSNumber)?.int64Value ?? 7_200
+        try? await keychain.setString(token, forKey: Self.keyClientToken)
+        try? await keychain.setString("\(nowMs + ttlSec * 1000)", forKey: Self.keyClientTokenExpires)
+        return token
+    }
+
+    private static let pathfinderEndpoint = "https://api-partner.spotify.com/pathfinder/v1/query"
+    private static let hashLibraryV3 = "390c78e5b951029bad359785e69b07b536a509c581cbcd0aded5e5067f187455"
+    private static let hashFetchLibraryTracks = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240"
+
+    public func fetchLikedSongs() async throws -> [PlayableTrack] {
+        let token = try await validAccessToken()
+        var tracks: [PlayableTrack] = []
+        var nextURL: URL? = URL(string: "\(Self.apiBase)/me/tracks?limit=50")
+
+        do {
+            while let url = nextURL, tracks.count < 1000 {
+                let resp = try await http.send(url: url, headers: ["Authorization": "Bearer \(token)"])
+                guard resp.isSuccess else {
+                    throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Spotify Liked Songs fetch failed")
+                }
+                guard let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+                      let items = json["items"] as? [[String: Any]] else { break }
+
+                for item in items {
+                    if let trackObj = item["track"] as? [String: Any], let parsed = parseSpotifyTrack(trackObj) {
+                        tracks.append(parsed)
+                    }
+                }
+                nextURL = (json["next"] as? String).flatMap(URL.init(string:))
+            }
+            return tracks
+        } catch {
+            // Fallback to Pathfinder GraphQL for `sp_dc` web tokens restricted from `/v1/me/tracks`.
+            if let pfTracks = await fetchLikedSongsPathfinder(token: token), !pfTracks.isEmpty {
+                return pfTracks
+            }
+            throw error
+        }
+    }
+
+    public func fetchPlaylists() async throws -> [SyncedPlaylist] {
+        let token = try await validAccessToken()
+        guard let url = URL(string: "\(Self.apiBase)/me/playlists?limit=50") else { return [] }
+        let resp = try await http.send(url: url, headers: ["Authorization": "Bearer \(token)"])
+        if !resp.isSuccess {
+            if let pfPlaylists = await fetchPlaylistsPathfinder(token: token), !pfPlaylists.isEmpty {
+                return pfPlaylists
+            }
+            throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Spotify playlists fetch failed")
+        }
+        guard let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+              let items = json["items"] as? [[String: Any]] else { return [] }
+
+        var playlists: [SyncedPlaylist] = []
+        for item in items {
+            guard let id = item["id"] as? String, let name = item["name"] as? String else { continue }
+            let images = item["images"] as? [[String: Any]] ?? []
+            let art = (images.first?["url"] as? String).flatMap(URL.init(string:))
+            let total = (item["tracks"] as? [String: Any])?["total"] as? Int ?? 0
+            let tracks = (try? await fetchPlaylistTracks(playlistId: id, token: token)) ?? []
+            playlists.append(SyncedPlaylist(
+                id: "sp:\(id)",
+                provider: .spotify,
+                title: name,
+                description: item["description"] as? String,
+                artworkUrl: art,
+                trackCount: max(total, tracks.count),
+                tracks: tracks
+            ))
+        }
+        return playlists
+    }
+
+    private func pathfinderQuery(operation: String, hash: String, variables: [String: Any], token: String) async -> [String: Any]? {
+        guard let varsData = try? JSONSerialization.data(withJSONObject: variables),
+              let varsStr = String(data: varsData, encoding: .utf8),
+              var comps = URLComponents(string: Self.pathfinderEndpoint) else { return nil }
+        comps.queryItems = [
+            URLQueryItem(name: "operationName", value: operation),
+            URLQueryItem(name: "variables", value: varsStr),
+            URLQueryItem(name: "extensions", value: "{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"\(hash)\"}}")
+        ]
+        var headers: [String: String] = [
+            "Authorization": "Bearer \(token)",
+            "User-Agent": Self.webUA,
+            "Accept": "application/json"
+        ]
+        if let clientToken = await webClientToken(), !clientToken.isEmpty {
+            headers["Client-Token"] = clientToken
+        }
+        guard let url = comps.url,
+              let resp = try? await http.send(url: url, headers: headers),
+              resp.isSuccess else { return nil }
+        return try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any]
+    }
+
+    private func fetchLikedSongsPathfinder(token: String) async -> [PlayableTrack]? {
+        guard let root = await pathfinderQuery(
+            operation: "fetchLibraryTracks",
+            hash: Self.hashFetchLibraryTracks,
+            variables: ["offset": 0, "limit": 50],
+            token: token
+        ),
+        let items = (((root["data"] as? [String: Any])?["me"] as? [String: Any])?["library"] as? [String: Any])
+            .flatMap({ ($0["tracks"] as? [String: Any])?["items"] as? [[String: Any]] }) else {
+            return nil
+        }
+        return items.compactMap { entry in
+            let track = (entry["track"] as? [String: Any])?["data"] as? [String: Any]
+            guard let name = track?["name"] as? String else { return nil }
+            let uri = track?["_uri"] as? String ?? track?["uri"] as? String
+            let id = uri?.replacingOccurrences(of: "spotify:track:", with: "")
+            let artistItems = ((track?["artists"] as? [String: Any])?["items"] as? [[String: Any]]) ?? []
+            let artist = artistItems.compactMap { ($0["profile"] as? [String: Any])?["name"] as? String }.joined(separator: ", ")
+            let album = ((track?["albumOfTrack"] as? [String: Any])?["name"] as? String)
+            let artSources = (((track?["albumOfTrack"] as? [String: Any])?["coverArt"] as? [String: Any])?["sources"] as? [[String: Any]]) ?? []
+            let artwork = artSources.last?["url"] as? String
+            let durationMs = ((track?["duration"] as? [String: Any])?["totalMilliseconds"] as? NSNumber)?.int64Value
+            return PlayableTrack(
+                title: name,
+                artist: artist,
+                album: album,
+                artworkUrl: artwork,
+                internalTrackId: id.map { "sp:\($0)" },
+                durationMs: durationMs
+            )
+        }
+    }
+
+    private func fetchPlaylistsPathfinder(token: String) async -> [SyncedPlaylist]? {
+        guard let root = await pathfinderQuery(
+            operation: "libraryV3",
+            hash: Self.hashLibraryV3,
+            variables: ["filters": ["Playlists"], "order": NSNull(), "textFilter": "", "features": ["LIKED_SONGS", "YOUR_EPISODES_V2"], "limit": 50, "offset": 0, "flatten": false, "expandedFolders": [String](), "folderUri": NSNull(), "includeFoldersWhenFlattening": true],
+            token: token
+        ),
+        let items = ((((root["data"] as? [String: Any])?["me"] as? [String: Any])?["libraryV3"] as? [String: Any])?["items"] as? [[String: Any]]) else {
+            return nil
+        }
+        return items.compactMap { entry in
+            let data = (entry["item"] as? [String: Any])?["data"] as? [String: Any]
+            guard let name = data?["name"] as? String,
+                  let uri = data?["uri"] as? String else { return nil }
+            let id = uri.replacingOccurrences(of: "spotify:playlist:", with: "")
+            let sources = ((((data?["images"] as? [String: Any])?["items"] as? [[String: Any]])?.first)?["sources"] as? [[String: Any]]) ?? []
+            let art = (sources.first?["url"] as? String).flatMap(URL.init(string:))
+            return SyncedPlaylist(
+                id: "sp:\(id)",
+                provider: .spotify,
+                title: name,
+                description: data?["description"] as? String,
+                artworkUrl: art,
+                trackCount: 0,
+                tracks: []
+            )
+        }
+    }
+
+    public func signOut() async {
+        for key in [
+            CredentialKeys.spotifyAccessToken,
+            CredentialKeys.spotifyRefreshToken,
+            CredentialKeys.spotifyTokenExpiry,
+            CredentialKeys.spotifySpDcCookie,
+            Self.keyWebToken,
+            Self.keyWebExpires,
+            Self.keyClientToken,
+            Self.keyClientTokenExpires
+        ] {
+            await keychain.removeValue(forKey: key)
+        }
+    }
+
+    // MARK: - sp_dc TOTP Exchange
+
+    private func refreshSpDcPersonalToken(spdc: String) async -> String? {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if let cached = await keychain.string(forKey: Self.keyWebToken), cached.count >= 100,
+           let expStr = await keychain.string(forKey: Self.keyWebExpires),
+           let exp = Int64(expStr),
+           nowMs < exp - 60_000 {
+            return cached
+        }
+
+        guard let secret = await fetchLiveTotpSecret() else { return nil }
+        let decodedDigits = secret.bytes.enumerated().map { idx, val in String(val ^ ((idx % 33) + 9)) }.joined()
+        let keyData = Data(decodedDigits.utf8)
+
+        let baseHeaders: [String: String] = [
+            "User-Agent": Self.webUA,
+            "Cookie": "sp_dc=\(spdc)",
+            "App-platform": "WebPlayer",
+            "Spotify-App-Version": Self.spotifyAppVersion,
+            "Origin": "https://open.spotify.com",
+            "Referer": "https://open.spotify.com/",
+            "Accept": "application/json"
+        ]
+
+        var serverSec = Int64(Date().timeIntervalSince1970)
+        if let stURL = URL(string: Self.serverTimeURL),
+           let stResp = try? await http.send(url: stURL, headers: baseHeaders),
+           stResp.isSuccess,
+           let obj = try? JSONSerialization.jsonObject(with: stResp.data) as? [String: Any],
+           let st = (obj["serverTime"] as? NSNumber)?.int64Value {
+            serverSec = st
+        }
+        let clientSec = Int64(Date().timeIntervalSince1970)
+        let otpClient = Self.generateTOTP(key: keyData, timestampSeconds: clientSec)
+        let otpServer = Self.generateTOTP(key: keyData, timestampSeconds: serverSec)
+
+        for reason in ["transport", "init"] {
+            let urlString = "\(Self.sessionTokenURL)?reason=\(reason)&productType=web-player&totp=\(otpClient)&totpServer=\(otpServer)&totpVer=\(secret.version)"
+            guard let url = URL(string: urlString),
+                  let resp = try? await http.send(url: url, headers: baseHeaders),
+                  resp.isSuccess,
+                  let obj = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+                  let access = obj["accessToken"] as? String,
+                  access.count >= 100,
+                  (obj["isAnonymous"] as? Bool) != true else { continue }
+            let exp = (obj["accessTokenExpirationTimestampMs"] as? NSNumber)?.int64Value ?? (nowMs + 3_600_000)
+            try? await keychain.setString(access, forKey: Self.keyWebToken)
+            try? await keychain.setString("\(exp)", forKey: Self.keyWebExpires)
+            return access
+        }
+        return nil
+    }
+
+    private func fetchLiveTotpSecret() async -> (bytes: [Int], version: Int)? {
+        if let pageURL = URL(string: "https://open.spotify.com/"),
+           let pageResp = try? await http.send(url: pageURL, headers: ["User-Agent": Self.webUA]),
+           pageResp.isSuccess,
+           let html = String(data: pageResp.data, encoding: .utf8),
+           let bundleRx = try? NSRegularExpression(pattern: #"https://open\.spotifycdn\.com/cdn/build/web-player/[A-Za-z0-9._~-]+\.(?:js|mjs)"#),
+           let secretRx = try? NSRegularExpression(pattern: #"secret:\s*['"]([^'"]+)['"]\s*,\s*version:\s*(\d+)"#) {
+            let matches = bundleRx.matches(in: html, range: NSRange(html.startIndex..., in: html))
+            var seen = Set<String>()
+            for match in matches.prefix(6) {
+                guard let range = Range(match.range, in: html) else { continue }
+                let bStr = String(html[range])
+                guard seen.insert(bStr).inserted,
+                      let bURL = URL(string: bStr),
+                      let jsResp = try? await http.send(
+                        url: bURL,
+                        headers: ["User-Agent": Self.webUA, "Referer": "https://open.spotify.com/"],
+                        timeout: 15
+                      ),
+                      jsResp.isSuccess,
+                      let js = String(data: jsResp.data, encoding: .utf8) else { continue }
+
+                let sMatches = secretRx.matches(in: js, range: NSRange(js.startIndex..., in: js))
+                let best = sMatches.compactMap { sm -> ([Int], Int)? in
+                    guard let r1 = Range(sm.range(at: 1), in: js),
+                          let r2 = Range(sm.range(at: 2), in: js),
+                          let ver = Int(js[r2]) else { return nil }
+                    return (Array(String(js[r1]).utf8).map(Int.init), ver)
+                }.max { $0.1 < $1.1 }
+                if let best { return best }
+            }
+        }
+
+        // Fallback to published secretDict.json.
+        guard let url = URL(string: Self.secretsDictURL),
+              let resp = try? await http.send(url: url, headers: ["User-Agent": Self.webUA]),
+              resp.isSuccess,
+              let dict = try? JSONSerialization.jsonObject(with: resp.data) as? [String: [Int]],
+              let latest = dict.keys.compactMap(Int.init).max(),
+              let arr = dict[String(latest)] else {
+            return nil
+        }
+        return (arr, latest)
+    }
+
+    private static func generateTOTP(key: Data, timestampSeconds: Int64) -> String {
+        let counter = (timestampSeconds / 30).bigEndian
+        let counterData = withUnsafeBytes(of: counter) { Data($0) }
+        let symKey = SymmetricKey(data: key)
+        let mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: counterData, using: symKey))
+        let offset = Int(mac[mac.count - 1] & 0x0F)
+        let binary = (UInt32(mac[offset] & 0x7F) << 24)
+            | (UInt32(mac[offset + 1]) << 16)
+            | (UInt32(mac[offset + 2]) << 8)
+            | UInt32(mac[offset + 3])
+        return String(format: "%06u", binary % 1_000_000)
+    }
+
+    // MARK: - Helpers
+
+    private func fetchPlaylistTracks(playlistId: String, token: String) async throws -> [PlayableTrack] {
+        guard let url = URL(string: "\(Self.apiBase)/playlists/\(playlistId)/tracks?limit=100") else { return [] }
+        let resp = try await http.send(url: url, headers: ["Authorization": "Bearer \(token)"])
+        guard resp.isSuccess,
+              let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+              let items = json["items"] as? [[String: Any]] else { return [] }
+        return items.compactMap { item in
+            guard let trackObj = item["track"] as? [String: Any] else { return nil }
+            return parseSpotifyTrack(trackObj)
+        }
+    }
+
+    private func fetchCurrentProfile(tokenOverride: String? = nil) async throws -> AuthAccount {
+        let token: String
+        if let tokenOverride, !tokenOverride.isEmpty {
+            token = tokenOverride
+        } else {
+            token = try await validAccessToken()
+        }
+        guard let url = URL(string: "\(Self.apiBase)/me") else {
+            throw LastWaveError.invalidURL("\(Self.apiBase)/me")
+        }
+        let resp = try await http.send(url: url, headers: ["Authorization": "Bearer \(token)"])
+        guard resp.isSuccess,
+              let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any] else {
+            throw LastWaveError.unauthorized("Spotify token rejected (HTTP \(resp.statusCode)).")
+        }
+        let id = (json["id"] as? String) ?? "spotify_user"
+        let display = (json["display_name"] as? String) ?? id
+        let images = json["images"] as? [[String: Any]] ?? []
+        let avatar = (images.first?["url"] as? String).flatMap(URL.init(string:))
+        let isPremium = (json["product"] as? String)?.lowercased() == "premium"
+        return AuthAccount(provider: .spotify, userId: id, displayName: display, avatarUrl: avatar, isPremium: isPremium)
+    }
+
+    private func validAccessToken() async throws -> String {
+        if let token = await keychain.string(forKey: CredentialKeys.spotifyAccessToken), !token.isEmpty {
+            if let expStr = await keychain.string(forKey: CredentialKeys.spotifyTokenExpiry),
+               let exp = Double(expStr),
+               Date().timeIntervalSince1970 < exp - 60 {
+                return token
+            }
+            if let refresh = await keychain.string(forKey: CredentialKeys.spotifyRefreshToken),
+               !refresh.isEmpty, !clientId.isEmpty {
+                try await exchangeToken(params: [
+                    "client_id": clientId,
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh
+                ])
+                if let refreshed = await keychain.string(forKey: CredentialKeys.spotifyAccessToken) {
+                    return refreshed
+                }
+            }
+            return token
+        }
+        if let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie),
+           !spdc.isEmpty,
+           let webToken = await refreshSpDcPersonalToken(spdc: spdc) {
+            return webToken
+        }
+        throw LastWaveError.unauthorized("Not signed in to Spotify.")
+    }
+
+    private func exchangeToken(params: [String: String]) async throws {
+        var comps = URLComponents()
+        comps.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = URL(string: Self.tokenURL),
+              let body = comps.percentEncodedQuery?.data(using: .utf8) else {
+            throw LastWaveError.invalidURL(Self.tokenURL)
+        }
+        let resp = try await http.send(
+            url: url,
+            method: "POST",
+            headers: ["Content-Type": "application/x-www-form-urlencoded"],
+            body: body
+        )
+        guard resp.isSuccess,
+              let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+              let access = json["access_token"] as? String else {
+            throw LastWaveError.unauthorized("Spotify token exchange failed (HTTP \(resp.statusCode)).")
+        }
+        try await keychain.setString(access, forKey: CredentialKeys.spotifyAccessToken)
+        if let refresh = json["refresh_token"] as? String {
+            try await keychain.setString(refresh, forKey: CredentialKeys.spotifyRefreshToken)
+        }
+        let expiresIn = (json["expires_in"] as? Double) ?? 3600
+        try await keychain.setString("\(Date().timeIntervalSince1970 + expiresIn)", forKey: CredentialKeys.spotifyTokenExpiry)
+    }
+
+    private func parseSpotifyTrack(_ json: [String: Any]) -> PlayableTrack? {
+        guard let name = json["name"] as? String else { return nil }
+        let id = json["id"] as? String
+        let artists = (json["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ") ?? ""
+        let albumObj = json["album"] as? [String: Any]
+        let images = albumObj?["images"] as? [[String: Any]] ?? []
+        let artwork = images.first?["url"] as? String
+        let durationMs = (json["duration_ms"] as? NSNumber)?.int64Value
+        let explicit = (json["explicit"] as? Bool) ?? false
+        return PlayableTrack(
+            title: name,
+            artist: artists,
+            album: albumObj?["name"] as? String,
+            artworkUrl: artwork,
+            internalTrackId: id.map { "sp:\($0)" },
+            durationMs: durationMs,
+            mediaType: .song,
+            isExplicit: explicit
+        )
+    }
+
+    /// True when the app is running as a guest inside LiveContainer. LiveContainer's host
+    /// process does not register the guest's `lastwave://` URL scheme with iOS.
+    public static var isRunningInLiveContainer: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["LC_HOME_PATH"] != nil { return true }
+        if let bundleID = Bundle.main.bundleIdentifier?.lowercased(), bundleID.contains("livecontainer") {
+            return true
+        }
+        if Bundle.main.bundlePath.range(of: "livecontainer", options: .caseInsensitive) != nil {
+            return true
+        }
+        if NSHomeDirectory().range(of: "livecontainer", options: .caseInsensitive) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// Runs the Spotify authorize page and returns the `lastwave://callback` redirect.
+    /// Uses `ASWebAuthenticationSession` normally, and an in-app `WKWebView` sheet when
+    /// the system cannot route the custom callback scheme back (LiveContainer, etc.).
+    @MainActor
+    private func authenticateWithSpotify(url: URL) async throws -> URL {
+        if Self.isRunningInLiveContainer {
+            return try await SpotifyInAppWebAuthController(
+                authURL: url,
+                callbackScheme: Self.callbackScheme
+            ).start()
+        }
+        do {
+            let callbackURL = try await startWebAuthSession(url: url, scheme: Self.callbackScheme)
+            WebAuthSessionHolder.shared.clear()
+            return callbackURL
+        } catch {
+            WebAuthSessionHolder.shared.clear()
+            if let authError = error as? ASWebAuthenticationSessionError, authError.code == .canceledLogin {
+                throw LastWaveError.unauthorized("Spotify sign-in was cancelled.")
+            }
+            // The system auth sheet couldn't hand the callback scheme back; retry in-app.
+            return try await SpotifyInAppWebAuthController(
+                authURL: url,
+                callbackScheme: Self.callbackScheme
+            ).start()
+        }
+    }
+
+    @MainActor
+    private func startWebAuthSession(url: URL, scheme: String) async throws -> URL {
+        let provider = WebAuthPresentationProvider()
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callbackURL, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let callbackURL {
+                    continuation.resume(returning: callbackURL)
+                } else {
+                    continuation.resume(throwing: LastWaveError.unauthorized("Spotify sign-in returned no callback URL."))
+                }
+            }
+            session.presentationContextProvider = provider
+            session.prefersEphemeralWebBrowserSession = false
+            WebAuthSessionHolder.shared.retain(session, provider: provider)
+            session.start()
+        }
+    }
+}

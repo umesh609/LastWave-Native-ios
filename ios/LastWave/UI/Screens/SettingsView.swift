@@ -1,0 +1,743 @@
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Backup Document
+
+/// `FileDocument` wrapper used by the Settings backup exporter.
+struct BackupFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+// MARK: - Settings View
+
+/// iOS Settings-style grouped preferences: neutral grouped canvas, inset rounded cells,
+/// coloured glyph tiles and a prominent Remote Desktop + playback-sync entry point.
+struct SettingsView: View {
+    @Environment(ThemeController.self) private var theme
+    @Environment(LayoutPreferences.self) private var layout
+    @Environment(DevicePreferencesStore.self) private var devicePrefs
+    @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var showOnboardingSheet = false
+    @State private var showEqualizerSheet = false
+    @State private var showAccountsSheet = false
+    @State private var showAddonsSheet = false
+    @State private var showListenTogetherSheet = false
+    @State private var showRemoteDesktopSheet = false
+    @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
+    @State private var storageBytes: Int64?
+    @State private var showClearHistoryConfirm = false
+    @State private var backupDocument: BackupFileDocument?
+    @State private var showBackupExporter = false
+    @State private var showBackupImporter = false
+    @State private var backupAlertMessage: String?
+
+    var body: some View {
+        ScreenScaffold(
+            title: "Settings",
+            subtitle: "Appearance, Audio Studio, Connections & Display"
+        ) {
+            VStack(spacing: 22) {
+                appearanceSection
+                displaySection
+                remoteDesktopSection
+                connectionsSection
+                audioStudioSection
+                storageSection
+                backupSection
+                aboutSection
+            }
+            .padding(.bottom, 32)
+        }
+        .sheet(isPresented: $showOnboardingSheet) {
+            OnboardingView(embedded: true) {
+                showOnboardingSheet = false
+            } onCancel: {
+                showOnboardingSheet = false
+            }
+        }
+        .sheet(isPresented: $showEqualizerSheet) {
+            EqualizerView()
+        }
+        .sheet(isPresented: $showAccountsSheet) {
+            NavigationStack {
+                AccountsView()
+            }
+        }
+        .sheet(isPresented: $showAddonsSheet) {
+            NavigationStack {
+                AddonsView()
+            }
+        }
+        .sheet(isPresented: $showListenTogetherSheet) {
+            NavigationStack {
+                ListenTogetherView()
+            }
+        }
+        .sheet(isPresented: $showRemoteDesktopSheet) {
+            NavigationStack {
+                RemoteDesktopView()
+            }
+        }
+        .task {
+            await refreshStorageStats()
+        }
+        .confirmationDialog(
+            "Clear listening history?",
+            isPresented: $showClearHistoryConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Clear History", role: .destructive) {
+                Task { @MainActor in
+                    await appModel.clearHistory()
+                    await refreshStorageStats()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your favorites and offline downloads are kept.")
+        }
+        .fileExporter(
+            isPresented: $showBackupExporter,
+            document: backupDocument,
+            contentType: .json,
+            defaultFilename: backupFilename
+        ) { result in
+            let failureMessage: String?
+            switch result {
+            case .success:
+                failureMessage = nil
+            case .failure(let error):
+                failureMessage = error.localizedDescription
+            }
+            Task { @MainActor in
+                if let failureMessage {
+                    backupAlertMessage = failureMessage
+                } else {
+                    appModel.showToast("Backup exported")
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showBackupImporter,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task { @MainActor in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let data = try Data(contentsOf: url)
+                        backupAlertMessage = await appModel.restoreBackup(from: data)
+                    } catch {
+                        backupAlertMessage = error.localizedDescription
+                    }
+                }
+            case .failure(let error):
+                let message = error.localizedDescription
+                Task { @MainActor in backupAlertMessage = message }
+            }
+        }
+        .alert(
+            "Backup Error",
+            isPresented: Binding(
+                get: { backupAlertMessage != nil },
+                set: { if !$0 { backupAlertMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { backupAlertMessage = nil }
+        } message: {
+            Text(backupAlertMessage ?? "Unknown error")
+        }
+    }
+
+    // MARK: Grouped Section Chrome
+
+    private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.secondaryText)
+                .padding(.horizontal, 16)
+            VStack(alignment: .leading, spacing: 12) {
+                content()
+            }
+            .padding(16)
+            .cardSurface(cornerRadius: 24)
+        }
+    }
+
+    private func settingsRow(
+        symbol: String,
+        tint: Color,
+        title: String,
+        subtitle: String? = nil,
+        trailing: String? = nil,
+        showChevron: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let trailing {
+                    Text(trailing)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                }
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.secondaryText.opacity(0.55))
+                }
+            }
+            .frame(minHeight: 44)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .pressScaleFeedback(scale: 0.98)
+    }
+
+    private func rowDivider() -> some View {
+        Divider().overlay(theme.hairlineBorder)
+    }
+
+    // MARK: Appearance
+
+    private var appearanceSection: some View {
+        settingsSection("Appearance") {
+            // Theme Mode Selector
+            HStack(spacing: 10) {
+                ForEach(ThemeMode.allCases) { mode in
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            theme.mode = mode
+                        }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: mode.symbol)
+                                .font(.system(size: 16, weight: .semibold))
+                            Text(mode.label)
+                                .font(.caption.weight(.bold))
+                        }
+                        .foregroundStyle(theme.mode == mode ? theme.accent.contrastingForeground : theme.primaryText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(theme.mode == mode
+                                      ? AnyShapeStyle(LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                      : AnyShapeStyle(theme.subtleFill))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(theme.mode == mode ? Color.white.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.7)
+                                )
+                        }
+                    }
+                    .pressScaleFeedback(scale: 0.96)
+                }
+            }
+
+            rowDivider()
+
+            // 19 Palettes Swatch Grid
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Color Palette · \(theme.palette.name)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(LastWavePalette.allCases) { palette in
+                            Button {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                                    theme.palette = palette
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(LinearGradient(colors: palette.colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 36, height: 36)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(theme.palette == palette ? 0.95 : 0.22), lineWidth: theme.palette == palette ? 2.5 : 1)
+                                    )
+                                    .scaleEffect((theme.palette == palette && !reduceMotion) ? 1.1 : 1.0)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Circle())
+                            }
+                            .pressScaleFeedback(scale: 0.92)
+                            .accessibilityLabel(palette.name)
+                            .accessibilityAddTraits(theme.palette == palette ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .scrollIndicators(.hidden)
+            }
+
+            rowDivider()
+
+            ToggleRow(
+                title: "Animated Backdrops",
+                subtitle: "Crossfade artwork colors on the Now Playing stage",
+                systemImage: "sparkles",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { theme.animatedBackdrop },
+                    set: { theme.animatedBackdrop = $0 }
+                )
+            )
+        }
+    }
+
+    // MARK: Display & Onboarding
+
+    private var displaySection: some View {
+        settingsSection("Display & Device Geometry") {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(layout.devicePreset.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Text("\(layout.aspectPreset.label) aspect ratio · \(layout.density.label) density")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+                Spacer()
+                StatusBadge(
+                    text: layout.effectiveBucket.rawValue.capitalized,
+                    symbol: "rectangle.inset.filled",
+                    tint: theme.accent
+                )
+            }
+
+            rowDivider()
+
+            settingsRow(
+                symbol: "slider.horizontal.below.rectangle",
+                tint: theme.accent,
+                title: "Change Device & Display",
+                subtitle: "Re-run onboarding for device, ratio and density",
+                action: { showOnboardingSheet = true }
+            )
+
+            rowDivider()
+
+            settingsRow(
+                symbol: "arrow.counterclockwise",
+                tint: .orange,
+                title: "Reset Onboarding Flow",
+                subtitle: "Show the first-launch walkthrough again",
+                showChevron: false,
+                action: {
+                    devicePrefs.resetOnboarding()
+                    appModel.showToast("First-launch onboarding reset")
+                }
+            )
+        }
+    }
+
+    // MARK: Remote Desktop & Playback Sync
+
+    private var remoteDesktopState: (label: String, tint: Color) {
+        let remote = RemoteDesktopManager.shared
+        if remote.isOnline && remote.isPaired {
+            return ("Connected", .green)
+        }
+        if remote.isPairing || remote.isSearching {
+            return ("Connecting…", .orange)
+        }
+        if remote.isPaired {
+            return ("Offline", .orange)
+        }
+        return ("Not paired", theme.secondaryText)
+    }
+
+    private var remoteDesktopSection: some View {
+        let state = remoteDesktopState
+        return settingsSection("Remote Desktop") {
+            Button {
+                showRemoteDesktopSheet = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "desktopcomputer")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            LinearGradient(colors: [theme.accent, theme.accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remote Desktop")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.primaryText)
+                        Text("Pair LastWave Desktop, control playback and sync the queue over LAN")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(state.tint)
+                            .frame(width: 7, height: 7)
+                        Text(state.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(state.tint)
+                            .lineLimit(1)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.secondaryText.opacity(0.55))
+                }
+                .frame(minHeight: 44)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .pressScaleFeedback(scale: 0.98)
+            .accessibilityLabel("Remote Desktop, \(state.label)")
+            .accessibilityHint("Opens pairing, remote control and playback sync")
+
+            rowDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("When both devices have music loaded")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                FlowLayout(spacing: 8) {
+                    ForEach(DesktopPlaybackSyncMode.allCases) { mode in
+                        ChoiceChip(
+                            title: mode.title,
+                            systemImage: mode.symbol,
+                            isSelected: syncCoordinator.mode == mode,
+                            tint: theme.accent
+                        ) {
+                            syncCoordinator.setMode(mode)
+                        }
+                    }
+                }
+                Text(syncCoordinator.mode.detail)
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            rowDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Preferred playback output")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                FlowLayout(spacing: 8) {
+                    ForEach(DesktopPlaybackOutput.allCases) { output in
+                        ChoiceChip(
+                            title: output.title,
+                            systemImage: output.symbol,
+                            isSelected: syncCoordinator.preferredOutput == output,
+                            tint: theme.accent
+                        ) {
+                            syncCoordinator.setPreferredOutput(output)
+                        }
+                    }
+                }
+                Text(syncCoordinator.preferredOutput.detail)
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(syncCoordinator.statusText)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: Connections
+
+    private var connectionsSection: some View {
+        settingsSection("Connections") {
+            settingsRow(
+                symbol: "person.crop.circle.badge.plus",
+                tint: .blue,
+                title: "Accounts & Sync",
+                subtitle: "YouTube Music, Spotify and streaming sources",
+                action: { showAccountsSheet = true }
+            )
+            rowDivider()
+            settingsRow(
+                symbol: "puzzlepiece.fill",
+                tint: .purple,
+                title: "Addons",
+                subtitle: "Hi-Res lossless sources, SponsorBlock and lyrics providers",
+                action: { showAddonsSheet = true }
+            )
+            rowDivider()
+            settingsRow(
+                symbol: "person.2.fill",
+                tint: .green,
+                title: "Listen Together",
+                subtitle: "Host or join a shared listening session",
+                action: { showListenTogetherSheet = true }
+            )
+        }
+    }
+
+    // MARK: Audio Studio
+
+    private var audioStudioSection: some View {
+        settingsSection("Audio Studio & Addons") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Preferred Audio Quality")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    Text(appModel.playback.preferredQuality.displayName)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+                Spacer()
+                Menu {
+                    ForEach(AudioQualityTier.allCases.reversed(), id: \.self) { tier in
+                        Button(tier.displayName) {
+                            appModel.setPreferredQuality(tier)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(appModel.playback.preferredQuality.displayName.components(separatedBy: " ").first ?? "Max")
+                            .font(.caption.weight(.bold))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(theme.accentOnSurface)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(theme.subtleFill, in: Capsule(style: .continuous))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                showEqualizerSheet = true
+            } label: {
+                Label("Open Studio (15-Band EQ · AutoEQ · DSP)", systemImage: "slider.horizontal.3")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+
+            rowDivider()
+
+            ToggleRow(
+                title: "Hi-Res DAC Output",
+                subtitle: "Direct bit-perfect processing for external DACs",
+                systemImage: "waveform.badge.magnifyingglass",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.audioEngine.effects.hiResDacEnabled },
+                    set: { enabled in appModel.updateEffects { $0.hiResDacEnabled = enabled } }
+                )
+            )
+
+            ToggleRow(
+                title: "Canvas Video Backgrounds",
+                subtitle: "Looping artwork visuals in the player + keyframe on the Lock Screen",
+                systemImage: "video.fill",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.canvasState.isEnabled },
+                    set: { enabled in appModel.setCanvasEnabled(enabled) }
+                )
+            )
+
+            ToggleRow(
+                title: "Music Haptics",
+                subtitle: "Taptic Engine pulse synced to the beat",
+                systemImage: "waveform.path.ecg",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.hapticsEngine.state.config.enabled },
+                    set: { enabled in
+                        var config = appModel.playback.hapticsEngine.state.config
+                        config.enabled = enabled
+                        appModel.playback.hapticsEngine.updateConfig(config)
+                    }
+                )
+            )
+        }
+    }
+
+    // MARK: Storage
+
+    private var storageSection: some View {
+        settingsSection("Storage") {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Downloaded Tracks")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    if let storageBytes {
+                        Text("\(appModel.downloads.count) tracks stored locally · \(formattedBytes(storageBytes))")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                    } else {
+                        Text("\(appModel.downloads.count) tracks stored locally")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                }
+                Spacer()
+                Button {
+                    Task { @MainActor in await refreshStorageStats() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(SurfaceIconButtonStyle(size: 38))
+                .accessibilityLabel("Refresh storage usage")
+            }
+
+            rowDivider()
+
+            Button {
+                Task { await appModel.clearCanvasCache() }
+            } label: {
+                Label("Clear Canvas Video Cache", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+
+            Button {
+                appModel.clearArtworkCache()
+            } label: {
+                Label("Clear Artwork Cache", systemImage: "photo.on.rectangle.angled")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+
+            Button {
+                showClearHistoryConfirm = true
+            } label: {
+                Label("Clear Listening History", systemImage: "clock.arrow.circlepath")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: .orange))
+        }
+    }
+
+    @MainActor
+    private func refreshStorageStats() async {
+        storageBytes = await appModel.downloadStorageBytes()
+    }
+
+    private func formattedBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    // MARK: Backup & Restore
+
+    private var backupSection: some View {
+        settingsSection("Backup & Restore") {
+            settingsRow(
+                symbol: "square.and.arrow.up",
+                tint: .blue,
+                title: "Export Backup",
+                subtitle: "Save audio settings, favorites and playlists as a JSON file",
+                action: exportBackup
+            )
+            rowDivider()
+            settingsRow(
+                symbol: "square.and.arrow.down",
+                tint: .green,
+                title: "Import Backup",
+                subtitle: "Restore settings, favorites and playlists from a LastWave backup",
+                action: { showBackupImporter = true }
+            )
+        }
+    }
+
+    private var backupFilename: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "LastWave-Backup-\(formatter.string(from: Date()))"
+    }
+
+    private func exportBackup() {
+        guard let data = appModel.exportBackupData() else {
+            backupAlertMessage = "Could not create backup data."
+            return
+        }
+        backupDocument = BackupFileDocument(data: data)
+        showBackupExporter = true
+    }
+
+    // MARK: About
+
+    private var aboutSection: some View {
+        SurfaceCard(cornerRadius: 24, padding: 18) {
+            VStack(alignment: .center, spacing: 8) {
+                Image(systemName: "waveform.circle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(theme.accentOnSurface)
+
+                Text("LastWave iOS")
+                    .font(.title3.weight(.heavy))
+                    .foregroundStyle(theme.primaryText)
+
+                Text("Version 1.0.0 · 100% Pure Swift 6 & SwiftUI")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.secondaryText)
+
+                Text("Lossless Hi-Fi · Music Haptics · Synced Lyrics · Remote Desktop")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(theme.secondaryText.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
