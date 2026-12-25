@@ -106,7 +106,7 @@ struct NowPlayingView: View {
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: playTogglePulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
-        .sensoryFeedback(.impact(weight: .soft), trigger: favoritePulse)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.9), trigger: favoritePulse)
         .sensoryFeedback(.selection, trigger: canvasPulse)
     }
 
