@@ -415,7 +415,7 @@ struct ClashPlayerView: View {
     // MARK: Track Heading & Badges
 
     private func trackHeading(compact: Bool) -> some View {
-        let isFav = currentTrack.map { appModel.isFavorite(trackId: .id) } ?? playbackState.isFavorite
+        let isFav = currentTrack.map { appModel.isFavorite(trackId: $0.id) } ?? playbackState.isFavorite
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(currentTrack?.title ?? "Not Playing")
@@ -489,7 +489,7 @@ struct ClashPlayerView: View {
                 Menu {
                     ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { option in
                         Button {
-                            appModel.updateEffects { .rate = Float(option) }
+                            appModel.updateEffects { $0.rate = Float(option) }
                         } label: {
                             if abs(currentRate - option) < 0.01 {
                                 Label(option == 1.0 ? "1×" : String(format: "%.2g×", option), systemImage: "checkmark")
