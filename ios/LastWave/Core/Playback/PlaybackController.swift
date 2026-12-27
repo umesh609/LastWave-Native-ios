@@ -738,6 +738,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         canvasState.current = nil
         canvasState.localKeyframePath = nil
         canvasState.isMutedLoopReady = false
+        audioEngine.setCanvasMedia(nil, trackId: nil)
         audioEngine.setCanvasKeyframe(nil)
         publishWidgetSnapshot()
         guard canvasState.isEnabled, let track = state.currentTrack else { return }
@@ -752,12 +753,14 @@ public final class PlaybackController: PlaybackControllerProtocol {
         canvasState.isMutedLoopReady = false
         canvasState.localKeyframePath = nil
         appGroup.removeCanvasKeyframe(fileName: AppGroupKeys.canvasKeyframeFile)
+        audioEngine.setCanvasMedia(nil, trackId: nil)
         audioEngine.setCanvasKeyframe(nil)
     }
 
     private func clearCanvasKeyframe() {
         canvasState.localKeyframePath = nil
         appGroup.removeCanvasKeyframe(fileName: AppGroupKeys.canvasKeyframeFile)
+        audioEngine.setCanvasMedia(nil, trackId: nil)
         audioEngine.setCanvasKeyframe(nil)
         publishWidgetSnapshot()
     }
@@ -800,14 +803,35 @@ public final class PlaybackController: PlaybackControllerProtocol {
         }
         canvasState.current = canvas
         canvasState.isMutedLoopReady = true
-        if let keyframe = await canvasManager.cacheKeyframe(from: canvas, for: track.id) {
+
+        // Download/cache static keyframe and muted local MP4 loops concurrently.
+        async let keyframeTask = canvasManager.cacheKeyframe(from: canvas, for: track.id)
+        async let videosTask = canvasManager.cacheVideos(from: canvas, for: track.id)
+
+        if let keyframe = await keyframeTask {
             guard !Task.isCancelled, state.currentTrack?.id == track.id, canvasState.isEnabled else { return }
             canvasState.localKeyframePath = keyframe.path
             audioEngine.setCanvasKeyframe(keyframe, trackId: track.id)
             publishWidgetSnapshot()
         } else {
             guard !Task.isCancelled, state.currentTrack?.id == track.id, canvasState.isEnabled else { return }
-            clearCanvasKeyframe()
+            canvasState.localKeyframePath = nil
+            appGroup.removeCanvasKeyframe(fileName: AppGroupKeys.canvasKeyframeFile)
+            audioEngine.setCanvasKeyframe(nil)
+            publishWidgetSnapshot()
+        }
+
+        let mediaBundle = await videosTask
+        guard !Task.isCancelled, state.currentTrack?.id == track.id, canvasState.isEnabled else { return }
+
+        if !mediaBundle.isEmpty {
+            let enriched = canvasManager.hydratedWithLocalFiles(canvas, trackId: track.id)
+            if canvasState.current != enriched {
+                canvasState.current = enriched
+            }
+            audioEngine.setCanvasMedia(mediaBundle, trackId: track.id)
+        } else {
+            audioEngine.setCanvasMedia(nil, trackId: nil)
         }
     }
 

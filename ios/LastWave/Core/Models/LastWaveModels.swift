@@ -1044,6 +1044,9 @@ public struct CanvasArtwork: Codable, Sendable, Equatable {
     public let tallURL: URL?
     public let wideURL: URL?
     public let source: CanvasSource
+    public let localSquareVideoURL: URL?
+    public let localTallVideoURL: URL?
+    public let previewImageURL: URL?
 
     public init(
         videoURL: URL,
@@ -1051,7 +1054,10 @@ public struct CanvasArtwork: Codable, Sendable, Equatable {
         keyframeURL: URL? = nil,
         tallURL: URL? = nil,
         wideURL: URL? = nil,
-        source: CanvasSource
+        source: CanvasSource,
+        localSquareVideoURL: URL? = nil,
+        localTallVideoURL: URL? = nil,
+        previewImageURL: URL? = nil
     ) {
         self.videoURL = videoURL
         self.fallbackURL = fallbackURL
@@ -1059,6 +1065,34 @@ public struct CanvasArtwork: Codable, Sendable, Equatable {
         self.tallURL = tallURL
         self.wideURL = wideURL
         self.source = source
+        self.localSquareVideoURL = localSquareVideoURL
+        self.localTallVideoURL = localTallVideoURL
+        self.previewImageURL = previewImageURL
+    }
+}
+
+/// Verified local Canvas assets prepared for instant in-app looping and iOS 26 Lock Screen
+/// `MPMediaItemAnimatedArtwork` playback (`1x1` square and `3x4` tall).
+public struct CanvasMediaBundle: Sendable, Equatable {
+    public let squareVideoURL: URL?
+    public let tallVideoURL: URL?
+    public let squarePreviewURL: URL?
+    public let tallPreviewURL: URL?
+
+    public init(
+        squareVideoURL: URL? = nil,
+        tallVideoURL: URL? = nil,
+        squarePreviewURL: URL? = nil,
+        tallPreviewURL: URL? = nil
+    ) {
+        self.squareVideoURL = squareVideoURL
+        self.tallVideoURL = tallVideoURL
+        self.squarePreviewURL = squarePreviewURL
+        self.tallPreviewURL = tallPreviewURL
+    }
+
+    public var isEmpty: Bool {
+        squareVideoURL == nil && tallVideoURL == nil
     }
 }
 

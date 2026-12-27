@@ -471,6 +471,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var canvasKeyframePath: String?
     private var canvasTrackId: String?
     private var canvasArtwork: MPMediaItemArtwork?
+    private var canvasAnimatedGeneration: Int = 0
+    private var canvasAnimatedTrackId: String?
+    /// Type-erased `MPMediaItemAnimatedArtwork` storage so the class stays compatible with iOS 18.0.
+    private var canvasAnimated1x1: Any?
+    private var canvasAnimated3x4: Any?
     private var nowPlayingTrackId: String?
     private var nowPlayingElapsedCounter = 0
 
@@ -1164,6 +1169,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         canvasKeyframePath = nil
         canvasTrackId = nil
         canvasArtwork = nil
+        canvasAnimatedGeneration += 1
+        canvasAnimatedTrackId = nil
+        canvasAnimated1x1 = nil
+        canvasAnimated3x4 = nil
         nowPlayingTrackId = nil
         nowPlayingArtwork = nil
         nowPlayingArtworkKey = nil
@@ -1475,16 +1484,18 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     // MARK: - Canvas Lock-Screen Artwork
 
-    /// Uses the Canvas keyframe as the Lock Screen / Control Center artwork while Canvas is
-    /// active, falling back to the track artwork when `nil`. iOS does not allow third-party
-    /// apps to play video on the Lock Screen, so this mirrors the live Canvas loop shown in
-    /// Now Playing with its keyframe image.
+    /// Uses the Canvas keyframe as the Lock Screen / Control Center static artwork while Canvas
+    /// is active (preserving full compatibility with iOS 18–25 and CarPlay/AirPlay surfaces).
     public func setCanvasKeyframe(_ url: URL?, trackId: String? = nil) {
         guard let url else {
-            let hadCanvas = canvasKeyframePath != nil || canvasArtwork != nil
+            let hadCanvas = canvasKeyframePath != nil || canvasArtwork != nil || canvasAnimated1x1 != nil || canvasAnimated3x4 != nil
             canvasKeyframePath = nil
             canvasTrackId = nil
             canvasArtwork = nil
+            canvasAnimatedGeneration += 1
+            canvasAnimatedTrackId = nil
+            canvasAnimated1x1 = nil
+            canvasAnimated3x4 = nil
             if hadCanvas { refreshNowPlayingArtworkOverride() }
             return
         }
@@ -1514,9 +1525,122 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    /// Re-applies the artwork slot on `MPNowPlayingInfoCenter` without touching the rest of the
+    /// Configures iOS 26 Lock Screen looping artwork (`MPMediaItemAnimatedArtwork` for `1x1` and
+    /// `3x4`) from verified local `file://` MP4 loops and matching first-frame JPEG previews.
+    /// Passing `nil` (or an empty bundle) clears animated keys and keeps static cover art intact.
+    public func setCanvasMedia(_ bundle: CanvasMediaBundle?, trackId: String?) {
+        canvasAnimatedGeneration += 1
+        let generation = canvasAnimatedGeneration
+
+        guard let bundle, !bundle.isEmpty, let trackId, !trackId.isEmpty else {
+            let hadAnimated = canvasAnimated1x1 != nil || canvasAnimated3x4 != nil || canvasAnimatedTrackId != nil
+            canvasAnimatedTrackId = nil
+            canvasAnimated1x1 = nil
+            canvasAnimated3x4 = nil
+            if hadAnimated { refreshNowPlayingArtworkOverride() }
+            return
+        }
+
+        let sqVideo = (bundle.squareVideoURL?.isFileURL == true) ? bundle.squareVideoURL : nil
+        let tallVideo = (bundle.tallVideoURL?.isFileURL == true) ? bundle.tallVideoURL : nil
+        let sqPreviewURL = bundle.squarePreviewURL
+        let tallPreviewURL = bundle.tallPreviewURL
+        let fallbackKeyframePath = (canvasTrackId == nil || canvasTrackId == trackId) ? canvasKeyframePath : nil
+
+        guard sqVideo != nil || tallVideo != nil else {
+            canvasAnimatedTrackId = nil
+            canvasAnimated1x1 = nil
+            canvasAnimated3x4 = nil
+            refreshNowPlayingArtworkOverride()
+            return
+        }
+
+        canvasAnimatedTrackId = trackId
+        canvasAnimated1x1 = nil
+        canvasAnimated3x4 = nil
+
+        Task { @MainActor [weak self] in
+            let loaded = await Task.detached(priority: .utility) { () -> (sqData: Data?, sqOK: Bool, sqStamp: Int, tallData: Data?, tallOK: Bool, tallStamp: Int) in
+                let fm = FileManager.default
+                func fileInfo(_ url: URL?) -> (Bool, Int) {
+                    guard let url, url.isFileURL, fm.fileExists(atPath: url.path) else { return (false, 0) }
+                    let attrs = try? fm.attributesOfItem(atPath: url.path)
+                    let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                    guard size > 1_024 else { return (false, 0) }
+                    let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                    return (true, Int(mtime))
+                }
+                let (sqOK, sqStamp) = fileInfo(sqVideo)
+                let (tallOK, tallStamp) = fileInfo(tallVideo)
+                let sqRaw = sqPreviewURL.flatMap { try? Data(contentsOf: $0) }
+                let tallRaw = tallPreviewURL.flatMap { try? Data(contentsOf: $0) }
+                let fallbackRaw = fallbackKeyframePath.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }
+                let sqData = sqRaw ?? fallbackRaw ?? tallRaw
+                let tallData = tallRaw ?? fallbackRaw ?? sqRaw
+                return (sqData, sqOK, sqStamp, tallData, tallOK, tallStamp)
+            }.value
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.canvasAnimatedGeneration == generation,
+                  self.canvasAnimatedTrackId == trackId else { return }
+
+            #if canImport(UIKit)
+            if #available(iOS 26, *) {
+                let supported = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+                if loaded.sqOK,
+                   let sqVideo,
+                   let sqData = loaded.sqData,
+                   supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
+                    self.canvasAnimated1x1 = Self.makeAnimatedArtworkNonisolated(
+                        artworkID: "lastwave:\(trackId):1x1:\(loaded.sqStamp)",
+                        previewData: sqData,
+                        videoURL: sqVideo,
+                        expectedAspect: 1.0
+                    )
+                }
+                if loaded.tallOK,
+                   let tallVideo,
+                   let tallData = loaded.tallData,
+                   supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                    self.canvasAnimated3x4 = Self.makeAnimatedArtworkNonisolated(
+                        artworkID: "lastwave:\(trackId):3x4:\(loaded.tallStamp)",
+                        previewData: tallData,
+                        videoURL: tallVideo,
+                        expectedAspect: 3.0 / 4.0
+                    )
+                }
+            }
+            #endif
+            self.refreshNowPlayingArtworkOverride()
+        }
+    }
+
+    private func applyAnimatedArtwork(to info: inout [String: Any], forTrackId trackId: String?) {
+        if #available(iOS 26, *) {
+            let belongs = canvasAnimatedTrackId != nil && (trackId == nil || canvasAnimatedTrackId == trackId)
+            let supported = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+            if belongs,
+               let anim1x1 = canvasAnimated1x1 as? MPMediaItemAnimatedArtwork,
+               supported.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
+                info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = anim1x1
+            } else {
+                info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+            }
+            if belongs,
+               let anim3x4 = canvasAnimated3x4 as? MPMediaItemAnimatedArtwork,
+               supported.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = anim3x4
+            } else {
+                info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+            }
+        }
+    }
+
+    /// Re-applies the artwork slots on `MPNowPlayingInfoCenter` without touching the rest of the
     /// metadata: prefers the Canvas keyframe **only when it belongs to the track currently
-    /// published on the Lock Screen**, otherwise falls back to that track's cached artwork.
+    /// published on the Lock Screen**, keeps static artwork for all surfaces, and attaches iOS 26
+    /// animated artwork keys only when verified for the active track.
     private func refreshNowPlayingArtworkOverride() {
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
@@ -1533,6 +1657,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         } else {
             info.removeValue(forKey: MPMediaItemPropertyArtwork)
         }
+        applyAnimatedArtwork(to: &info, forTrackId: nowPlayingTrackId)
         center.nowPlayingInfo = info
     }
 
@@ -1556,6 +1681,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         } else if let key = track.artworkUrl, let cached = nowPlayingArtwork, nowPlayingArtworkKey == key {
             info[MPMediaItemPropertyArtwork] = cached
         }
+        applyAnimatedArtwork(to: &info, forTrackId: track.id)
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
@@ -1604,6 +1730,92 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private nonisolated static func makeArtworkNonisolated(data: Data, size: CGSize) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: size) { _ in
             UIImage(data: data) ?? UIImage()
+        }
+    }
+
+    @available(iOS 26, *)
+    private nonisolated static func makeAnimatedArtworkNonisolated(
+        artworkID: String,
+        previewData: Data,
+        videoURL: URL,
+        expectedAspect: CGFloat
+    ) -> MPMediaItemAnimatedArtwork {
+        MPMediaItemAnimatedArtwork(
+            artworkID: artworkID,
+            previewImageRequestHandler: { requestedSize, completion in
+                completion(Self.scaledPreviewImage(
+                    from: previewData,
+                    targetSize: requestedSize,
+                    expectedAspect: expectedAspect
+                ))
+            },
+            videoAssetFileURLRequestHandler: { _, completion in
+                guard videoURL.isFileURL,
+                      FileManager.default.fileExists(atPath: videoURL.path) else {
+                    completion(nil)
+                    return
+                }
+                completion(videoURL)
+            }
+        )
+    }
+
+    private nonisolated static func scaledPreviewImage(
+        from data: Data,
+        targetSize: CGSize,
+        expectedAspect: CGFloat
+    ) -> UIImage? {
+        guard let base = UIImage(data: data),
+              base.size.width > 1,
+              base.size.height > 1 else { return nil }
+        let baseAspect = base.size.width / base.size.height
+        let hasValidTarget = targetSize.width.isFinite
+            && targetSize.height.isFinite
+            && targetSize.width >= 16
+            && targetSize.height >= 16
+        let resolvedTarget: CGSize
+        if hasValidTarget {
+            let maxDim: CGFloat = 2048
+            let longest = max(targetSize.width, targetSize.height)
+            let clampScale = longest > maxDim ? (maxDim / longest) : 1.0
+            resolvedTarget = CGSize(
+                width: max(16, (targetSize.width * clampScale).rounded()),
+                height: max(16, (targetSize.height * clampScale).rounded())
+            )
+        } else {
+            if abs(baseAspect - expectedAspect) <= 0.03 {
+                return base
+            }
+            if baseAspect > expectedAspect {
+                resolvedTarget = CGSize(
+                    width: max(16, (base.size.height * expectedAspect).rounded()),
+                    height: base.size.height
+                )
+            } else {
+                resolvedTarget = CGSize(
+                    width: base.size.width,
+                    height: max(16, (base.size.width / expectedAspect).rounded())
+                )
+            }
+        }
+        let targetAspect = resolvedTarget.width / resolvedTarget.height
+        let aspectDiffers = abs(baseAspect - targetAspect) > 0.03
+        let needsResize = resolvedTarget.width < base.size.width || resolvedTarget.height < base.size.height
+        guard aspectDiffers || needsResize else {
+            return base
+        }
+        let scale = max(resolvedTarget.width / base.size.width, resolvedTarget.height / base.size.height)
+        let drawSize = CGSize(width: base.size.width * scale, height: base.size.height * scale)
+        let origin = CGPoint(
+            x: (resolvedTarget.width - drawSize.width) * 0.5,
+            y: (resolvedTarget.height - drawSize.height) * 0.5
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: resolvedTarget, format: format)
+        return renderer.image { _ in
+            base.draw(in: CGRect(origin: origin, size: drawSize))
         }
     }
     #endif
