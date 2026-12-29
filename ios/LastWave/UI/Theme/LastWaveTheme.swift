@@ -225,7 +225,7 @@ public enum UIExperienceStyle: String, CaseIterable, Identifiable, Codable, Send
     public var title: String {
         switch self {
         case .appleMusic: return "Apple Music"
-        case .kavsoft: return "Kavsoft Glass"
+        case .kavsoft: return "Liquid Glass"
         case .waves: return "Waves"
         case .eeveeSpotify: return "EeveeSpotify"
         }

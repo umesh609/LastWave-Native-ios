@@ -69,11 +69,9 @@ struct KavsoftShellView: View {
                         HStack(spacing: 10) {
                             mainDockPill
                                 .realGlassEffectID("kavMainDock", in: kavDockNS)
-                                .realGlassEffectUnion(id: "kavDockGroup", namespace: kavDockNS)
 
                             detachedSearchOrb
                                 .realGlassEffectID("kavSearchOrb", in: kavDockNS)
-                                .realGlassEffectUnion(id: "kavDockGroup", namespace: kavDockNS)
                         }
                         .frame(maxWidth: 520)
                     }
