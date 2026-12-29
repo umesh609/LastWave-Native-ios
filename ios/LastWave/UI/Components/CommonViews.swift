@@ -42,6 +42,7 @@ struct ScreenScaffold<Content: View>: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .softScrollEdge()
         .background {
             if showsBackdrop {
                 AppBackdrop()

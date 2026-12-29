@@ -210,7 +210,7 @@ struct OnboardingView: View {
                 .foregroundStyle(theme.secondaryText)
                 .textCase(.uppercase)
 
-            HStack(spacing: 10) {
+            VStack(spacing: 10) {
                 ForEach(UIExperienceStyle.allCases) { style in
                     let isSelected = theme.uiStyle == style
                     let fg = theme.accent.contrastingForeground
@@ -219,39 +219,46 @@ struct OnboardingView: View {
                             theme.uiStyle = style
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(isSelected ? fg.opacity(0.18) : theme.accent.opacity(0.14))
+                                    .frame(width: 40, height: 40)
                                 Image(systemName: style.symbol)
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(.system(size: 17, weight: .bold))
                                     .foregroundStyle(isSelected ? fg : theme.accentOnSurface)
-                                Spacer()
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(fg)
-                                }
                             }
-                            Text(style.title)
-                                .font(.system(.footnote, weight: .bold))
-                                .foregroundStyle(isSelected ? fg : theme.primaryText)
-                            Text(style.subtitle)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(isSelected ? fg.opacity(0.84) : theme.secondaryText)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(style.title)
+                                    .font(.system(.subheadline, weight: .bold))
+                                    .foregroundStyle(isSelected ? fg : theme.primaryText)
+                                Text(style.subtitle)
+                                    .font(.system(.caption, weight: .medium))
+                                    .foregroundStyle(isSelected ? fg.opacity(0.86) : theme.secondaryText)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(isSelected ? fg : theme.secondaryText.opacity(0.45))
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
                         .background {
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(isSelected ? theme.accent : theme.surface)
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
                                         .strokeBorder(isSelected ? fg.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.8)
                                 )
                         }
-
                     }
-                    .pressScaleFeedback(scale: 0.96)
+                    .pressScaleFeedback(scale: 0.98)
                     .accessibilityLabel("\(style.title): \(style.subtitle)")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
@@ -320,9 +327,12 @@ struct OnboardingView: View {
                     .textCase(.uppercase)
                 FlowLayout(spacing: 8) {
                     ForEach(AspectRatioPreset.allCases) { ratio in
+                        let autoSubtitle = layoutPrefs.liveScreenSize.width > 1
+                            ? String(format: "Auto · %.2f:1", layoutPrefs.effectiveRatio)
+                            : "Auto · \(layoutPrefs.devicePreset.subtitle.components(separatedBy: " · ").last ?? "")"
                         ChoiceChip(
-                            title: ratio == .automatic ? "Auto · \(layoutPrefs.devicePreset.subtitle.components(separatedBy: " · ").last ?? "")" : ratio.label,
-                            systemImage: ratio == .automatic ? "wand.and.stars" : "rectangle.dashed",
+                            title: ratio == .automatic ? autoSubtitle : ratio.label,
+                            systemImage: ratio == .automatic ? "aspectratio" : "rectangle.dashed",
                             isSelected: layoutPrefs.aspectPreset == ratio,
                             tint: theme.accent
                         ) {
@@ -371,10 +381,10 @@ struct OnboardingView: View {
     private var livePreview: some View {
         let m = layoutPrefs.metrics
         return VStack(spacing: 10) {
-            DeviceBezelFrame(device: layoutPrefs.devicePreset, ratio: layoutPrefs.effectiveRatio, isTablet: layoutPrefs.effectiveBucket == .tablet) {
+            DeviceBezelFrame(device: layoutPrefs.devicePreset, ratio: layoutPrefs.portraitAspectRatio, isTablet: layoutPrefs.effectiveBucket == .tablet) {
                 MiniatureAppPreview(metrics: m, accent: theme.accent, accentSecondary: theme.accentSecondary, isLight: theme.colorScheme == .light, uiStyle: theme.uiStyle)
             }
-            .frame(width: previewWidth, height: previewWidth / layoutPrefs.effectiveRatio)
+            .frame(width: previewWidth, height: previewWidth * layoutPrefs.effectiveRatio)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.effectiveRatio)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.devicePreset)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.density)
@@ -387,8 +397,8 @@ struct OnboardingView: View {
     }
 
     private var previewWidth: CGFloat {
-        // Keep tall 19.5:9 frames fitting inside the visible step height.
-        min(210, 330 * layoutPrefs.effectiveRatio)
+        // Compute portrait width cleanly from height/width ratio so tall phones stay tall, not horizontal.
+        min(185, 310 / max(layoutPrefs.effectiveRatio, 1.0))
     }
 
     private var ratioLabel: String {
@@ -532,6 +542,17 @@ struct OnboardingView: View {
                         isOn: Binding(
                             get: { appModel.playback.addonsState.sponsorBlockEnabled },
                             set: { appModel.playback.addonsState.sponsorBlockEnabled = $0 }
+                        )
+                    )
+                    Divider().overlay(theme.hairline)
+                    ToggleRow(
+                        title: "Looping Canvas & Lock Screen",
+                        subtitle: "Spotify looping video in player & iOS 26 Lock Screen (keyframe on iOS 18–25)",
+                        systemImage: "play.rectangle.on.rectangle",
+                        tint: theme.accent,
+                        isOn: Binding(
+                            get: { appModel.playback.canvasState.isEnabled },
+                            set: { appModel.setCanvasEnabled($0) }
                         )
                     )
                 }
@@ -694,6 +715,11 @@ struct OnboardingView: View {
                             }
                             .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                             .disabled(isWorking)
+
+                            Text("Tip: pasting an sp_dc cookie enables Spotify looping Canvas in the player and iOS 26 Lock Screen. Falls back to Apple Music Motion automatically.")
+                                .font(.system(.caption2))
+                                .foregroundStyle(theme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 } else {
@@ -790,6 +816,7 @@ struct OnboardingView: View {
                     summaryRow(icon: "arrow.up.left.and.arrow.down.right", title: "Density", value: "\(layoutPrefs.density.label) · \(Int(layoutPrefs.density.scale * 100))%")
                     summaryRow(icon: "waveform.badge.plus", title: "Lossless addons", value: appModel.playback.addonsState.raceModeEnabled ? "Hi-Res up to 24-bit / 192 kHz" : "Off")
                     summaryRow(icon: "forward.end.fill", title: "SponsorBlock", value: appModel.playback.addonsState.sponsorBlockEnabled ? "Auto-skip on" : "Off")
+                    summaryRow(icon: "play.rectangle.on.rectangle", title: "Looping Canvas", value: appModel.playback.canvasState.isEnabled ? (appModel.playback.authState.spotifyAccount != nil ? "Spotify & Motion" : "Motion ready") : "Off")
                     summaryRow(icon: "waveform.path.ecg", title: "Music Haptics", value: appModel.playback.hapticsEngine.state.config.enabled ? "\(appModel.playback.hapticsEngine.state.config.preset.label) preset" : "Off")
                     summaryRow(icon: "person.2.wave.2", title: "Accounts", value: accountSummary)
                 }
@@ -1035,34 +1062,30 @@ struct DeviceBezelFrame<Content: View>: View {
     }
 }
 
-/// Miniature rendering of the LastWave UI that reacts live to density + aspect changes.
+/// Miniature rendering of the active LastWave UI experience (Apple Music / Kavsoft Glass / Waves / EeveeSpotify).
 struct MiniatureAppPreview: View {
     let metrics: LayoutMetrics
     let accent: Color
     let accentSecondary: Color
     let isLight: Bool
-    var uiStyle: UIExperienceStyle = .liquidGlass
+    var uiStyle: UIExperienceStyle = .appleMusic
+
+    private var spotifyGreen: Color { Color(hex: 0x1DB954) }
 
     var body: some View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
             let scale = metrics.densityScale
-            let pad = max(8, 13 * scale)
-            let miniH = max(20, (metrics.miniPlayerHeight / 62) * 25)
-            let artSize = min(w * 0.62 * scale, h * 0.36)
+            let pad = max(8, 12 * scale)
+            let miniH = max(20, (metrics.miniPlayerHeight / 62) * 24)
+            let artSize = min(w * 0.62 * scale, h * 0.34)
+            let isDarkEevee = uiStyle == .eeveeSpotify && !isLight
 
             ZStack {
-                LinearGradient(
-                    colors: isLight
-                        ? [Color(hex: 0xF3F5FF), Color(hex: 0xE6EBFF), accent.opacity(0.35)]
-                        : [Color(hex: 0x070910), Color(hex: 0x101528), accent.opacity(0.45)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                previewBackground
 
-                VStack(alignment: .leading, spacing: max(5, 8 * scale)) {
-                    // Status bar
+                VStack(alignment: .leading, spacing: max(5, 7 * scale)) {
                     HStack {
                         Text("9:41")
                             .font(.system(size: max(6, 7 * scale), weight: .bold))
@@ -1074,128 +1097,259 @@ struct MiniatureAppPreview: View {
                         }
                         .font(.system(size: max(5, 6 * scale), weight: .semibold))
                     }
-                    .foregroundStyle(isLight ? Color.black.opacity(0.7) : Color.white.opacity(0.8))
+                    .foregroundStyle(isLight && !isDarkEevee ? Color.black.opacity(0.7) : Color.white.opacity(0.8))
                     .padding(.top, h * 0.055)
 
-                    // Header
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: max(10, 12 * scale), height: max(10, 12 * scale))
-                        Text("LastWave")
-                            .font(.system(size: max(8, 10 * scale), weight: .heavy))
-                            .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
-                        Spacer()
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: max(9, 11 * scale)))
-                            .foregroundStyle(isLight ? Color.black.opacity(0.5) : Color.white.opacity(0.65))
-                    }
-
-                    // Hero artwork (adapts preview visually to selected UI style)
-                    ZStack(alignment: .bottomLeading) {
-                        RoundedRectangle(cornerRadius: max(8, (uiStyle == .clashWave ? 14 : 11) * scale), style: .continuous)
                             .fill(
-                                uiStyle == .clashWave
-                                    ? AnyShapeStyle(accent.opacity(isLight ? 0.20 : 0.30))
-                                    : AnyShapeStyle(LinearGradient(colors: [accent, accentSecondary, accent.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                uiStyle == .eeveeSpotify
+                                    ? LinearGradient(colors: [spotifyGreen, accent], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    : LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing)
                             )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: max(8, (uiStyle == .clashWave ? 14 : 11) * scale), style: .continuous)
-                                    .strokeBorder(accent.opacity(uiStyle == .clashWave ? 0.5 : 0), lineWidth: 0.8)
-                            )
-                            .frame(height: artSize * (uiStyle == .clashWave ? 0.82 : 1.0))
-                            .overlay(alignment: .topTrailing) {
-                                Image(systemName: "waveform")
-                                    .font(.system(size: max(14, 20 * scale), weight: .bold))
-                                    .foregroundStyle(((uiStyle == .clashWave && isLight) ? Color(hex: 0x0B1020) : Color.white).opacity(0.55))
-                                    .padding(8)
-                            }
-                            .overlay(alignment: .bottomLeading) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("Lossless Hi-Fi")
-                                        .font(.system(size: max(7, 9 * scale), weight: .heavy))
-                                    Text("Lossless · 24-bit / 192 kHz")
-                                        .font(.system(size: max(5, 6.5 * scale), weight: .semibold))
-                                        .opacity(0.85)
-                                }
-                                .foregroundStyle((uiStyle == .clashWave && isLight) ? Color(hex: 0x0B1020) : .white)
-                                .padding(8)
-                            }
+                            .frame(width: max(9, 11 * scale), height: max(9, 11 * scale))
+                        Text(uiStyle.title)
+                            .font(.system(size: max(7.5, 9 * scale), weight: .heavy))
+                            .foregroundStyle((isLight && !isDarkEevee) ? Color(hex: 0x0B1020) : .white)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: uiStyle == .waves ? "chart.bar" : "person.crop.circle")
+                            .font(.system(size: max(8.5, 10 * scale)))
+                            .foregroundStyle((isLight && !isDarkEevee) ? Color.black.opacity(0.5) : Color.white.opacity(0.65))
                     }
 
-                    if uiStyle == .clashWave {
-                        VStack(spacing: 2.5) {
-                            ForEach(0..<3, id: \.self) { idx in
-                                HStack(spacing: 5) {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(idx == 0 ? accent : accentSecondary.opacity(0.75))
-                                        .frame(width: max(12, 14 * scale), height: max(12, 14 * scale))
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(isLight ? Color.black.opacity(0.32) : Color.white.opacity(0.5))
-                                        .frame(width: w * 0.34, height: max(3, 3.5 * scale))
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: idx == 1 ? 3 : 8, style: .continuous)
-                                        .fill(isLight ? Color.white.opacity(0.86) : Color.white.opacity(0.11))
-                                )
-                            }
-                        }
-                    } else {
-                        // Grid of cards
-                        HStack(spacing: 6) {
-                            ForEach(0..<metrics.gridColumns, id: \.self) { idx in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(LinearGradient(colors: [accent.opacity(0.85 - Double(idx) * 0.12), accentSecondary.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(height: max(22, artSize * 0.42 * scale))
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35))
-                                        .frame(width: w * 0.22, height: max(3, 3.5 * scale))
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(isLight ? Color.black.opacity(0.12) : Color.white.opacity(0.16))
-                                        .frame(width: w * 0.15, height: max(2.5, 3 * scale))
-                                }
-                            }
-                        }
-                    }
+                    stylePreviewContent(w: w, artSize: artSize, scale: scale)
 
                     Spacer(minLength: 0)
 
-                    // Floating mini-player (height + artwork follow density)
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: max(16, miniH * 0.62), height: max(16, miniH * 0.62))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Midnight Drive")
-                                .font(.system(size: max(6, 7.5 * scale), weight: .bold))
-                            Text("LastWave Radio")
-                                .font(.system(size: max(5, 6 * scale), weight: .medium))
-                                .opacity(0.7)
-                        }
-                        .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
-                        Spacer(minLength: 0)
-                        Image(systemName: "play.fill")
-                            .font(.system(size: max(8, 9 * scale), weight: .bold))
-                            .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: max(8, 9 * scale), weight: .bold))
-                            .foregroundStyle(isLight ? Color(hex: 0x0B1020) : .white)
-                    }
-                    .padding(.horizontal, 7)
-                    .frame(height: miniH)
-                    .background(
-                        RoundedRectangle(cornerRadius: miniH / 2, style: .continuous)
-                            .fill(isLight ? Color.white.opacity(0.62) : Color.white.opacity(0.16))
-                            .overlay(RoundedRectangle(cornerRadius: miniH / 2, style: .continuous).strokeBorder(.white.opacity(0.4), lineWidth: 0.7))
-                    )
+                    miniPlayerBar(miniH: miniH, scale: scale, isDarkEevee: isDarkEevee)
                 }
                 .padding(.horizontal, pad)
-                .padding(.bottom, max(8, 11 * scale))
+                .padding(.bottom, max(8, 10 * scale))
             }
         }
+    }
+
+    @ViewBuilder
+    private var previewBackground: some View {
+        switch uiStyle {
+        case .appleMusic, .kavsoft:
+            LinearGradient(
+                colors: isLight
+                    ? [Color(hex: 0xF2F2F7), Color(hex: 0xE8EBF5), accent.opacity(uiStyle == .kavsoft ? 0.36 : 0.28)]
+                    : [Color(hex: 0x080A12), Color(hex: 0x111626), accent.opacity(uiStyle == .kavsoft ? 0.44 : 0.36)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .waves:
+            isLight ? Color(hex: 0xF6F6F8) : Color(hex: 0x0C0C0E)
+        case .eeveeSpotify:
+            isLight ? Color(hex: 0xF4F5F6) : Color(hex: 0x121212)
+        }
+    }
+
+    @ViewBuilder
+    private func stylePreviewContent(w: CGFloat, artSize: CGFloat, scale: CGFloat) -> some View {
+        switch uiStyle {
+        case .kavsoft:
+            RoundedRectangle(cornerRadius: max(8, 12 * scale), style: .continuous)
+                .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(height: artSize * 0.85)
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Spotlight")
+                            .font(.system(size: max(6.5, 8.5 * scale), weight: .heavy))
+                        Text("Morphing Glass")
+                            .font(.system(size: max(4.5, 6 * scale), weight: .semibold))
+                            .opacity(0.86)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(7)
+                }
+
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { idx in
+                    Capsule()
+                        .fill(idx == 0 ? accent.opacity(0.32) : (isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.10)))
+                        .frame(height: max(12, 14 * scale))
+                        .overlay(
+                            Capsule()
+                                .fill(idx == 0 ? accent : (isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35)))
+                                .frame(width: w * 0.14, height: max(2.5, 3 * scale))
+                        )
+                }
+            }
+
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.10))
+                    .frame(height: max(18, artSize * 0.32 * scale))
+                Circle()
+                    .fill(accent.opacity(0.82))
+                    .frame(width: max(16, 18 * scale), height: max(16, 18 * scale))
+                    .overlay(Image(systemName: "magnifyingglass").font(.system(size: max(6, 7 * scale), weight: .bold)).foregroundStyle(.white))
+            }
+
+        case .appleMusic:
+            RoundedRectangle(cornerRadius: max(8, 11 * scale), style: .continuous)
+                .fill(LinearGradient(colors: [accent, accentSecondary, accent.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(height: artSize * 0.92)
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Lossless Hi-Fi")
+                            .font(.system(size: max(6.5, 8.5 * scale), weight: .heavy))
+                        Text("24-bit · Liquid Glass")
+                            .font(.system(size: max(4.5, 6 * scale), weight: .semibold))
+                            .opacity(0.85)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(7)
+                }
+
+            HStack(spacing: 5) {
+                ForEach(0..<min(metrics.gridColumns, 4), id: \.self) { idx in
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(LinearGradient(colors: [accent.opacity(0.85 - Double(idx) * 0.14), accentSecondary.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(height: max(18, artSize * 0.36 * scale))
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35))
+                            .frame(width: w * 0.2, height: max(2.5, 3 * scale))
+                    }
+                }
+            }
+
+        case .waves:
+            RoundedRectangle(cornerRadius: max(8, 12 * scale), style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: 0x2D2A5E), accent.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(height: artSize * 0.78)
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Infinite Radio")
+                            .font(.system(size: max(6.5, 8 * scale), weight: .heavy))
+                        Text("Endless personal mix")
+                            .font(.system(size: max(4.5, 5.5 * scale), weight: .medium))
+                            .opacity(0.85)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(7)
+                }
+
+            VStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { idx in
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(idx == 0 ? accent : accentSecondary.opacity(0.75))
+                            .frame(width: max(11, 13 * scale), height: max(11, 13 * scale))
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(isLight ? Color.black.opacity(0.32) : Color.white.opacity(0.5))
+                            .frame(width: w * 0.36, height: max(2.5, 3.2 * scale))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: idx == 1 ? 3 : 8, style: .continuous)
+                            .fill(isLight ? Color.white : Color.white.opacity(0.08))
+                    )
+                }
+            }
+
+        case .eeveeSpotify:
+            HStack(spacing: 4) {
+                Text("All")
+                    .font(.system(size: max(5, 6 * scale), weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(spotifyGreen))
+                Text("Music")
+                    .font(.system(size: max(5, 6 * scale), weight: .semibold))
+                    .foregroundStyle(isLight ? Color.black.opacity(0.7) : .white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12)))
+            }
+
+            VStack(spacing: 4) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 4) {
+                        ForEach(0..<2, id: \.self) { col in
+                            HStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(
+                                        (row == 0 && col == 0)
+                                            ? LinearGradient(colors: [Color(hex: 0x450AF5), Color(hex: 0xC4EFD9)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                            : LinearGradient(colors: [accent.opacity(0.8), accentSecondary.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    )
+                                    .frame(width: max(12, 14 * scale), height: max(12, 14 * scale))
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(isLight ? Color.black.opacity(0.35) : Color.white.opacity(0.55))
+                                    .frame(height: max(2.5, 3 * scale))
+                            }
+                            .padding(.trailing, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.10))
+                            )
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 5) {
+                ForEach(0..<2, id: \.self) { idx in
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(idx == 0 ? spotifyGreen.opacity(0.75) : accent.opacity(0.75))
+                            .frame(height: max(20, artSize * 0.42 * scale))
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(isLight ? Color.black.opacity(0.28) : Color.white.opacity(0.4))
+                            .frame(width: w * 0.24, height: max(2.5, 3 * scale))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func miniPlayerBar(miniH: CGFloat, scale: CGFloat, isDarkEevee: Bool) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: uiStyle == .waves ? miniH * 0.31 : 4, style: .continuous)
+                .fill(LinearGradient(colors: [accent, accentSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: max(15, miniH * 0.62), height: max(15, miniH * 0.62))
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text("Midnight Drive")
+                    .font(.system(size: max(6, 7 * scale), weight: .bold))
+                Text("LastWave Radio")
+                    .font(.system(size: max(4.5, 5.5 * scale), weight: .medium))
+                    .opacity(0.7)
+            }
+            .foregroundStyle((isLight && !isDarkEevee) ? Color(hex: 0x0B1020) : .white)
+            Spacer(minLength: 0)
+            Image(systemName: "play.fill")
+                .font(.system(size: max(7.5, 8.5 * scale), weight: .bold))
+                .foregroundStyle(uiStyle == .eeveeSpotify ? spotifyGreen : ((isLight && !isDarkEevee) ? Color(hex: 0x0B1020) : .white))
+            if uiStyle != .eeveeSpotify {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: max(7.5, 8.5 * scale), weight: .bold))
+                    .foregroundStyle((isLight && !isDarkEevee) ? Color(hex: 0x0B1020) : .white)
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(height: miniH)
+        .background(
+            RoundedRectangle(cornerRadius: miniH / 2, style: .continuous)
+                .fill(
+                    uiStyle == .eeveeSpotify
+                        ? accent.opacity(isDarkEevee ? 0.28 : 0.16)
+                        : ((isLight && !isDarkEevee) ? Color.white.opacity(0.76) : Color.white.opacity(0.16))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: miniH / 2, style: .continuous)
+                        .strokeBorder(.white.opacity(uiStyle == .eeveeSpotify ? 0.28 : 0.42), lineWidth: 0.7)
+                )
+        )
     }
 }

@@ -114,10 +114,14 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         guard !cleanTitle.isEmpty, !cleanArtist.isEmpty else { return nil }
 
         let found: CanvasArtwork?
-        if let apple = await resolveAppleMusicMotion(title: cleanTitle, artist: cleanArtist, album: track.album) {
-            found = apple
+        if await SpotifyAuthService.shared.hasSavedSession() {
+            if let spotify = await resolveSpotifyCanvas(title: cleanTitle, artist: cleanArtist) {
+                found = spotify
+            } else {
+                found = await resolveAppleMusicMotion(title: cleanTitle, artist: cleanArtist, album: track.album)
+            }
         } else {
-            found = await resolveSpotifyCanvas(title: cleanTitle, artist: cleanArtist)
+            found = await resolveAppleMusicMotion(title: cleanTitle, artist: cleanArtist, album: track.album)
         }
 
         guard let found else { return nil }
@@ -188,8 +192,8 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
                         localTall = out ? Self.existingFile(paths.tallVideo) : nil
                     }
                     if localSq == nil, !Task.isCancelled {
-                        let sourceForSq = localTall ?? rawStaging
-                        let out = await Self.prepareAspectMP4(from: sourceForSq, targetAspect: 1.0, targetSize: CGSize(width: 720, height: 720), to: paths.squareVideo)
+                        // Crop directly from rawStaging to avoid upscaling 540x720 -> 720x720 and double re-encoding.
+                        let out = await Self.prepareAspectMP4(from: rawStaging, targetAspect: 1.0, targetSize: CGSize(width: 720, height: 720), to: paths.squareVideo)
                         localSq = out ? Self.existingFile(paths.squareVideo) : nil
                     }
                 }
@@ -370,18 +374,44 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
 
     // MARK: - Spotify Canvas (Pathfinder + client-token + pure-Swift Protobuf wire codec)
 
+    private struct SpotifyTrackMatch: Sendable {
+        let id: String
+        let keyframeURL: URL?
+    }
+
     private func resolveSpotifyCanvas(title: String, artist: String) async -> CanvasArtwork? {
-        guard let token = await SpotifyAuthService.shared.validAccessTokenOrNil() else { return nil }
+        let webToken = await SpotifyAuthService.shared.webAccessTokenOrNil()
+        let apiToken = await SpotifyAuthService.shared.validAccessTokenOrNil() ?? webToken
+        guard let canvasToken = webToken ?? apiToken else { return nil }
         let clientToken = await SpotifyAuthService.shared.webClientToken()
-        guard let trackId = await searchSpotifyTrackId(token: token, clientToken: clientToken, title: title, artist: artist) else {
+
+        guard let match = await searchSpotifyTrack(
+            apiToken: apiToken ?? canvasToken,
+            webToken: canvasToken,
+            clientToken: clientToken,
+            title: title,
+            artist: artist
+        ) else {
             return nil
         }
-        let trackURI = "spotify:track:\(trackId)"
-        if let canvasURL = await fetchSpotifyCanvazURL(token: token, clientToken: clientToken, trackURI: trackURI) {
-            return CanvasArtwork(videoURL: canvasURL, tallURL: canvasURL, source: .spotify)
+        let trackURI = "spotify:track:\(match.id)"
+        if let canvasURL = await fetchSpotifyCanvazURL(token: canvasToken, clientToken: clientToken, trackURI: trackURI) {
+            return CanvasArtwork(
+                videoURL: canvasURL,
+                fallbackURL: canvasURL,
+                keyframeURL: match.keyframeURL,
+                tallURL: canvasURL,
+                source: .spotify
+            )
         }
-        if let v2URL = await fetchSpotifyCanvasV2(token: token, clientToken: clientToken, trackURI: trackURI) {
-            return CanvasArtwork(videoURL: v2URL, tallURL: v2URL, source: .spotify)
+        if let v2URL = await fetchSpotifyCanvasV2(token: canvasToken, clientToken: clientToken, trackURI: trackURI) {
+            return CanvasArtwork(
+                videoURL: v2URL,
+                fallbackURL: v2URL,
+                keyframeURL: match.keyframeURL,
+                tallURL: v2URL,
+                source: .spotify
+            )
         }
         return nil
     }
@@ -419,10 +449,71 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         return URL(string: urlStr)
     }
 
-    private func searchSpotifyTrackId(token: String, clientToken: String?, title: String, artist: String) async -> String? {
+    private func searchSpotifyTrack(
+        apiToken: String,
+        webToken: String,
+        clientToken: String?,
+        title: String,
+        artist: String
+    ) async -> SpotifyTrackMatch? {
         let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?.trimmingCharacters(in: .whitespaces) ?? artist
+        // 1. Official Web API search (works with both OAuth PKCE tokens and sp_dc web tokens).
+        if let match = await searchSpotifyTrackWebAPI(token: apiToken, title: title, artist: primaryArtist) {
+            return match
+        }
+        // 2. Pathfinder v2, then v1 fallback for web-player tokens.
+        for endpoint in ["https://api-partner.spotify.com/pathfinder/v2/query", Self.spotifyPathfinder] {
+            if let match = await searchSpotifyTrackPathfinder(
+                endpoint: endpoint,
+                token: webToken,
+                clientToken: clientToken,
+                title: title,
+                artist: primaryArtist
+            ) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private func searchSpotifyTrackWebAPI(token: String, title: String, artist: String) async -> SpotifyTrackMatch? {
+        guard var comps = URLComponents(string: "https://api.spotify.com/v1/search") else { return nil }
+        comps.queryItems = [
+            URLQueryItem(name: "q", value: "track:\(title) artist:\(artist)"),
+            URLQueryItem(name: "type", value: "track"),
+            URLQueryItem(name: "limit", value: "3")
+        ]
+        guard let url = comps.url,
+              let resp = try? await http.send(url: url, headers: ["Authorization": "Bearer \(token)"], timeout: 10),
+              resp.isSuccess,
+              let root = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+              let tracks = root["tracks"] as? [String: Any],
+              let items = tracks["items"] as? [[String: Any]],
+              !items.isEmpty else {
+            return nil
+        }
+
+        let targetTitle = title.lowercased()
+        let chosen = items.first { item in
+            let name = (item["name"] as? String)?.lowercased() ?? ""
+            return name == targetTitle || name.contains(targetTitle) || targetTitle.contains(name)
+        } ?? items[0]
+
+        guard let id = chosen["id"] as? String, !id.isEmpty else { return nil }
+        let images = (chosen["album"] as? [String: Any])?["images"] as? [[String: Any]]
+        let keyframe = (images?.first?["url"] as? String).flatMap(URL.init(string:))
+        return SpotifyTrackMatch(id: id, keyframeURL: keyframe)
+    }
+
+    private func searchSpotifyTrackPathfinder(
+        endpoint: String,
+        token: String,
+        clientToken: String?,
+        title: String,
+        artist: String
+    ) async -> SpotifyTrackMatch? {
         guard let varsData = try? JSONSerialization.data(withJSONObject: [
-            "searchTerm": "\(title) \(primaryArtist)",
+            "searchTerm": "\(title) \(artist)",
             "offset": 0,
             "limit": 3,
             "numberOfTopResults": 3,
@@ -430,7 +521,7 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             "includePreReleases": false
         ] as [String: Any]),
               let varsStr = String(data: varsData, encoding: .utf8),
-              var comps = URLComponents(string: Self.spotifyPathfinder) else { return nil }
+              var comps = URLComponents(string: endpoint) else { return nil }
 
         comps.queryItems = [
             URLQueryItem(name: "operationName", value: "searchTracks"),
@@ -445,7 +536,7 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             headers["client-token"] = clientToken
         }
         guard let url = comps.url,
-              let resp = try? await http.send(url: url, headers: headers),
+              let resp = try? await http.send(url: url, headers: headers, timeout: 10),
               resp.isSuccess,
               let root = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
               let dataObj = root["data"] as? [String: Any],
@@ -456,11 +547,19 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
               let item = first["item"] as? [String: Any],
               let tData = item["data"] as? [String: Any] else { return nil }
 
-        if let id = tData["id"] as? String, !id.isEmpty { return id }
-        if let uri = tData["uri"] as? String {
-            return uri.replacingOccurrences(of: "spotify:track:", with: "")
+        let id: String?
+        if let rawId = tData["id"] as? String, !rawId.isEmpty {
+            id = rawId
+        } else if let uri = tData["uri"] as? String {
+            let stripped = uri.replacingOccurrences(of: "spotify:track:", with: "")
+            id = stripped.isEmpty ? nil : stripped
+        } else {
+            id = nil
         }
-        return nil
+        guard let id else { return nil }
+        let sources = ((tData["albumOfTrack"] as? [String: Any])?["coverArt"] as? [String: Any])?["sources"] as? [[String: Any]]
+        let keyframe = (sources?.first?["url"] as? String).flatMap(URL.init(string:))
+        return SpotifyTrackMatch(id: id, keyframeURL: keyframe)
     }
 
     private func fetchSpotifyCanvazURL(token: String, clientToken: String?, trackURI: String) async -> URL? {
@@ -474,27 +573,139 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         reqMsg.append(encodeVarint(trackMsg.count))
         reqMsg.append(trackMsg)
 
-        var headers = [
+        let baseHeaders = [
             "Authorization": "Bearer \(token)",
             "Content-Type": "application/x-protobuf",
             "Accept": "application/protobuf",
             "User-Agent": "Spotify/9.0.34.593 iOS/18.4 (iPhone15,3)"
         ]
+        var attempts: [[String: String]] = []
         if let clientToken, !clientToken.isEmpty {
-            headers["client-token"] = clientToken
+            var withClient = baseHeaders
+            withClient["client-token"] = clientToken
+            attempts.append(withClient)
         }
-        guard let resp = try? await http.send(
-            url: url,
-            method: "POST",
-            headers: headers,
-            body: reqMsg
-        ), resp.isSuccess else { return nil }
+        attempts.append(baseHeaders)
 
-        guard let rawText = String(data: resp.data, encoding: .isoLatin1),
-              let match = firstMatch(in: rawText, pattern: #"https://canvaz\.scdn\.co/[^"\s\x00-\x1F]+\.mp4"#) else {
+        for headers in attempts {
+            guard let resp = try? await http.send(
+                url: url,
+                method: "POST",
+                headers: headers,
+                body: reqMsg,
+                timeout: 12
+            ) else { continue }
+            if resp.isSuccess {
+                if let decoded = Self.decodeSpotifyCanvazURL(from: resp.data) {
+                    return decoded
+                }
+                if let rawText = String(data: resp.data, encoding: .isoLatin1),
+                   let match = firstMatch(in: rawText, pattern: #"https://canvaz\.scdn\.co/[^"\s\x00-\x1F]+\.mp4"#),
+                   let fallbackURL = URL(string: match) {
+                    return fallbackURL
+                }
+                return nil
+            }
+            if ![400, 401, 403].contains(resp.statusCode) {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Decodes `EntityCanvazResponse { repeated Canvaz canvases = 1; }` where
+    /// `Canvaz { string url = 2; Type type = 3; }` (`0=IMAGE, 1=VIDEO, 2=VIDEO_LOOPING, 3=VIDEO_LOOPING_RANDOM, 4=GIF`).
+    private nonisolated static func decodeSpotifyCanvazURL(from data: Data) -> URL? {
+        let bytes = Array(data)
+        var candidates: [(url: URL, rank: Int)] = []
+        var offset = 0
+
+        while let (field, wire, next) = readProtoTag(bytes, from: offset) {
+            offset = next
+            if field == 1 && wire == 2 {
+                guard let (len, start) = readProtoVarint(bytes, from: offset) else { break }
+                let end = start + Int(len)
+                guard end <= bytes.count else { break }
+                offset = end
+
+                var sub = start
+                var urlStr: String?
+                var mediaType: UInt64 = 2 // Default to looping video if omitted.
+                while sub < end, let (sf, sw, sn) = readProtoTag(bytes, from: sub) {
+                    sub = sn
+                    if sf == 2 && sw == 2 {
+                        guard let (slen, sstart) = readProtoVarint(bytes, from: sub),
+                              sstart + Int(slen) <= end else { break }
+                        urlStr = String(bytes: bytes[sstart..<(sstart + Int(slen))], encoding: .utf8)
+                        sub = sstart + Int(slen)
+                    } else if (sf == 3 || sf == 4) && sw == 0 {
+                        guard let (val, snext) = readProtoVarint(bytes, from: sub) else { break }
+                        mediaType = val
+                        sub = snext
+                    } else {
+                        guard let skipped = skipProtoField(bytes, wireType: sw, from: sub, limit: end) else { break }
+                        sub = skipped
+                    }
+                }
+                let lowerExt = urlStr.flatMap(URL.init(string:))?.pathExtension.lowercased() ?? ""
+                let isImageURL = ["jpg", "jpeg", "png", "webp"].contains(lowerExt)
+                if let urlStr,
+                   let parsed = URL(string: urlStr),
+                   parsed.scheme == "https",
+                   !isImageURL,
+                   mediaType != 0 {
+                    let rank: Int
+                    switch mediaType {
+                    case 2: rank = 0 // VIDEO_LOOPING
+                    case 3: rank = 1 // VIDEO_LOOPING_RANDOM
+                    case 1: rank = 2 // VIDEO
+                    case 4: rank = 3 // GIF
+                    default: rank = 4
+                    }
+                    candidates.append((parsed, rank))
+                }
+            } else {
+                guard let skipped = skipProtoField(bytes, wireType: wire, from: offset, limit: bytes.count) else { break }
+                offset = skipped
+            }
+        }
+        return candidates.min(by: { $0.rank < $1.rank })?.url
+    }
+
+    private nonisolated static func readProtoVarint(_ bytes: [UInt8], from start: Int) -> (UInt64, Int)? {
+        var result: UInt64 = 0
+        var shift: UInt64 = 0
+        var idx = start
+        while idx < bytes.count && shift < 64 {
+            let b = bytes[idx]
+            idx += 1
+            result |= UInt64(b & 0x7F) << shift
+            if (b & 0x80) == 0 { return (result, idx) }
+            shift += 7
+        }
+        return nil
+    }
+
+    private nonisolated static func readProtoTag(_ bytes: [UInt8], from start: Int) -> (field: UInt64, wire: UInt64, next: Int)? {
+        guard start < bytes.count, let (tag, next) = readProtoVarint(bytes, from: start) else { return nil }
+        return (tag >> 3, tag & 0x07, next)
+    }
+
+    private nonisolated static func skipProtoField(_ bytes: [UInt8], wireType: UInt64, from start: Int, limit: Int) -> Int? {
+        switch wireType {
+        case 0:
+            return readProtoVarint(bytes, from: start).map(\.1)
+        case 1:
+            return (start + 8 <= limit) ? start + 8 : nil
+        case 2:
+            guard let (len, next) = readProtoVarint(bytes, from: start),
+                  next + Int(len) <= limit else { return nil }
+            return next + Int(len)
+        case 5:
+            return (start + 4 <= limit) ? start + 4 : nil
+        default:
             return nil
         }
-        return URL(string: match)
     }
 
     private func encodeVarint(_ value: Int) -> Data {

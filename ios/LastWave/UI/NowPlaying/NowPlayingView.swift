@@ -15,9 +15,14 @@ struct NowPlayingView: View {
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Namespace private var deckMorphNS
+    @Namespace private var sheetZoomNS
+
     @State private var isScrubbing = false
     @State private var scrubPositionMs: Double = 0
     @State private var showLyrics = false
+    @State private var isUtilityExpanded = false
+    @State private var dismissDragY: CGFloat = 0
     @State private var showQueueSheet = false
     @State private var showEqualizerSheet = false
     @State private var showTagEditorSheet = false
@@ -30,6 +35,14 @@ struct NowPlayingView: View {
     @State private var skipPulse = 0
     @State private var favoritePulse = 0
     @State private var canvasPulse = 0
+
+    private var useClearGlass: Bool {
+        appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil
+    }
+
+    private var glassVariant: GlassStyleVariant {
+        useClearGlass ? .clear : .regular
+    }
 
     private var playbackState: PlaybackState {
         appModel.playback.state
@@ -49,6 +62,10 @@ struct NowPlayingView: View {
             let isSplit = geo.size.width > geo.size.height && (layout.metrics.isTablet || geo.size.width >= 540)
             let isCompactHeight = geo.size.height < 600
 
+            let dragProgress = min(max(dismissDragY / 260, 0), 1)
+            let dragCornerRadius: CGFloat = dismissDragY > 0 ? min(38, dismissDragY * 0.24) : 0
+            let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.92, 1.0 - dragProgress * 0.06) : 1.0)
+
             ZStack {
                 stageBackground(isSplit: isSplit)
 
@@ -61,6 +78,11 @@ struct NowPlayingView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: dragCornerRadius, style: .continuous))
+            .scaleEffect(dragScale)
+            .offset(y: dismissDragY > 0 ? dismissDragY * 0.85 : 0)
+            .opacity(1.0 - Double(dragProgress) * 0.14)
+            .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
         }
         .foregroundStyle(.white)
         .task(id: currentTrack?.id) {
@@ -74,10 +96,24 @@ struct NowPlayingView: View {
             seekFlashTask = nil
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 36)
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    guard !isScrubbing,
+                          value.translation.height > 0,
+                          abs(value.translation.height) > abs(value.translation.width) * 1.15 else { return }
+                    dismissDragY = value.translation.height
+                }
                 .onEnded { value in
-                    guard value.translation.height > 110,
-                          abs(value.translation.width) < 90 else { return }
+                    let dy = value.translation.height
+                    let predictedY = value.predictedEndTranslation.height
+                    let isVerticalPull = abs(dy) > abs(value.translation.width) * 1.15
+                    guard !isScrubbing, isVerticalPull, (dy > 110 || predictedY > 240) else {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            dismissDragY = 0
+                        }
+                        return
+                    }
+                    dismissDragY = 0
                     withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                         appModel.isNowPlayingPresented = false
                     }
@@ -85,9 +121,11 @@ struct NowPlayingView: View {
         )
         .sheet(isPresented: $showQueueSheet) {
             QueueSheet()
+                .zoomSheetPresentation(sourceID: "queue", in: sheetZoomNS)
         }
         .sheet(isPresented: $showEqualizerSheet) {
             EqualizerView()
+                .zoomSheetPresentation(sourceID: "studio", in: sheetZoomNS)
         }
         .sheet(isPresented: $showTagEditorSheet) {
             if let track = currentTrack {
@@ -97,12 +135,14 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showShareCardSheet) {
             if let track = currentTrack {
                 ShareLyricCardSheet(track: track)
+                    .zoomSheetPresentation(sourceID: "share", in: sheetZoomNS)
             }
         }
         .sheet(isPresented: $showListenTogetherSheet) {
             NavigationStack {
                 ListenTogetherView()
             }
+            .zoomSheetPresentation(sourceID: "jam", in: sheetZoomNS)
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: playTogglePulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
@@ -217,48 +257,50 @@ struct NowPlayingView: View {
     // MARK: Top Bar
 
     private var topBar: some View {
-        HStack(spacing: 6) {
-            HStack {
-                Button {
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                        appModel.isNowPlayingPresented = false
+        let variant = glassVariant
+        return RealGlassContainer(spacing: 16) {
+            HStack(spacing: 6) {
+                HStack {
+                    Button {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            appModel.isNowPlayingPresented = false
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .realLiquidGlass(in: Circle(), variant: variant, interactive: true, fallbackColor: Color.white.opacity(0.14))
+                            .realGlassEffectID("topDismiss", in: deckMorphNS)
+                            .contentShape(Circle())
                     }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color.white.opacity(0.12), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
-                        .contentShape(Circle())
+                    .pressScaleFeedback(scale: 0.90)
+                    .accessibilityLabel("Collapse Now Playing")
+                    Spacer(minLength: 0)
                 }
-                .pressScaleFeedback(scale: 0.90)
-                .accessibilityLabel("Collapse Now Playing")
-                Spacer(minLength: 0)
-            }
-            .frame(width: 92, alignment: .leading)
+                .frame(width: 92, alignment: .leading)
 
-            VStack(spacing: 2) {
-                Text("PLAYING FROM")
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(1.1)
-                    .foregroundStyle(.white.opacity(0.72))
-                Text(playbackState.queue.sourceLabel.uppercased())
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity)
-            .layoutPriority(0)
+                VStack(spacing: 2) {
+                    Text("PLAYING FROM")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(1.1)
+                        .foregroundStyle(.white.opacity(0.72))
+                    Text(playbackState.queue.sourceLabel.uppercased())
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity)
+                .layoutPriority(0)
 
-            HStack(spacing: 4) {
-                AirPlayRouteButton(tintColor: .white, activeTintColor: UIColor(stageAccent))
-                    .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.12), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
-                    .contentShape(Circle())
-                    .accessibilityLabel("AirPlay & Output Route")
+                HStack(spacing: 6) {
+                    AirPlayRouteButton(tintColor: .white, activeTintColor: UIColor(stageAccent))
+                        .frame(width: 44, height: 44)
+                        .realLiquidGlass(in: Circle(), variant: variant, interactive: true, fallbackColor: Color.white.opacity(0.14))
+                        .realGlassEffectID("topRoute", in: deckMorphNS)
+                        .contentShape(Circle())
+                        .accessibilityLabel("AirPlay & Output Route")
 
                 Menu {
                 Button {
@@ -332,17 +374,18 @@ struct NowPlayingView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.12), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+                    .realLiquidGlass(in: Circle(), variant: variant, interactive: true, fallbackColor: Color.white.opacity(0.14))
+                    .realGlassEffectID("topMenu", in: deckMorphNS)
                     .contentShape(Circle())
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel("More Options")
+                }
+                .frame(width: 96, alignment: .trailing)
             }
-            .frame(width: 92, alignment: .trailing)
+            .padding(.horizontal, max(layout.metrics.screenPadding, 14))
         }
-        .padding(.horizontal, max(layout.metrics.screenPadding, 14))
     }
 
     // MARK: Artwork Stage
@@ -351,24 +394,22 @@ struct NowPlayingView: View {
         let isPlaying = playbackState.isPlaying
         let pulseScale: CGFloat = (isPlaying && !reduceMotion) ? 1.012 : 1.0
         let canvasState = appModel.playback.canvasState
-        let showsCanvas = canvasState.isEnabled && canvasState.current != nil
+        let showsCanvas = canvasState.isEnabled && canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
         let shape = RoundedRectangle(cornerRadius: LastWaveRadius.artworkHero, style: .continuous)
 
-        return Group {
+        return ZStack {
+            ArtworkImage(
+                url: currentTrack?.artworkUrl,
+                cornerRadius: LastWaveRadius.artworkHero,
+                symbol: "music.note",
+                size: maxDimension
+            )
             if showsCanvas, let canvas = canvasState.current {
-                // Canvas loop lives inside the hero cover, matching Apple Music Motion artwork.
-                CanvasVideoView(url: canvas.videoURL, isEnabled: canvasState.isEnabled)
+                // Canvas loop overlays cover seamlessly with local-cached 1:1 MP4 first and remote fallback.
+                CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: canvasState.isEnabled, fallbackURL: canvas.fallbackURL)
                     .frame(width: maxDimension, height: maxDimension)
                     .clipShape(shape)
                     .transition(.opacity)
-            } else {
-                ArtworkImage(
-                    url: currentTrack?.artworkUrl,
-                    cornerRadius: LastWaveRadius.artworkHero,
-                    symbol: "music.note",
-                    size: maxDimension
-                )
-                .transition(.opacity)
             }
         }
         .frame(width: maxDimension, height: maxDimension)
@@ -518,6 +559,7 @@ struct NowPlayingView: View {
 
     private var badgesRow: some View {
         ScrollView(.horizontal) {
+            RealGlassContainer(spacing: 8) {
             HStack(spacing: 8) {
                 if let specs = playbackState.audioSpecs {
                     let label = specs.isHiRes
@@ -547,9 +589,15 @@ struct NowPlayingView: View {
                         }
                         .foregroundStyle(stageAccent)
                         .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(stageAccent.opacity(0.22), in: Capsule(style: .continuous))
-                        .overlay(Capsule(style: .continuous).strokeBorder(stageAccent.opacity(0.26), lineWidth: 0.7))
+                        .frame(minHeight: 36)
+                        .realLiquidGlass(
+                            in: Capsule(style: .continuous),
+                            variant: glassVariant,
+                            tint: stageAccent,
+                            tintOpacity: 0.24,
+                            interactive: true,
+                            fallbackColor: stageAccent.opacity(0.22)
+                        )
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
@@ -630,6 +678,7 @@ struct NowPlayingView: View {
                 }
             }
             .padding(.vertical, 2)
+            }
         }
         .scrollIndicators(.hidden)
     }
@@ -704,11 +753,14 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(isActive ? stageAccent : .white)
         .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .background((isActive ? stageAccent : Color.white).opacity(isActive ? 0.22 : 0.12), in: Capsule(style: .continuous))
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder((isActive ? stageAccent : Color.white).opacity(0.24), lineWidth: 0.7)
+        .frame(minHeight: 34)
+        .realLiquidGlass(
+            in: Capsule(style: .continuous),
+            variant: glassVariant,
+            tint: isActive ? stageAccent : nil,
+            tintOpacity: 0.22,
+            interactive: true,
+            fallbackColor: (isActive ? stageAccent : Color.white).opacity(isActive ? 0.22 : 0.12)
         )
     }
 
@@ -918,62 +970,228 @@ struct NowPlayingView: View {
 
     private func bottomDeckBar(accent: Color) -> some View {
         let queueCount = playbackState.queue.items.count
-        return HStack(spacing: 10) {
-            Button {
-                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                    showLyrics.toggle()
-                }
-            } label: {
-                deckLabel("Lyrics", symbol: showLyrics ? "quote.bubble.fill" : "quote.bubble", isActive: showLyrics, accent: accent)
-            }
-            .pressScaleFeedback(scale: 0.94)
-            .accessibilityLabel("Synced Lyrics")
-            .accessibilityValue(showLyrics ? "Shown" : "Hidden")
+        let variant = glassVariant
+        let hapticsOn = appModel.playback.hapticsEngine.state.config.enabled
+        let canvasOn = appModel.playback.canvasState.isEnabled
+        let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
 
-            Button {
-                showEqualizerSheet = true
-            } label: {
-                deckLabel("Studio", symbol: "slider.vertical.3", isActive: false, accent: accent)
-            }
-            .pressScaleFeedback(scale: 0.94)
-            .accessibilityLabel("Audio Studio")
+        return RealGlassContainer(spacing: 16) {
+            VStack(spacing: 8) {
+                if isUtilityExpanded {
+                    HStack(spacing: 10) {
+                        Button {
+                            canvasPulse += 1
+                            appModel.playback.toggleCanvas()
+                        } label: {
+                            utilityCircleLabel(
+                                symbol: canvasOn ? "play.rectangle.fill" : "play.rectangle",
+                                isActive: canvasOn,
+                                accent: accent,
+                                variant: variant
+                            )
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .realGlassEffectID("utilCanvas", in: deckMorphNS)
+                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
+                        .realGlassTransitionMatched()
+                        .accessibilityLabel("Canvas Video")
+                        .accessibilityValue(canvasOn ? "On" : "Off")
 
-            Button {
-                showQueueSheet = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "list.bullet")
-                    Text(queueCount > 1 ? "Queue · \(queueCount)" : "Queue")
-                        .monospacedDigit()
+                        Button {
+                            appModel.playback.hapticsEngine.toggle()
+                        } label: {
+                            utilityCircleLabel(
+                                symbol: "waveform.path.ecg",
+                                isActive: hapticsOn,
+                                accent: accent,
+                                variant: variant
+                            )
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .realGlassEffectID("utilHaptics", in: deckMorphNS)
+                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
+                        .realGlassTransitionMatched()
+                        .accessibilityLabel("Music Haptics")
+                        .accessibilityValue(hapticsOn ? "On" : "Off")
+
+                        Menu {
+                            Button("Off") { appModel.playback.clearSleepTimer() }
+                            Button {
+                                appModel.playback.setSleepTimerAtEndOfTrack()
+                            } label: {
+                                Label(
+                                    "End of Track",
+                                    systemImage: playbackState.sleepTimerEndOfTrack ? "checkmark" : "music.note"
+                                )
+                            }
+                            Divider()
+                            Button("15 Minutes") { appModel.playback.setSleepTimer(seconds: 900) }
+                            Button("30 Minutes") { appModel.playback.setSleepTimer(seconds: 1800) }
+                            Button("45 Minutes") { appModel.playback.setSleepTimer(seconds: 2700) }
+                            Button("60 Minutes") { appModel.playback.setSleepTimer(seconds: 3600) }
+                        } label: {
+                            utilityCircleLabel(
+                                symbol: sleepActive ? "timer.circle.fill" : "timer",
+                                isActive: sleepActive,
+                                accent: accent,
+                                variant: variant
+                            )
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .realGlassEffectID("utilSleep", in: deckMorphNS)
+                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
+                        .realGlassTransitionMatched()
+                        .accessibilityLabel("Sleep Timer")
+
+                        if currentTrack != nil {
+                            Button {
+                                showShareCardSheet = true
+                            } label: {
+                                utilityCircleLabel(
+                                    symbol: "quote.bubble",
+                                    isActive: false,
+                                    accent: accent,
+                                    variant: variant
+                                )
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .zoomTransitionSource(id: "share", in: sheetZoomNS)
+                            .realGlassEffectID("utilShare", in: deckMorphNS)
+                            .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Share Lyric Card")
+                        }
+
+                        Button {
+                            showListenTogetherSheet = true
+                        } label: {
+                            utilityCircleLabel(
+                                symbol: "person.2.wave.2",
+                                isActive: false,
+                                accent: accent,
+                                variant: variant
+                            )
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .zoomTransitionSource(id: "jam", in: sheetZoomNS)
+                        .realGlassEffectID("utilJam", in: deckMorphNS)
+                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
+                        .realGlassTransitionMaterialize()
+                        .accessibilityLabel("Listen Together")
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                 }
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.88)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                .background(Color.white.opacity(0.12), in: Capsule(style: .continuous))
-                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
-                .contentShape(Capsule(style: .continuous))
+
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            showLyrics.toggle()
+                        }
+                    } label: {
+                        deckLabel("Lyrics", symbol: showLyrics ? "quote.bubble.fill" : "quote.bubble", isActive: showLyrics, accent: accent, variant: variant)
+                    }
+                    .pressScaleFeedback(scale: 0.94)
+                    .realGlassEffectID("deckLyrics", in: deckMorphNS)
+                    .accessibilityLabel("Synced Lyrics")
+                    .accessibilityValue(showLyrics ? "Shown" : "Hidden")
+
+                    Button {
+                        showEqualizerSheet = true
+                    } label: {
+                        deckLabel("Studio", symbol: "slider.vertical.3", isActive: false, accent: accent, variant: variant)
+                    }
+                    .pressScaleFeedback(scale: 0.94)
+                    .zoomTransitionSource(id: "studio", in: sheetZoomNS)
+                    .realGlassEffectID("deckStudio", in: deckMorphNS)
+                    .accessibilityLabel("Audio Studio")
+
+                    Button {
+                        showQueueSheet = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "list.bullet")
+                            Text(queueCount > 1 ? "Queue · \(queueCount)" : "Queue")
+                                .monospacedDigit()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .realLiquidGlass(in: Capsule(style: .continuous), variant: variant, interactive: true, fallbackColor: Color.white.opacity(0.14))
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .pressScaleFeedback(scale: 0.94)
+                    .zoomTransitionSource(id: "queue", in: sheetZoomNS)
+                    .realGlassEffectID("deckQueue", in: deckMorphNS)
+                    .accessibilityLabel("Playback Queue")
+                    .accessibilityValue("\(queueCount) tracks")
+
+                    Button {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            isUtilityExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isUtilityExpanded ? "xmark" : "ellipsis")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(isUtilityExpanded ? accent : .white)
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                            .frame(width: 44, height: 44)
+                            .realLiquidGlass(
+                                in: Circle(),
+                                variant: variant,
+                                tint: isUtilityExpanded ? accent : nil,
+                                tintOpacity: 0.22,
+                                interactive: true,
+                                fallbackColor: Color.white.opacity(0.14)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .pressScaleFeedback(scale: 0.90)
+                    .realGlassEffectID("deckToggle", in: deckMorphNS)
+                    .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
+                    .accessibilityLabel(isUtilityExpanded ? "Hide Quick Tools" : "More Player Tools")
+                }
             }
-            .pressScaleFeedback(scale: 0.94)
-            .accessibilityLabel("Playback Queue")
-            .accessibilityValue("\(queueCount) tracks")
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
     }
 
-    private func deckLabel(_ title: String, symbol: String, isActive: Bool, accent: Color) -> some View {
+    private func deckLabel(_ title: String, symbol: String, isActive: Bool, accent: Color, variant: GlassStyleVariant) -> some View {
         Label(title, systemImage: symbol)
             .font(.caption.weight(.semibold))
             .lineLimit(1)
-            .minimumScaleFactor(0.88)
+            .minimumScaleFactor(0.84)
             .foregroundStyle(isActive ? accent : .white)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .frame(minHeight: 44)
-            .background((isActive ? accent : Color.white).opacity(isActive ? 0.24 : 0.12), in: Capsule(style: .continuous))
-            .overlay(Capsule(style: .continuous).strokeBorder((isActive ? accent : Color.white).opacity(0.22), lineWidth: 0.7))
+            .realLiquidGlass(
+                in: Capsule(style: .continuous),
+                variant: variant,
+                tint: isActive ? accent : nil,
+                tintOpacity: 0.24,
+                interactive: true,
+                fallbackColor: (isActive ? accent : Color.white).opacity(isActive ? 0.24 : 0.14)
+            )
             .contentShape(Capsule(style: .continuous))
+    }
+
+    private func utilityCircleLabel(symbol: String, isActive: Bool, accent: Color, variant: GlassStyleVariant) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(isActive ? accent : .white)
+            .frame(width: 44, height: 44)
+            .realLiquidGlass(
+                in: Circle(),
+                variant: variant,
+                tint: isActive ? accent : nil,
+                tintOpacity: 0.24,
+                interactive: true,
+                fallbackColor: (isActive ? accent : Color.white).opacity(isActive ? 0.24 : 0.14)
+            )
+            .contentShape(Circle())
     }
 
     // MARK: Helpers

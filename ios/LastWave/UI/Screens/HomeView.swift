@@ -72,6 +72,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .softScrollEdge()
         .refreshable {
             await appModel.loadHome(force: true)
             await appModel.refreshLibrary()

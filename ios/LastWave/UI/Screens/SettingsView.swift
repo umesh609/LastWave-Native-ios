@@ -34,6 +34,8 @@ struct SettingsView: View {
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Namespace private var settingsZoomNS
+
     @State private var showOnboardingSheet = false
     @State private var showEqualizerSheet = false
     @State private var showAccountsSheet = false
@@ -42,6 +44,7 @@ struct SettingsView: View {
     @State private var showRemoteDesktopSheet = false
     @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
     @State private var storageBytes: Int64?
+    @State private var canvasCacheBytes: Int64?
     @State private var showClearHistoryConfirm = false
     @State private var backupDocument: BackupFileDocument?
     @State private var showBackupExporter = false
@@ -71,24 +74,29 @@ struct SettingsView: View {
             } onCancel: {
                 showOnboardingSheet = false
             }
+            .zoomSheetPresentation(sourceID: "onboarding", in: settingsZoomNS)
         }
         .sheet(isPresented: $showEqualizerSheet) {
             EqualizerView()
+                .zoomSheetPresentation(sourceID: "studio", in: settingsZoomNS)
         }
         .sheet(isPresented: $showAccountsSheet) {
             NavigationStack {
                 AccountsView()
             }
+            .zoomSheetPresentation(sourceID: "accounts", in: settingsZoomNS)
         }
         .sheet(isPresented: $showAddonsSheet) {
             NavigationStack {
                 AddonsView()
             }
+            .zoomSheetPresentation(sourceID: "addons", in: settingsZoomNS)
         }
         .sheet(isPresented: $showListenTogetherSheet) {
             NavigationStack {
                 ListenTogetherView()
             }
+            .zoomSheetPresentation(sourceID: "jam", in: settingsZoomNS)
         }
         .sheet(isPresented: $showRemoteDesktopSheet) {
             NavigationStack {
@@ -242,13 +250,13 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         settingsSection("Appearance") {
-            // Interface Style Switcher (Liquid Glass vs Wave Signature)
+            // Interface Style Switcher (Apple Music · Kavsoft Glass · Waves · EeveeSpotify)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Interface Style · \(theme.uiStyle.title)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.secondaryText)
 
-                HStack(spacing: 10) {
+                VStack(spacing: 8) {
                     ForEach(UIExperienceStyle.allCases) { style in
                         let isSelected = theme.uiStyle == style
                         let fg = theme.accent.contrastingForeground
@@ -258,38 +266,47 @@ struct SettingsView: View {
                             }
                             appModel.showToast("Interface · \(style.title)")
                         } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isSelected ? fg.opacity(0.18) : theme.accent.opacity(0.12))
+                                        .frame(width: 34, height: 34)
                                     Image(systemName: style.symbol)
                                         .font(.system(size: 15, weight: .semibold))
-                                    Spacer()
-                                    if isSelected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 14))
-                                    }
+                                        .foregroundStyle(isSelected ? fg : theme.accent)
                                 }
-                                Text(style.title)
-                                    .font(.caption.weight(.bold))
-                                    .lineLimit(1)
-                                Text(style.subtitle)
-                                    .font(.system(size: 10))
-                                    .opacity(isSelected ? 0.85 : 0.72)
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(style.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text(style.subtitle)
+                                        .font(.caption)
+                                        .opacity(isSelected ? 0.88 : 0.74)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+
+                                Spacer(minLength: 8)
+
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(isSelected ? fg : theme.secondaryText.opacity(0.55))
                             }
                             .foregroundStyle(isSelected ? fg : theme.primaryText)
-                            .padding(11)
-                            .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                             .background {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .fill(isSelected ? theme.accent : theme.subtleFill)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .strokeBorder(isSelected ? Color.white.opacity(0.24) : theme.hairlineBorder, lineWidth: 0.7)
                                     )
                             }
                         }
-                        .pressScaleFeedback(scale: 0.96)
+                        .pressScaleFeedback(scale: 0.98)
                         .accessibilityLabel("\(style.title), \(style.subtitle)")
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
@@ -407,9 +424,10 @@ struct SettingsView: View {
                 symbol: "slider.horizontal.below.rectangle",
                 tint: theme.accent,
                 title: "Change Device & Display",
-                subtitle: "Re-run onboarding for device, ratio and density",
+                subtitle: "Re-run onboarding for interface, device, Spotify, Canvas and haptics",
                 action: { showOnboardingSheet = true }
             )
+            .zoomTransitionSource(id: "onboarding", in: settingsZoomNS)
 
             rowDivider()
 
@@ -556,6 +574,7 @@ struct SettingsView: View {
                 subtitle: "YouTube Music, Spotify and streaming sources",
                 action: { showAccountsSheet = true }
             )
+            .zoomTransitionSource(id: "accounts", in: settingsZoomNS)
             rowDivider()
             settingsRow(
                 symbol: "puzzlepiece.fill",
@@ -564,6 +583,7 @@ struct SettingsView: View {
                 subtitle: "Hi-Res lossless sources, SponsorBlock and lyrics providers",
                 action: { showAddonsSheet = true }
             )
+            .zoomTransitionSource(id: "addons", in: settingsZoomNS)
             rowDivider()
             settingsRow(
                 symbol: "person.2.fill",
@@ -572,6 +592,7 @@ struct SettingsView: View {
                 subtitle: "Host or join a shared listening session",
                 action: { showListenTogetherSheet = true }
             )
+            .zoomTransitionSource(id: "jam", in: settingsZoomNS)
         }
     }
 
@@ -620,6 +641,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+            .zoomTransitionSource(id: "studio", in: settingsZoomNS)
 
             rowDivider()
 
@@ -636,7 +658,7 @@ struct SettingsView: View {
 
             ToggleRow(
                 title: "Canvas Video Backgrounds",
-                subtitle: "Looping artwork visuals in the player + keyframe on the Lock Screen",
+                subtitle: "Looping Canvas visuals in the player + iOS 26 Lock Screen",
                 systemImage: "video.fill",
                 tint: theme.accent,
                 isOn: Binding(
@@ -673,13 +695,16 @@ struct SettingsView: View {
                         .foregroundStyle(theme.primaryText)
                     if let storageBytes {
                         Text("\(appModel.downloads.count) tracks stored locally · \(formattedBytes(storageBytes))")
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(theme.secondaryText)
                     } else {
                         Text("\(appModel.downloads.count) tracks stored locally")
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(theme.secondaryText)
                     }
+                    Text("Canvas video cache · \(formattedBytes(canvasCacheBytes ?? 0))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(theme.secondaryText)
                 }
                 Spacer()
                 Button {
@@ -694,12 +719,20 @@ struct SettingsView: View {
             rowDivider()
 
             Button {
-                Task { await appModel.clearCanvasCache() }
+                Task { @MainActor in
+                    await appModel.clearCanvasCache()
+                    await refreshStorageStats()
+                }
             } label: {
                 Label("Clear Canvas Video Cache", systemImage: "trash")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
+
+            Text("Spotify Canvas works best when signed in with an sp_dc cookie (falls back to Apple Music Motion automatically). After signing in to Spotify, tap Clear Canvas Video Cache once to re-resolve previously cached tracks. iOS 26+ animates the Lock Screen automatically when Canvas is enabled and Low Power Mode / Reduce Motion are off; iOS 18–25 displays the Canvas keyframe.")
+                .font(.caption2)
+                .foregroundStyle(theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
 
             Button {
                 appModel.clearArtworkCache()
@@ -722,6 +755,7 @@ struct SettingsView: View {
     @MainActor
     private func refreshStorageStats() async {
         storageBytes = await appModel.downloadStorageBytes()
+        canvasCacheBytes = await CanvasMediaManager.shared.videoCacheStorageBytes()
     }
 
     private func formattedBytes(_ bytes: Int64) -> String {

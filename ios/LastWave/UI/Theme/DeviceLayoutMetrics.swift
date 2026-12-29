@@ -218,21 +218,57 @@ public final class LayoutPreferences {
         didSet { defaults.set(density.rawValue, forKey: Self.densityKey) }
     }
 
+    /// Live root container size captured from GeometryReader so auto aspect ratios match the physical screen.
+    public var liveScreenSize: CGSize = .zero
+
     public init(defaults: UserDefaults = AppGroupSync.shared.defaults) {
         self.defaults = defaults
-        self.devicePreset = DeviceModelPreset(rawValue: defaults.string(forKey: Self.deviceKey) ?? "") ?? .standard61
+        self.devicePreset = DeviceModelPreset(rawValue: defaults.string(forKey: Self.deviceKey) ?? "") ?? .pro63
         self.aspectPreset = AspectRatioPreset(rawValue: defaults.string(forKey: Self.ratioKey) ?? "") ?? .automatic
         self.density = DensityPreset(rawValue: defaults.string(forKey: Self.densityKey) ?? "") ?? .standard
     }
 
-    /// Ratio used by live preview frames and layout math.
+    /// Tall ratio (`longSide / shortSide`, e.g. `19.5 / 9.0 = 2.167`).
     public var effectiveRatio: CGFloat {
-        aspectPreset.ratio ?? devicePreset.nativeRatio
+        if let manual = aspectPreset.ratio { return manual }
+        if liveScreenSize.width > 1, liveScreenSize.height > 1 {
+            let shortSide = min(liveScreenSize.width, liveScreenSize.height)
+            let longSide = max(liveScreenSize.width, liveScreenSize.height)
+            let measured = longSide / shortSide
+            if measured >= 1.2 && measured <= 2.4 { return measured }
+        }
+        return devicePreset.nativeRatio
+    }
+
+    /// SwiftUI aspect ratio (`width / height`, e.g. `9.0 / 19.5 ≈ 0.4615` for portrait frames).
+    public var portraitAspectRatio: CGFloat {
+        1.0 / max(effectiveRatio, 1.0)
     }
 
     public var effectiveBucket: AspectRatioBucket {
         if let override = aspectPreset.bucket { return override }
+        if liveScreenSize.width > 1, liveScreenSize.height > 1 {
+            let shortSide = min(liveScreenSize.width, liveScreenSize.height)
+            let longSide = max(liveScreenSize.width, liveScreenSize.height)
+            let r = longSide / shortSide
+            if shortSide >= 700 || r < 1.55 { return .tablet }
+            if r < 1.85 { return .compact }
+            if r < 2.10 { return .standard }
+            if r < 2.20 { return .tall }
+            return .ultraTall
+        }
         return devicePreset.defaultBucket
+    }
+
+    public func syncLiveScreen(size: CGSize, store: DevicePreferencesStore) {
+        guard size.width > 100, size.height > 100 else { return }
+        guard abs(liveScreenSize.width - size.width) > 1 || abs(liveScreenSize.height - size.height) > 1 else { return }
+        liveScreenSize = size
+        if aspectPreset == .automatic {
+            let shortSide = min(Double(size.width), Double(size.height))
+            let longSide = max(Double(size.width), Double(size.height))
+            store.updateScreenGeometry(widthPoints: shortSide, heightPoints: longSide, isPad: shortSide >= 700)
+        }
     }
 
     public var effectiveCornerRadius: CGFloat {

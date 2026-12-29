@@ -2,13 +2,51 @@ import SwiftUI
 
 // MARK: - Search
 
+enum SearchResultFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case offline
+    case favorites
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .offline: return "Offline"
+        case .favorites: return "Favorites"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .all: return "music.note.list"
+        case .offline: return "arrow.down.circle.fill"
+        case .favorites: return "heart.fill"
+        }
+    }
+}
+
 struct SearchView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.lastWaveBottomClearance) private var bottomClearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var resultFilter: SearchResultFilter = .all
     @State private var pendingDownloadRemoval: PlayableTrack?
+
+    private var filteredResults: [PlayableTrack] {
+        switch resultFilter {
+        case .all:
+            return appModel.searchResults
+        case .offline:
+            let ids = Set(appModel.downloads.map(\.id))
+            return appModel.searchResults.filter { ids.contains($0.id) }
+        case .favorites:
+            let ids = Set(appModel.favorites.map(\.id))
+            return appModel.searchResults.filter { ids.contains($0.id) }
+        }
+    }
 
     private let suggestions = [
         "Lo-fi beats", "K-Pop", "Bollywood", "Jazz", "Phonk",
@@ -34,6 +72,7 @@ struct SearchView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .softScrollEdge()
         .scrollDismissesKeyboard(.interactively)
         .confirmationDialog(
             "Remove download?",
@@ -183,13 +222,14 @@ struct SearchView: View {
                 appModel.clearSearchState()
             }
         } else {
+            let visibleTracks = filteredResults
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Top Results")
                             .font(.system(.title3, weight: .bold))
                             .foregroundStyle(theme.primaryText)
-                        Text("\(appModel.searchResults.count) songs for “\(appModel.searchQuery)”")
+                        Text("\(visibleTracks.count) songs for “\(appModel.searchQuery)”")
                             .font(.system(.caption).monospacedDigit())
                             .foregroundStyle(theme.secondaryText)
                             .lineLimit(1)
@@ -197,25 +237,44 @@ struct SearchView: View {
                     Spacer(minLength: 8)
                     Button {
                         Task { @MainActor in
-                            let results = appModel.searchResults
-                            guard !results.isEmpty else { return }
+                            guard !visibleTracks.isEmpty else { return }
                             if !appModel.playback.state.queue.shuffleEnabled {
                                 appModel.playback.toggleShuffle()
                             }
-                            let start = Int.random(in: 0..<results.count)
-                            await appModel.play(tracks: results, startIndex: start, source: "Search · \(appModel.searchQuery)")
+                            let start = Int.random(in: 0..<visibleTracks.count)
+                            await appModel.play(tracks: visibleTracks, startIndex: start, source: "Search · \(appModel.searchQuery)")
                         }
                     } label: {
                         Label("Shuffle", systemImage: "shuffle")
                     }
                     .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
+                    .disabled(visibleTracks.isEmpty)
                 }
 
+                GlassSegmentedControl(
+                    options: SearchResultFilter.allCases,
+                    selection: $resultFilter,
+                    tint: theme.accent,
+                    title: \.title,
+                    symbol: \.symbol
+                )
+
+                if visibleTracks.isEmpty {
+                    EmptyStateCard(
+                        symbol: resultFilter.symbol,
+                        title: "No \(resultFilter.title.lowercased()) matches",
+                        message: "None of the results for “\(appModel.searchQuery)” are in your \(resultFilter.title.lowercased()).",
+                        actionTitle: "Show All Results"
+                    ) {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                            resultFilter = .all
+                        }
+                    }
+                } else {
                 Button {
                     Task { @MainActor in
-                        let results = appModel.searchResults
-                        guard !results.isEmpty else { return }
-                        await appModel.play(tracks: results, startIndex: 0, source: "Search · \(appModel.searchQuery)")
+                        guard !visibleTracks.isEmpty else { return }
+                        await appModel.play(tracks: visibleTracks, startIndex: 0, source: "Search · \(appModel.searchQuery)")
                     }
                 } label: {
                     Label("Play All", systemImage: "play.fill")
@@ -225,7 +284,7 @@ struct SearchView: View {
                 .buttonStyle(ProminentButtonStyle())
 
                 LazyVStack(spacing: 8) {
-                    ForEach(Array(appModel.searchResults.enumerated()), id: \.element.id) { index, track in
+                    ForEach(Array(visibleTracks.enumerated()), id: \.element.id) { index, track in
                         TrackRow(
                             track: track,
                             index: index + 1,
@@ -234,7 +293,7 @@ struct SearchView: View {
                             isFavorite: appModel.isFavorite(trackId: track.id),
                             onPlay: {
                                 Task { @MainActor in
-                                    await appModel.play(track: track, in: appModel.searchResults, source: "Search · \(appModel.searchQuery)")
+                                    await appModel.play(track: track, in: visibleTracks, source: "Search · \(appModel.searchQuery)")
                                 }
                             },
                             onFavorite: {
@@ -273,6 +332,7 @@ struct SearchView: View {
                             }
                         }
                     }
+                }
                 }
             }
         }

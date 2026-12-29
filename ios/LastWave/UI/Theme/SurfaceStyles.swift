@@ -129,153 +129,142 @@ struct SurfaceCard<Content: View>: View {
     }
 }
 
-// MARK: - Liquid Glass Bar Chrome
+// MARK: - Real Native iOS 26 Liquid Glass
 
-/// Specular highlight + curved rim helper used exclusively by `LiquidGlassBarModifier`.
-private struct GlassRimOverlay: View {
-    let shape: RoundedRectangle
-    let isDark: Bool
+/// Native Liquid Glass optical variant: `.regular` for content/chrome, `.clear` over live video Canvas.
+enum GlassStyleVariant: Sendable {
+    case regular
+    case clear
+}
+
+/// Groups adjacent Liquid Glass elements inside a single iOS 26 `GlassEffectContainer`
+/// with optional droplet-merge spacing; passes through unchanged prior to iOS 26.
+struct RealGlassContainer<Content: View>: View {
+    var spacing: CGFloat? = nil
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
-        ZStack {
-            shape.strokeBorder(
-                LinearGradient(
-                    stops: isDark
-                        ? [
-                            .init(color: .white.opacity(0.56), location: 0.0),
-                            .init(color: .white.opacity(0.20), location: 0.30),
-                            .init(color: .white.opacity(0.08), location: 0.72),
-                            .init(color: .black.opacity(0.22), location: 1.0),
-                        ]
-                        : [
-                            .init(color: .white.opacity(0.95), location: 0.0),
-                            .init(color: .white.opacity(0.38), location: 0.34),
-                            .init(color: .white.opacity(0.12), location: 0.72),
-                            .init(color: .black.opacity(0.07), location: 1.0),
-                        ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.85
-            )
-
-            shape.inset(by: 0.8)
-                .stroke(Color.black.opacity(isDark ? 0.24 : 0.04), lineWidth: 0.8)
+        if #available(iOS 26, *) {
+            if let spacing {
+                GlassEffectContainer(spacing: spacing) {
+                    content()
+                }
+            } else {
+                GlassEffectContainer {
+                    content()
+                }
+            }
+        } else {
+            content()
         }
-        .allowsHitTesting(false)
     }
 }
 
-/// Liquid-Glass-style chrome reserved exclusively for the two floating bars
-/// (the compact playback bar and the bottom navigation dock).
-///
-/// Five-layer physical emulation: frosted base, theme tint wash, top-light refraction + corner sheen,
-/// specular rim + inset dark hairline, and ambient + accent-bloom shadows.
-/// No Metal shader is referenced, and Reduce Transparency falls back to a solid grouped surface.
-struct LiquidGlassBarModifier: ViewModifier {
-    var cornerRadius: CGFloat = LastWaveRadius.card
+/// Applies genuine Apple iOS 26 Liquid Glass (`glassEffect(_:in:)`) on iOS 26+,
+/// falling back cleanly to a calm grouped surface on iOS 18–25 or when Reduce Transparency is active.
+struct RealLiquidGlassModifier<GlassShape: InsettableShape>: ViewModifier {
+    let shape: GlassShape
+    var variant: GlassStyleVariant = .regular
     var enabled: Bool = true
     var tint: Color? = nil
-    var tintOpacity: Double = 0.14
-    /// Dynamic elevation: animate this from the caller so the shadow responds to playback/scroll state.
-    var elevation: Double = 1.0
-    /// Accent glow that fades in while audio is actively playing.
-    var glowOpacity: Double = 0.0
+    var tintOpacity: Double = 0.18
+    var interactive: Bool = true
+    var fallbackColor: Color? = nil
 
     @Environment(ThemeController.self) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let isDark = colorScheme == .dark
+        let fallback = reduceTransparency
+            ? theme.surface
+            : (fallbackColor ?? (variant == .clear ? Color.black.opacity(isDark ? 0.36 : 0.14) : theme.surface))
 
-        if enabled && !reduceTransparency {
-            content
-                .background {
-                    ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        if let tint {
-                            shape.fill(tint.opacity(isDark ? tintOpacity : tintOpacity * 0.78))
-                        }
-                        LinearGradient(
-                            stops: isDark
-                                ? [
-                                    .init(color: .white.opacity(0.22), location: 0.0),
-                                    .init(color: .white.opacity(0.03), location: 0.28),
-                                    .init(color: .black.opacity(0.16), location: 1.0),
-                                ]
-                                : [
-                                    .init(color: .white.opacity(0.42), location: 0.0),
-                                    .init(color: .white.opacity(0.08), location: 0.34),
-                                    .init(color: .black.opacity(0.04), location: 1.0),
-                                ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        RadialGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? 0.14 : 0.36),
-                                Color.white.opacity(0.0),
-                            ],
-                            center: .topLeading,
-                            startRadius: 2,
-                            endRadius: 220
-                        )
-                    }
-                    .clipShape(shape)
+        if #available(iOS 26, *), enabled, !reduceTransparency {
+            if variant == .clear {
+                if let tint {
+                    content.glassEffect(
+                        interactive
+                            ? .clear.tint(tint.opacity(tintOpacity)).interactive()
+                            : .clear.tint(tint.opacity(tintOpacity)),
+                        in: shape
+                    )
+                } else {
+                    content.glassEffect(
+                        interactive ? .clear.interactive() : .clear,
+                        in: shape
+                    )
                 }
-                .overlay(GlassRimOverlay(shape: shape, isDark: isDark))
-                .shadow(
-                    color: .black.opacity((isDark ? 0.42 : 0.13) * elevation),
-                    radius: 22 * elevation,
-                    x: 0,
-                    y: 11 * elevation
+            } else if let tint {
+                content.glassEffect(
+                    interactive
+                        ? .regular.tint(tint.opacity(tintOpacity)).interactive()
+                        : .regular.tint(tint.opacity(tintOpacity)),
+                    in: shape
                 )
-                .shadow(color: (tint ?? .black).opacity(glowOpacity), radius: 22, x: 0, y: 7)
-                .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: elevation)
-                .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: glowOpacity)
+            } else {
+                content.glassEffect(
+                    interactive ? .regular.interactive() : .regular,
+                    in: shape
+                )
+            }
         } else {
             content
                 .background {
-                    ZStack {
-                        shape.fill(theme.surface)
-                        if let tint {
-                            shape.fill(tint.opacity(isDark ? 0.10 : 0.06))
+                    shape.fill(fallback)
+                        .overlay {
+                            if let tint {
+                                shape.fill(tint.opacity(isDark ? 0.10 : 0.06))
+                            }
                         }
-                    }
-                    .clipShape(shape)
                 }
                 .overlay(
-                    shape.strokeBorder(theme.isPureBlack ? Color.white.opacity(0.18) : theme.hairlineBorder, lineWidth: 0.8)
+                    shape.strokeBorder(theme.isPureBlack ? Color.white.opacity(0.18) : theme.hairlineBorder, lineWidth: 0.75)
                 )
-                .shadow(
-                    color: .black.opacity((isDark ? 0.30 : 0.08) * elevation),
-                    radius: 14 * elevation,
-                    x: 0,
-                    y: 7 * elevation
-                )
-                .shadow(color: (tint ?? .black).opacity(glowOpacity * 0.6), radius: 14, x: 0, y: 4)
-                .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: elevation)
-                .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: glowOpacity)
+                .shadow(color: .black.opacity(isDark ? 0.30 : 0.08), radius: 14, x: 0, y: 6)
         }
     }
 }
 
+/// Preserved modifier entry point used by floating bars, backed directly by real iOS 26 Liquid Glass.
+struct LiquidGlassBarModifier: ViewModifier {
+    var cornerRadius: CGFloat = LastWaveRadius.card
+    var variant: GlassStyleVariant = .regular
+    var enabled: Bool = true
+    var tint: Color? = nil
+    var tintOpacity: Double = 0.16
+    var elevation: Double = 1.0
+    var glowOpacity: Double = 0.0
+
+    func body(content: Content) -> some View {
+        content.modifier(
+            RealLiquidGlassModifier(
+                shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                variant: variant,
+                enabled: enabled,
+                tint: tint,
+                tintOpacity: tintOpacity,
+                interactive: true
+            )
+        )
+    }
+}
+
 extension View {
-    /// Applies Liquid Glass chrome. Only the floating playback bar and navigation dock should use this.
     func liquidGlassBar(
         cornerRadius: CGFloat = LastWaveRadius.card,
+        variant: GlassStyleVariant = .regular,
         enabled: Bool = true,
         tint: Color? = nil,
-        tintOpacity: Double = 0.14,
+        tintOpacity: Double = 0.16,
         elevation: Double = 1.0,
         glowOpacity: Double = 0.0
     ) -> some View {
         modifier(
             LiquidGlassBarModifier(
                 cornerRadius: cornerRadius,
+                variant: variant,
                 enabled: enabled,
                 tint: tint,
                 tintOpacity: tintOpacity,
@@ -285,20 +274,103 @@ extension View {
         )
     }
 
+    func realLiquidGlass<S: InsettableShape>(
+        in shape: S,
+        variant: GlassStyleVariant = .regular,
+        tint: Color? = nil,
+        tintOpacity: Double = 0.18,
+        interactive: Bool = true,
+        fallbackColor: Color? = nil
+    ) -> some View {
+        modifier(
+            RealLiquidGlassModifier(
+                shape: shape,
+                variant: variant,
+                enabled: true,
+                tint: tint,
+                tintOpacity: tintOpacity,
+                interactive: interactive,
+                fallbackColor: fallbackColor
+            )
+        )
+    }
+
+    @ViewBuilder
+    func realGlassEffectID<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 26, *) {
+            self.glassEffectID(id, in: namespace)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func realGlassEffectUnion<ID: Hashable & Sendable>(id: ID, namespace: Namespace.ID) -> some View {
+        if #available(iOS 26, *) {
+            self.glassEffectUnion(id: id, namespace: namespace)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func realGlassTransitionMatched() -> some View {
+        if #available(iOS 26, *) {
+            self.glassEffectTransition(.matchedGeometry)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func realGlassTransitionMaterialize() -> some View {
+        if #available(iOS 26, *) {
+            self.glassEffectTransition(.materialize)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func softScrollEdge(_ edges: Edge.Set = .vertical) -> some View {
+        if #available(iOS 26, *) {
+            self.scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            self
+        }
+    }
+
+    func zoomTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View {
+        self.matchedTransitionSource(id: id, in: namespace)
+    }
+
+    func zoomSheetPresentation<ID: Hashable>(sourceID: ID, in namespace: Namespace.ID) -> some View {
+        self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+    }
+
     func pressScaleFeedback(scale: CGFloat = 0.95) -> some View {
         buttonStyle(PressScaleButtonStyle(pressedScale: scale))
     }
 }
 
 struct PressScaleButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var pressedScale: CGFloat = 0.95
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? (reduceMotion ? 0.99 : pressedScale) : 1.0)
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: configuration.isPressed)
+        PressScaleButtonBody(configuration: configuration, pressedScale: pressedScale)
+    }
+
+    private struct PressScaleButtonBody: View {
+        let configuration: Configuration
+        let pressedScale: CGFloat
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? (reduceMotion ? 0.99 : pressedScale) : 1.0)
+                .opacity(configuration.isPressed ? 0.88 : 1.0)
+                .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: configuration.isPressed)
+        }
     }
 }
 
@@ -428,6 +500,163 @@ struct PlayingBarsView: View {
                 }
             }
             .frame(height: 18, alignment: .bottom)
+        }
+    }
+}
+
+// MARK: - Interactive Draggable Glass Segmented Control
+
+private struct SegmentFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+/// Kavsoft-style interactive pill segmented control with a draggable Liquid Glass lens.
+struct GlassSegmentedControl<Selection: Hashable & Sendable>: View {
+    let options: [Selection]
+    @Binding var selection: Selection
+    var tint: Color? = nil
+    let title: (Selection) -> String
+    var symbol: ((Selection) -> String)? = nil
+
+    @Environment(ThemeController.self) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @Namespace private var segmentNS
+    @State private var itemFrames: [Int: CGRect] = [:]
+    @State private var isDragging = false
+    @State private var dragCenterX: CGFloat? = nil
+
+    private var selectedIndex: Int {
+        options.firstIndex(of: selection) ?? 0
+    }
+
+    var body: some View {
+        let activeTint = tint ?? theme.accent
+        let lensFallback = reduceTransparency
+            ? activeTint
+            : activeTint.opacity(colorScheme == .light ? 0.16 : 0.24)
+        let lensTextColor: Color = reduceTransparency
+            ? activeTint.contrastingForeground
+            : theme.accentOnSurface
+
+        RealGlassContainer(spacing: 12) {
+            HStack(spacing: 2) {
+                ForEach(Array(options.enumerated()), id: \.offset) { index, item in
+                    let isSelected = item == selection
+                    Button {
+                        guard selection != item else { return }
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                            selection = item
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if let symbol {
+                                Image(systemName: symbol(item))
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(title(item))
+                                .font(.caption.weight(isSelected ? .bold : .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .foregroundStyle(isSelected ? lensTextColor : theme.secondaryText)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: SegmentFramePreferenceKey.self,
+                                value: [index: geo.frame(in: .named("GlassSegmentSpace"))]
+                            )
+                        }
+                    )
+                    .accessibilityLabel(title(item))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(alignment: .leading) {
+                GeometryReader { trackGeo in
+                    if let frame = itemFrames[selectedIndex] {
+                        let lensWidth = max(frame.width, 44)
+                        let halfW = lensWidth / 2
+                        let targetCenterX = dragCenterX ?? frame.midX
+                        let clampedCenter = min(max(targetCenterX, halfW + 4), max(trackGeo.size.width - halfW - 4, halfW + 4))
+                        let offsetX = clampedCenter - halfW
+
+                        Capsule(style: .continuous)
+                            .fill(Color.clear)
+                            .frame(width: lensWidth, height: max(frame.height, 36))
+                            .realLiquidGlass(
+                                in: Capsule(style: .continuous),
+                                tint: activeTint,
+                                tintOpacity: 0.24,
+                                interactive: true,
+                                fallbackColor: lensFallback
+                            )
+                            .realGlassEffectID("activeSegmentLens", in: segmentNS)
+                            .scaleEffect(
+                                x: (isDragging && !reduceMotion) ? 1.04 : 1.0,
+                                y: (isDragging && !reduceMotion) ? 1.08 : 1.0
+                            )
+                            .offset(x: offsetX, y: (trackGeo.size.height - max(frame.height, 36)) / 2)
+                            .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: selectedIndex)
+                            .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: isDragging)
+                    }
+                }
+            }
+            .background {
+                Capsule(style: .continuous)
+                    .fill(theme.subtleFill)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(theme.hairlineBorder, lineWidth: 0.65)
+                    )
+            }
+            .coordinateSpace(.named("GlassSegmentSpace"))
+            .onPreferenceChange(SegmentFramePreferenceKey.self) { frames in
+                Task { @MainActor in
+                    itemFrames = frames
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .named("GlassSegmentSpace"))
+                    .onChanged { value in
+                        if !isDragging {
+                            isDragging = true
+                        }
+                        dragCenterX = value.location.x
+                        if let hit = itemFrames.first(where: { value.location.x >= $0.value.minX && value.location.x <= $0.value.maxX })?.key,
+                           options.indices.contains(hit),
+                           options[hit] != selection {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                                selection = options[hit]
+                            }
+                        }
+                    }
+                    .onEnded { value in
+                        if let hit = itemFrames.min(by: { abs($0.value.midX - value.location.x) < abs($1.value.midX - value.location.x) })?.key,
+                           options.indices.contains(hit) {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                                selection = options[hit]
+                            }
+                        }
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                            dragCenterX = nil
+                            isDragging = false
+                        }
+                    }
+            )
+            .sensoryFeedback(.selection, trigger: selection)
         }
     }
 }

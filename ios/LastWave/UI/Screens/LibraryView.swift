@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Library
 
-enum LibrarySegment: String, CaseIterable, Identifiable {
+enum LibrarySegment: String, CaseIterable, Identifiable, Sendable {
     case favorites
     case downloads
     case history
@@ -60,6 +60,7 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .softScrollEdge()
         .refreshable { await appModel.refreshLibrary() }
         .task(id: "library-refresh") {
             if appModel.favorites.isEmpty && appModel.history.isEmpty && appModel.syncedPlaylists.isEmpty {
@@ -177,24 +178,13 @@ struct LibraryView: View {
     // MARK: Segment Picker
 
     private var segmentPicker: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(LibrarySegment.allCases) { item in
-                    ChoiceChip(
-                        title: item.title,
-                        systemImage: item.symbol,
-                        isSelected: segment == item,
-                        tint: theme.accent
-                    ) {
-                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                            segment = item
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-        .scrollIndicators(.hidden)
+        GlassSegmentedControl(
+            options: LibrarySegment.allCases,
+            selection: $segment,
+            tint: theme.accent,
+            title: \.title,
+            symbol: \.symbol
+        )
     }
 
     // MARK: Content

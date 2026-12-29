@@ -225,29 +225,47 @@ public extension UIColor {
 // MARK: - UI Experience Style
 
 public enum UIExperienceStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case liquidGlass = "liquid_glass"
-    case clashWave = "clash_wave"
+    case appleMusic = "apple_music"
+    case kavsoft = "kavsoft"
+    case waves = "waves"
+    case eeveeSpotify = "eevee_spotify"
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .liquidGlass: return "Liquid Glass"
-        case .clashWave: return "Wave Signature"
+        case .appleMusic: return "Apple Music"
+        case .kavsoft: return "Kavsoft Glass"
+        case .waves: return "Waves"
+        case .eeveeSpotify: return "EeveeSpotify"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .liquidGlass: return "Apple Music translucent floating bars"
-        case .clashWave: return "Connected tonal cards & expressive wave controls"
+        case .appleMusic: return "iOS 26 Liquid Glass & vibrant stage"
+        case .kavsoft: return "Morphing dock, Search orb & carousel glass"
+        case .waves: return "Connected tonal cards from LastWave"
+        case .eeveeSpotify: return "Album-tinted Liquid Glass & dark frosted stage"
         }
     }
 
     public var symbol: String {
         switch self {
-        case .liquidGlass: return "rectangle.stack"
-        case .clashWave: return "square.stack.3d.up.fill"
+        case .appleMusic: return "music.note.house.fill"
+        case .kavsoft: return "square.stack.3d.up.fill"
+        case .waves: return "waveform"
+        case .eeveeSpotify: return "drop.fill"
+        }
+    }
+
+    public static func fromStored(_ raw: String?) -> UIExperienceStyle {
+        switch raw {
+        case "apple_music", "liquid_glass": return .appleMusic
+        case "kavsoft": return .kavsoft
+        case "waves", "clash_wave": return .waves
+        case "eevee_spotify": return .eeveeSpotify
+        default: return .appleMusic
         }
     }
 }
@@ -287,7 +305,7 @@ public final class ThemeController {
         self.mode = ThemeMode(rawValue: defaults.string(forKey: Self.modeKey) ?? "") ?? .dark
         self.palette = LastWavePalette(rawValue: defaults.integer(forKey: Self.paletteKey)) ?? .cobalt
         self.animatedBackdrop = defaults.object(forKey: Self.backdropKey) as? Bool ?? true
-        self.uiStyle = UIExperienceStyle(rawValue: defaults.string(forKey: Self.uiStyleKey) ?? "") ?? .liquidGlass
+        self.uiStyle = UIExperienceStyle.fromStored(defaults.string(forKey: Self.uiStyleKey))
     }
 
     public var colorScheme: ColorScheme { mode.colorScheme }

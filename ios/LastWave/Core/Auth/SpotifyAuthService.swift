@@ -192,6 +192,18 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return nil
     }
 
+    /// Prefers the `sp_dc` Web Player token (required by Spotify `canvaz-cache` / Pathfinder),
+    /// falling back to the standard OAuth/Bearer access token when no cookie session is stored.
+    public func webAccessTokenOrNil() async -> String? {
+        if let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie),
+           !spdc.isEmpty,
+           let webToken = await refreshSpDcPersonalToken(spdc: spdc),
+           !webToken.isEmpty {
+            return webToken
+        }
+        return await validAccessTokenOrNil()
+    }
+
     /// True when Keychain still holds a Spotify access token, refresh token or `sp_dc` cookie.
     public func hasSavedSession() async -> Bool {
         if let token = await keychain.string(forKey: CredentialKeys.spotifyAccessToken), !token.isEmpty { return true }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Dock Geometry Preference
 
@@ -24,17 +25,21 @@ private func dockSymbol(for tab: AppTab, isSelected: Bool) -> String {
 
 struct RootTabView: View {
     @Namespace private var playerNS
-    @Namespace private var dockNS
+    @Namespace private var glassMorphNS
 
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(DevicePreferencesStore.self) private var devicePrefs
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var syncCoordinator = DesktopPlaybackSyncCoordinator.shared
     @State private var tabFrames: [AppTab: CGRect] = [:]
+    @State private var isDraggingDock = false
+    @State private var dockDragX: CGFloat? = nil
+    @State private var miniPlayerDragY: CGFloat = 0
     @State private var playTogglePulse = 0
     @State private var skipPulse = 0
 
@@ -44,6 +49,13 @@ struct RootTabView: View {
 
     private var currentTrack: PlayableTrack? {
         playbackState.currentTrack
+    }
+
+    private var usesSystemTabBar: Bool {
+        if #available(iOS 26.1, *) {
+            return UIDevice.current.userInterfaceIdiom == .phone
+        }
+        return false
     }
 
     /// Bottom safe clearance for scrollable content above the floating dock + playback bar.
@@ -64,56 +76,27 @@ struct RootTabView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if theme.uiStyle == .clashWave {
-                ClashShellView(
+            switch theme.uiStyle {
+            case .waves:
+                WavesShellView(
                     namespace: playerNS,
                     playTogglePulse: $playTogglePulse,
                     skipPulse: $skipPulse
                 )
-            } else {
-                // iOS Settings-style grouped layer background (neutral gray → white / gray → black / AMOLED).
-                AppBackdrop()
-                    .ignoresSafeArea()
-
-                // Selected Tab Content
-                Group {
-                    switch appModel.selectedTab {
-                    case .home:
-                        HomeView()
-                    case .search:
-                        SearchView()
-                    case .library:
-                        LibraryView()
-                    case .settings:
-                        SettingsView()
-                    }
-                }
-                .transition(reduceMotion ? .opacity : .opacity.animation(.easeInOut(duration: 0.2)))
-
-                // Floating Liquid Glass playback bar + navigation dock
-                if !appModel.isNowPlayingPresented {
-                    VStack(spacing: 8) {
-                        if currentTrack != nil {
-                            miniPlayerPill
-                                .frame(maxWidth: 560)
-                                .padding(.horizontal, max(layout.metrics.screenPadding, 12))
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-
-                        bottomTabBar
-                            .padding(.horizontal, max(layout.metrics.screenPadding, 12))
-                            .padding(.bottom, 6)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .zIndex(10)
-                }
-
-                // Full-Screen Now Playing Overlay
-                if appModel.isNowPlayingPresented {
-                    NowPlayingView(namespace: playerNS)
-                        .zIndex(100)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            case .kavsoft:
+                KavsoftShellView(
+                    namespace: playerNS,
+                    playTogglePulse: $playTogglePulse,
+                    skipPulse: $skipPulse
+                )
+            case .eeveeSpotify:
+                EeveeShellView(
+                    namespace: playerNS,
+                    playTogglePulse: $playTogglePulse,
+                    skipPulse: $skipPulse
+                )
+            case .appleMusic:
+                appleMusicShell
             }
 
             // Toast Overlay
@@ -140,7 +123,9 @@ struct RootTabView: View {
                 .transition(.opacity)
             }
         }
-        .environment(\.lastWaveBottomClearance, bottomClearance)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+            layout.syncLiveScreen(size: newSize, store: devicePrefs)
+        }
         .preferredColorScheme(theme.colorScheme)
         .tint(theme.accent)
         .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: playbackState.isPlaying)
@@ -148,6 +133,7 @@ struct RootTabView: View {
         .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: theme.uiStyle)
         .sensoryFeedback(.impact(weight: .medium), trigger: playTogglePulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
+        .sensoryFeedback(.selection, trigger: appModel.selectedTab)
         .sheet(item: $syncCoordinator.prompt, onDismiss: {
             syncCoordinator.handleSheetDismissed()
         }) { prompt in
@@ -172,6 +158,110 @@ struct RootTabView: View {
         }
     }
 
+    // MARK: Apple Music Shell (Native iOS 26.1+ Liquid Glass TabView & Fallback Floating Dock)
+
+    private var appleMusicShell: some View {
+        ZStack(alignment: .bottom) {
+            if #available(iOS 26.1, *), usesSystemTabBar {
+                appleMusicSystemShell
+            } else {
+                appleMusicFloatingShell
+            }
+
+            // Full-Screen Now Playing Overlay
+            if appModel.isNowPlayingPresented {
+                NowPlayingView(namespace: playerNS)
+                    .zIndex(100)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    @available(iOS 26.1, *)
+    private var appleMusicSystemShell: some View {
+        @Bindable var model = appModel
+        return TabView(selection: $model.selectedTab) {
+            appleMusicTabPage(for: .home)
+            appleMusicTabPage(for: .search)
+            appleMusicTabPage(for: .library)
+            appleMusicTabPage(for: .settings)
+        }
+        .tint(theme.accent)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
+            AppleMusicAccessoryMiniPlayer(
+                namespace: playerNS,
+                playTogglePulse: $playTogglePulse,
+                skipPulse: $skipPulse
+            )
+        }
+        .environment(\.lastWaveBottomClearance, 16)
+    }
+
+    private func appleMusicTabPage(for tab: AppTab) -> some View {
+        ZStack {
+            AppBackdrop().ignoresSafeArea()
+            switch tab {
+            case .home:
+                HomeView()
+            case .search:
+                SearchView()
+            case .library:
+                LibraryView()
+            case .settings:
+                SettingsView()
+            }
+        }
+        .tabItem { Label(tab.title, systemImage: tab.symbol) }
+        .tag(tab)
+    }
+
+    private var appleMusicFloatingShell: some View {
+        ZStack(alignment: .bottom) {
+            AppBackdrop()
+                .ignoresSafeArea()
+
+            Group {
+                switch appModel.selectedTab {
+                case .home:
+                    HomeView()
+                case .search:
+                    SearchView()
+                case .library:
+                    LibraryView()
+                case .settings:
+                    SettingsView()
+                }
+            }
+            .transition(reduceMotion ? .opacity : .opacity.animation(.easeInOut(duration: 0.2)))
+
+            // Floating Liquid Glass playback bar + navigation dock
+            if !appModel.isNowPlayingPresented {
+                RealGlassContainer(spacing: 24) {
+                    VStack(spacing: 8) {
+                        if currentTrack != nil {
+                            miniPlayerPill
+                                .frame(maxWidth: 560)
+                                .padding(.horizontal, max(layout.metrics.screenPadding, 12))
+                                .realGlassEffectID("miniPlayer", in: glassMorphNS)
+                                .realGlassTransitionMatched()
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        bottomTabBar
+                            .padding(.horizontal, max(layout.metrics.screenPadding, 12))
+                            .padding(.bottom, 6)
+                            .realGlassEffectID("dockBar", in: glassMorphNS)
+                            .realGlassTransitionMatched()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .zIndex(10)
+            }
+        }
+        .environment(\.lastWaveBottomClearance, bottomClearance)
+    }
+
     // MARK: Mini-Player Pill
 
     @ViewBuilder
@@ -185,10 +275,10 @@ struct RootTabView: View {
             HStack(spacing: 12) {
                 // Miniature Artwork (live Canvas loop while collapsed; only one Canvas player runs
                 // at a time because this pill is removed while Now Playing is presented).
-                let canvasActive = appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil
+                let canvasActive = !appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
                 Group {
                     if canvasActive, let canvas = appModel.playback.canvasState.current {
-                        CanvasVideoView(url: canvas.videoURL, isEnabled: true)
+                        CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: true, fallbackURL: canvas.fallbackURL)
                             .frame(width: layout.metrics.miniArtworkSize, height: layout.metrics.miniArtworkSize)
                             .clipShape(RoundedRectangle(cornerRadius: LastWaveRadius.artworkThumb, style: .continuous))
                             .overlay(
@@ -317,16 +407,37 @@ struct RootTabView: View {
                 glowOpacity: playbackGlow
             )
             .contentShape(RoundedRectangle(cornerRadius: LastWaveRadius.miniPlayer, style: .continuous))
+            .scaleEffect(
+                x: (miniPlayerDragY < 0 && !reduceMotion) ? max(0.97, 1.0 + miniPlayerDragY / 2400) : 1.0,
+                y: (miniPlayerDragY < 0 && !reduceMotion) ? min(1.06, 1.0 - miniPlayerDragY / 650) : 1.0,
+                anchor: .bottom
+            )
+            .offset(
+                y: miniPlayerDragY < 0
+                    ? -pow(-miniPlayerDragY, 0.78) * 1.35
+                    : min(miniPlayerDragY * 0.22, 14)
+            )
+            .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: miniPlayerDragY == 0)
             .onTapGesture {
                 withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                     appModel.isNowPlayingPresented = true
                 }
             }
             .gesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 16)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if abs(dy) > abs(dx) * 1.15 && dy < 0 {
+                            miniPlayerDragY = dy
+                        }
+                    }
                     .onEnded { value in
                         let dx = value.translation.width
                         let dy = value.translation.height
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            miniPlayerDragY = 0
+                        }
                         if abs(dx) > abs(dy) * 1.25 {
                             if dx < -54 {
                                 skipPulse += 1
@@ -378,7 +489,14 @@ struct RootTabView: View {
     // MARK: Bottom Floating Pill Dock
 
     private var bottomTabBar: some View {
-        HStack(spacing: 6) {
+        let lensFallback = reduceTransparency
+            ? theme.accent
+            : theme.accent.opacity(theme.isDark ? 0.22 : 0.16)
+        let activeForeground: Color = reduceTransparency
+            ? theme.accent.contrastingForeground
+            : theme.accentOnSurface
+
+        return HStack(spacing: 4) {
             ForEach(AppTab.allCases) { tab in
                 let isSelected = appModel.selectedTab == tab
                 Button {
@@ -387,7 +505,7 @@ struct RootTabView: View {
                         appModel.selectedTab = tab
                     }
                 } label: {
-                    HStack(spacing: isSelected ? 7 : 0) {
+                    HStack(spacing: isSelected ? 6 : 0) {
                         Image(systemName: dockSymbol(for: tab, isSelected: isSelected))
                             .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
                             .symbolEffect(.bounce, value: reduceMotion ? false : isSelected)
@@ -399,20 +517,9 @@ struct RootTabView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.86, anchor: .leading)))
                         }
                     }
-                    .foregroundStyle(isSelected ? theme.accentOnSurface : theme.primaryText.opacity(0.68))
-                    .padding(.horizontal, isSelected ? 18 : 14)
-                    .frame(minWidth: 48, minHeight: 48)
-                    .background {
-                        if isSelected {
-                            Capsule(style: .continuous)
-                                .fill(theme.accent.opacity(theme.isDark ? 0.20 : 0.14))
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(theme.accentOnSurface.opacity(0.24), lineWidth: 0.75)
-                                )
-                                .matchedGeometryEffect(id: "activeTabPill", in: dockNS)
-                        }
-                    }
+                    .foregroundStyle(isSelected ? activeForeground : theme.primaryText.opacity(0.68))
+                    .padding(.horizontal, isSelected ? 16 : 12)
+                    .frame(minWidth: 46, minHeight: 48)
                     .contentShape(Capsule(style: .continuous))
                 }
                 .pressScaleFeedback(scale: 0.96)
@@ -431,6 +538,36 @@ struct RootTabView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
+        .background(alignment: .leading) {
+            GeometryReader { trackGeo in
+                if let frame = tabFrames[appModel.selectedTab] {
+                    let lensWidth = max(frame.width, 46)
+                    let halfW = lensWidth / 2
+                    let targetCenter = dockDragX ?? frame.midX
+                    let clampedCenter = min(max(targetCenter, halfW + 8), max(trackGeo.size.width - halfW - 8, halfW + 8))
+                    let offsetX = clampedCenter - halfW
+
+                    Capsule(style: .continuous)
+                        .fill(Color.clear)
+                        .frame(width: lensWidth, height: max(frame.height, 44))
+                        .realLiquidGlass(
+                            in: Capsule(style: .continuous),
+                            tint: theme.accent,
+                            tintOpacity: 0.24,
+                            interactive: true,
+                            fallbackColor: lensFallback
+                        )
+                        .realGlassEffectID("activeTabLens", in: glassMorphNS)
+                        .scaleEffect(
+                            x: (isDraggingDock && !reduceMotion) ? 1.06 : 1.0,
+                            y: (isDraggingDock && !reduceMotion) ? 1.10 : 1.0
+                        )
+                        .offset(x: offsetX, y: (trackGeo.size.height - max(frame.height, 44)) / 2)
+                        .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: appModel.selectedTab)
+                        .animation(reduceMotion ? nil : ExpressiveMotion.snappy, value: isDraggingDock)
+                }
+            }
+        }
         .frame(maxWidth: 520)
         .liquidGlassBar(
             cornerRadius: LastWaveRadius.dock,
@@ -446,15 +583,166 @@ struct RootTabView: View {
             }
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .named("FloatingDockSpace"))
+            DragGesture(minimumDistance: 8, coordinateSpace: .named("FloatingDockSpace"))
                 .onChanged { value in
+                    if !isDraggingDock { isDraggingDock = true }
+                    dockDragX = value.location.x
                     guard let hit = tabFrames.first(where: { $0.value.insetBy(dx: -8, dy: -8).contains(value.location) })?.key,
                           hit != appModel.selectedTab else { return }
                     withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
                         appModel.selectedTab = hit
                     }
                 }
+                .onEnded { value in
+                    if let hit = tabFrames.min(by: { abs($0.value.midX - value.location.x) < abs($1.value.midX - value.location.x) })?.key,
+                       hit != appModel.selectedTab {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            appModel.selectedTab = hit
+                        }
+                    }
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                        dockDragX = nil
+                        isDraggingDock = false
+                    }
+                }
         )
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: theme.accent)
+    }
+}
+
+// MARK: - iOS 26.1+ Apple Music TabView Bottom Accessory Mini-Player
+
+@available(iOS 26.1, *)
+private struct AppleMusicAccessoryMiniPlayer: View {
+    let namespace: Namespace.ID
+    @Binding var playTogglePulse: Int
+    @Binding var skipPulse: Int
+
+    @Environment(ThemeController.self) private var theme
+    @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let track = appModel.playback.state.currentTrack {
+            let compactInline = placement == .inline
+            let state = appModel.playback.state
+            let isPlaying = state.isPlaying
+            let isBuffering = state.isBuffering
+            let isFavorite = appModel.isFavorite(trackId: track.id)
+            let artSize: CGFloat = compactInline ? 32 : 42
+            let canvasActive = !appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+
+            HStack(spacing: compactInline ? 8 : 10) {
+                Group {
+                    if canvasActive, let canvas = appModel.playback.canvasState.current {
+                        CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: true, fallbackURL: canvas.fallbackURL)
+                            .frame(width: artSize, height: artSize)
+                            .clipShape(RoundedRectangle(cornerRadius: LastWaveRadius.artworkThumb, style: .continuous))
+                    } else {
+                        ArtworkImage(
+                            url: track.artworkUrl,
+                            cornerRadius: LastWaveRadius.artworkThumb,
+                            symbol: "music.note",
+                            size: artSize
+                        )
+                    }
+                }
+                .scaleEffect((isPlaying && !reduceMotion) ? 1.03 : 1.0)
+                .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: isPlaying)
+                .matchedGeometryEffect(id: "playerArtwork", in: namespace)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                        .lineLimit(1)
+                    Text(track.artist)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    playTogglePulse += 1
+                    Task { await appModel.playback.togglePlayPause() }
+                } label: {
+                    ZStack {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: compactInline ? 17 : 19, weight: .semibold))
+                            .foregroundStyle(theme.primaryText)
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                            .opacity(isBuffering ? 0.22 : 1.0)
+                        if isBuffering {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(theme.accentOnSurface)
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .pressScaleFeedback(scale: 0.90)
+                .accessibilityLabel(isPlaying ? "Pause" : "Play")
+
+                if !compactInline {
+                    Button {
+                        skipPulse += 1
+                        Task { await appModel.playback.skipNext() }
+                    } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.primaryText)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .pressScaleFeedback(scale: 0.90)
+                    .accessibilityLabel("Next Track")
+                }
+            }
+            .padding(.horizontal, compactInline ? 6 : 8)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                    appModel.isNowPlayingPresented = true
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if abs(dx) > abs(dy) * 1.25 {
+                            if dx < -54 {
+                                skipPulse += 1
+                                Task { await appModel.playback.skipNext() }
+                            } else if dx > 54 {
+                                skipPulse += 1
+                                Task { await appModel.playback.skipPrevious() }
+                            }
+                        } else if dy < -36 && abs(dy) > abs(dx) {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                                appModel.isNowPlayingPresented = true
+                            }
+                        }
+                    }
+            )
+            .contextMenu {
+                Button {
+                    Task { await appModel.toggleFavorite(for: track) }
+                } label: {
+                    Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart")
+                }
+                Button {
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                        appModel.isNowPlayingPresented = true
+                    }
+                } label: {
+                    Label("Open Now Playing", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+        }
     }
 }
