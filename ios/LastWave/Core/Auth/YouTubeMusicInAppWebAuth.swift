@@ -136,7 +136,7 @@ final class YouTubeMusicInAppWebAuthController: NSObject, WKNavigationDelegate, 
         if Self.activeController === self {
             Self.activeController = nil
         }
-        let resume = {
+        let resume: () -> Void = {
             switch result {
             case .success(let value): cont?.resume(returning: value)
             case .failure(let error): cont?.resume(throwing: error)

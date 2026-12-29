@@ -516,7 +516,7 @@ private enum RemoteAudioTapBuilder {
             unprepare: lwTapUnprepare,
             process: lwTapProcess
         )
-        var tapOut: Unmanaged<MTAudioProcessingTap>?
+        var tapOut: MTAudioProcessingTap?
         let status = withExtendedLifetime(context) {
             MTAudioProcessingTapCreate(
                 kCFAllocatorDefault,
@@ -525,8 +525,7 @@ private enum RemoteAudioTapBuilder {
                 &tapOut
             )
         }
-        guard status == noErr, let unmanaged = tapOut else { return nil }
-        let tap = unmanaged.takeRetainedValue()
+        guard status == noErr, let tap = tapOut else { return nil }
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
