@@ -682,40 +682,37 @@ struct OnboardingView: View {
                 }
                 if !connected {
                     Button {
+                        Task {
+                            localError = nil
+                            isWorking = true
+                            await appModel.connectSpotifyWithWebLogin()
+                            isWorking = false
+                            if appModel.playback.authState.spotifyAccount != nil { showSpotifyFields = false }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isWorking { ProgressView().tint(theme.accent.contrastingForeground) }
+                            Label(isWorking ? "Connecting…" : "Sign In with Spotify", systemImage: "safari.fill")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.green, prominent: true))
+                    .disabled(isWorking || appModel.playback.authState.isSyncing)
+
+                    Text("Captures your session cookie automatically after login — enables playlists, Liked Songs & Spotify looping Canvas without a developer account.")
+                        .font(.system(.caption2))
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Button {
                         withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { showSpotifyFields.toggle() }
                     } label: {
-                        Label(showSpotifyFields ? "Hide sign-in" : "Connect Spotify", systemImage: "link")
+                        Label(showSpotifyFields ? "Hide manual import" : "Or import token manually", systemImage: "link")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.green, prominent: showSpotifyFields))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText, prominent: false))
                     if showSpotifyFields {
                         VStack(spacing: 10) {
-                            InputField(title: "Client ID (for OAuth PKCE)", placeholder: "Spotify Developer Client ID", text: binding(\.spotifyClientId))
-                            Button {
-                                Task {
-                                    localError = nil
-                                    isWorking = true
-                                    await appModel.connectSpotifyWithPKCE()
-                                    isWorking = false
-                                    if appModel.playback.authState.spotifyAccount != nil { showSpotifyFields = false }
-                                }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    if isWorking { ProgressView().tint(.white) }
-                                    Text(isWorking ? "Waiting for Spotify…" : "Sign In with PKCE")
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
-                            .disabled(isWorking)
-
-                            HStack {
-                                Rectangle().fill(theme.hairline).frame(height: 0.6)
-                                Text("or import a token")
-                                    .font(.system(.caption2))
-                                    .foregroundStyle(theme.secondaryText)
-                                Rectangle().fill(theme.hairline).frame(height: 0.6)
-                            }
                             InputField(title: "Bearer token or sp_dc cookie", placeholder: "BQB… or sp_dc=…", isSecure: true, text: binding(\.spotifyTokenInput))
                             Button {
                                 Task {
@@ -729,23 +726,33 @@ struct OnboardingView: View {
                                 Text("Import Session & Sync")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
-                            .disabled(isWorking)
-
-                            Text("Tip: pasting an sp_dc cookie enables Spotify looping Canvas in the player and iOS 26 Lock Screen. Falls back to Apple Music Motion automatically.")
-                                .font(.system(.caption2))
-                                .foregroundStyle(theme.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
+                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                            .disabled(isWorking || appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                 } else {
-                    Button {
-                        Task { await appModel.syncSpotifyContent() }
-                    } label: {
-                        Label("Sync Liked Songs & Playlists", systemImage: "arrow.triangle.2.circlepath")
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await appModel.syncSpotifyContent() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if appModel.playback.authState.isSyncing {
+                                    ProgressView().controlSize(.small).tint(theme.accent)
+                                }
+                                Label("Sync Library", systemImage: "arrow.triangle.2.circlepath")
+                            }
                             .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                        .disabled(appModel.playback.authState.isSyncing)
+
+                        Button {
+                            Task { await appModel.disconnectSpotify() }
+                        } label: {
+                            Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
                 }
             }
         }

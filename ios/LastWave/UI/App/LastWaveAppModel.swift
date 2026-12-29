@@ -682,6 +682,22 @@ public final class LastWaveAppModel {
     }
 
 
+    public func connectSpotifyWithWebLogin() async {
+        playback.authState.isSyncing = true
+        playback.authState.lastSyncError = nil
+        do {
+            let account = try await spotify.signInWithWebLogin()
+            playback.authState.spotifyAccount = account
+            showToast("Connected Spotify as \(account.displayName)")
+            await syncSpotifyContent()
+        } catch LastWaveError.cancelled {
+            playback.authState.lastSyncError = nil
+        } catch {
+            playback.authState.lastSyncError = error.localizedDescription
+        }
+        playback.authState.isSyncing = false
+    }
+
     public func connectSpotifyWithPKCE() async {
         let id = spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !id.isEmpty { await spotify.setClientId(id) }

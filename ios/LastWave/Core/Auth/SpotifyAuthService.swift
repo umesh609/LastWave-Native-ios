@@ -90,6 +90,15 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         AppGroupSync.shared.defaults.set(trimmed, forKey: "spotify.client_id")
     }
 
+    public func signInWithWebLogin() async throws -> AuthAccount {
+        #if canImport(UIKit)
+        let spdcCookie = try await SpotifyCookieWebAuthController.signIn()
+        return try await importBearerOrSpDcCookie(spdcCookie)
+        #else
+        throw LastWaveError.unauthorized("Spotify web sign-in is only supported on iOS.")
+        #endif
+    }
+
     public func signInWithPKCE() async throws -> AuthAccount {
         guard !clientId.isEmpty else {
             throw LastWaveError.unauthorized("Configure your Spotify Client ID before signing in (Redirect URI: \(Self.redirectURI)).")

@@ -105,20 +105,19 @@ struct AccountsView: View {
                 }
             } else if expanded.contains("spotify") {
                 VStack(alignment: .leading, spacing: 12) {
-                    InputField(
-                        title: "Spotify Client ID (OAuth PKCE)",
-                        placeholder: "Client ID from developer.spotify.com",
-                        text: binding(\.spotifyClientId)
-                    )
                     Button {
-                        run("spotify-pkce") { await appModel.connectSpotifyWithPKCE() }
+                        run("spotify-web") { await appModel.connectSpotifyWithWebLogin() }
                     } label: {
-                        Label("Sign In with PKCE", systemImage: "safari.fill")
+                        Label("Sign In with Spotify", systemImage: "safari.fill")
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
                     }
-                    .buttonStyle(ProminentButtonStyle())
-                    .disabled(appModel.spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
+                    .disabled(appModel.playback.authState.isSyncing)
+
+                    Text("Signs in on spotify.com and captures your session cookie automatically. No developer account or Client ID needed.")
+                        .font(.system(.caption2))
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 8) {
                         Rectangle().fill(theme.hairline).frame(height: 0.6)
@@ -140,10 +139,23 @@ struct AccountsView: View {
                     } label: {
                         Label("Import Token & Sync Library", systemImage: "key.fill")
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
-                    .disabled(appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760)))
+                    .disabled(appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.playback.authState.isSyncing)
+
+                    InputField(
+                        title: "Optional: Spotify Client ID (OAuth PKCE)",
+                        placeholder: "Client ID from developer.spotify.com",
+                        text: binding(\.spotifyClientId)
+                    )
+                    Button {
+                        run("spotify-pkce") { await appModel.connectSpotifyWithPKCE() }
+                    } label: {
+                        Label("Sign In with PKCE", systemImage: "lock.shield")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
+                    .disabled(appModel.spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.playback.authState.isSyncing)
                 }
             }
         }
