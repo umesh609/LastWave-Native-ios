@@ -35,12 +35,29 @@ struct ScreenScaffold<Content: View>: View {
             }
             .padding(.horizontal, metrics.screenPadding)
             .padding(.top, 8)
-            .padding(.bottom, bottomClearance + 12)
+            .padding(.bottom, bottomClearance + 24)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(.vertical)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            let topBg = theme.isPureBlack
+                ? Color.black
+                : (theme.mode == .light ? Color(hex: 0xF2F2F7) : Color(hex: 0x0C0C0E))
+            Color.clear
+                .frame(height: 8)
+                .background(
+                    LinearGradient(
+                        colors: [topBg.opacity(0.96), topBg.opacity(0.75), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .top)
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .background {
             if showsBackdrop {
                 AppBackdrop()

@@ -57,8 +57,8 @@ struct RootTabView: View {
     }
 
     private var bottomClearance: CGFloat {
-        let mini: CGFloat = currentTrack != nil ? layout.metrics.miniPlayerHeight + 10 : 0
-        return mini + 64 + 24
+        let mini: CGFloat = currentTrack != nil ? layout.metrics.miniPlayerHeight + 14 : 0
+        return mini + 72 + 24
     }
 
     private var barElevation: Double {
@@ -154,18 +154,16 @@ struct RootTabView: View {
 
 
     private var appleMusicShell: some View {
-        ZStack(alignment: .bottom) {
+        @Bindable var model = appModel
+        return ZStack(alignment: .bottom) {
             if #available(iOS 26.1, *), usesSystemTabBar {
                 appleMusicSystemShell
             } else {
                 appleMusicFloatingShell
             }
-
-            if appModel.isNowPlayingPresented {
-                NowPlayingView(namespace: playerNS)
-                    .zIndex(100)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        }
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+            NowPlayingView(namespace: playerNS)
         }
     }
 
@@ -187,7 +185,7 @@ struct RootTabView: View {
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, 16)
+        .environment(\.lastWaveBottomClearance, currentTrack != nil ? 38 : 22)
     }
 
     private func appleMusicTabPage(for tab: AppTab) -> some View {

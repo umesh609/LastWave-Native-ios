@@ -53,31 +53,38 @@ struct NowPlayingView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let isSplit = geo.size.width > geo.size.height && (layout.metrics.isTablet || geo.size.width >= 540)
-            let isCompactHeight = geo.size.height < 600
+        let dragProgress = min(max(dismissDragY / 260, 0), 1)
+        let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.95, 1.0 - dragProgress * 0.04) : 1.0)
 
-            let dragProgress = min(max(dismissDragY / 260, 0), 1)
-            let dragCornerRadius: CGFloat = dismissDragY > 0 ? min(38, dismissDragY * 0.24) : 0
-            let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.92, 1.0 - dragProgress * 0.06) : 1.0)
+        ZStack {
+            stageBackground(isSplit: false)
+                .ignoresSafeArea(.all)
 
-            ZStack {
-                stageBackground(isSplit: isSplit)
+            GeometryReader { geo in
+                let isSplit = geo.size.width > geo.size.height && (layout.metrics.isTablet || geo.size.width >= 540)
+                let isCompactHeight = geo.size.height < 600
 
-                if isSplit {
-                    splitLayout(size: geo.size, compact: isCompactHeight)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                } else {
-                    portraitLayout(size: geo.size, compact: isCompactHeight)
-                        .frame(width: geo.size.width, height: geo.size.height)
+                ZStack {
+                    if isSplit {
+                        LinearGradient(
+                            colors: [.black.opacity(0.05), .black.opacity(0.34)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .ignoresSafeArea(.all)
+                        splitLayout(size: geo.size, compact: isCompactHeight)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    } else {
+                        portraitLayout(size: geo.size, compact: isCompactHeight)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .scaleEffect(dragScale)
+                .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
+                .opacity(1.0 - Double(dragProgress) * 0.22)
+                .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: dragCornerRadius, style: .continuous))
-            .scaleEffect(dragScale)
-            .offset(y: dismissDragY > 0 ? dismissDragY * 0.85 : 0)
-            .opacity(1.0 - Double(dragProgress) * 0.14)
-            .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
         }
         .foregroundStyle(.white)
         .task(id: currentTrack?.id) {
@@ -956,9 +963,9 @@ struct NowPlayingView: View {
         let canvasOn = appModel.playback.canvasState.isEnabled
         let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
 
-        return RealGlassContainer(spacing: 16) {
-            VStack(spacing: 8) {
-                if isUtilityExpanded {
+        return VStack(spacing: 10) {
+            if isUtilityExpanded {
+                RealGlassContainer(spacing: 10) {
                     HStack(spacing: 10) {
                         Button {
                             canvasPulse += 1
@@ -973,8 +980,7 @@ struct NowPlayingView: View {
                         }
                         .pressScaleFeedback(scale: 0.90)
                         .realGlassEffectID("utilCanvas", in: deckMorphNS)
-                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
-                        .realGlassTransitionMatched()
+                        .realGlassTransitionMaterialize()
                         .accessibilityLabel("Canvas Video")
                         .accessibilityValue(canvasOn ? "On" : "Off")
 
@@ -990,8 +996,7 @@ struct NowPlayingView: View {
                         }
                         .pressScaleFeedback(scale: 0.90)
                         .realGlassEffectID("utilHaptics", in: deckMorphNS)
-                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
-                        .realGlassTransitionMatched()
+                        .realGlassTransitionMaterialize()
                         .accessibilityLabel("Music Haptics")
                         .accessibilityValue(hapticsOn ? "On" : "Off")
 
@@ -1021,8 +1026,7 @@ struct NowPlayingView: View {
                         .menuStyle(.button)
                         .buttonStyle(.plain)
                         .realGlassEffectID("utilSleep", in: deckMorphNS)
-                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
-                        .realGlassTransitionMatched()
+                        .realGlassTransitionMaterialize()
                         .accessibilityLabel("Sleep Timer")
 
                         if currentTrack != nil {
@@ -1039,7 +1043,6 @@ struct NowPlayingView: View {
                             .pressScaleFeedback(scale: 0.90)
                             .zoomTransitionSource(id: "share", in: sheetZoomNS)
                             .realGlassEffectID("utilShare", in: deckMorphNS)
-                            .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
                             .realGlassTransitionMaterialize()
                             .accessibilityLabel("Share Lyric Card")
                         }
@@ -1057,13 +1060,14 @@ struct NowPlayingView: View {
                         .pressScaleFeedback(scale: 0.90)
                         .zoomTransitionSource(id: "jam", in: sheetZoomNS)
                         .realGlassEffectID("utilJam", in: deckMorphNS)
-                        .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
                         .realGlassTransitionMaterialize()
                         .accessibilityLabel("Listen Together")
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                 }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
 
+            RealGlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
                         withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
@@ -1132,12 +1136,11 @@ struct NowPlayingView: View {
                     }
                     .pressScaleFeedback(scale: 0.90)
                     .realGlassEffectID("deckToggle", in: deckMorphNS)
-                    .realGlassEffectUnion(id: "utilityCluster", namespace: deckMorphNS)
                     .accessibilityLabel(isUtilityExpanded ? "Hide Quick Tools" : "More Player Tools")
                 }
             }
-            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func deckLabel(_ title: String, symbol: String, isActive: Bool, accent: Color, variant: GlassStyleVariant) -> some View {

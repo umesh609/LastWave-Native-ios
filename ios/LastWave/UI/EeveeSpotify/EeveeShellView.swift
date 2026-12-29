@@ -31,18 +31,16 @@ struct EeveeShellView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        @Bindable var model = appModel
+        return ZStack(alignment: .bottom) {
             if #available(iOS 26.1, *), usesSystemTabBar {
                 systemBarShell
             } else {
                 floatingGlassShell
             }
-
-            if appModel.isNowPlayingPresented {
-                EeveePlayerView(namespace: namespace)
-                    .zIndex(100)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        }
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+            EeveePlayerView(namespace: namespace)
         }
     }
 
@@ -65,7 +63,7 @@ struct EeveeShellView: View {
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, 16)
+        .environment(\.lastWaveBottomClearance, currentTrack != nil ? 38 : 22)
     }
 
     private func tabPage(for tab: AppTab) -> some View {

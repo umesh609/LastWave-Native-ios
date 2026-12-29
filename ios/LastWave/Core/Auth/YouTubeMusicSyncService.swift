@@ -29,6 +29,15 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
     }
 
 
+    public func signInWithWebView(authUser: String = "0") async throws -> AuthAccount {
+        #if canImport(UIKit)
+        let cookieHeader = try await YouTubeMusicInAppWebAuthController.signIn()
+        return try await storeSessionCookie(cookieHeader, authUser: authUser)
+        #else
+        throw LastWaveError.unauthorized("YouTube Music web sign-in is only supported on iOS.")
+        #endif
+    }
+
     public func storeSessionCookie(_ cookie: String, authUser: String = "0") async throws -> AuthAccount {
         let pairs = Self.cookiePairs(from: cookie)
         let normalized = Self.normalizedCookie(from: pairs)

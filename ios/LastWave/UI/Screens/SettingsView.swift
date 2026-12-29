@@ -498,11 +498,11 @@ struct SettingsView: View {
 
             rowDivider()
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("When both devices have music loaded")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.secondaryText)
-                FlowLayout(spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], alignment: .leading, spacing: 8) {
                     ForEach(DesktopPlaybackSyncMode.allCases) { mode in
                         ChoiceChip(
                             title: mode.title,
@@ -517,16 +517,17 @@ struct SettingsView: View {
                 Text(syncCoordinator.mode.detail)
                     .font(.caption)
                     .foregroundStyle(theme.secondaryText)
+                    .padding(.top, 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             rowDivider()
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("Preferred playback output")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.secondaryText)
-                FlowLayout(spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], alignment: .leading, spacing: 8) {
                     ForEach(DesktopPlaybackOutput.allCases) { output in
                         ChoiceChip(
                             title: output.title,
@@ -541,6 +542,7 @@ struct SettingsView: View {
                 Text(syncCoordinator.preferredOutput.detail)
                     .font(.caption)
                     .foregroundStyle(theme.secondaryText)
+                    .padding(.top, 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

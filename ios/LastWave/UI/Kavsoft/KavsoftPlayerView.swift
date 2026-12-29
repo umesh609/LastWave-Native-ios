@@ -21,6 +21,7 @@ struct KavsoftPlayerView: View {
     @State private var showLyrics = false
     @State private var isUtilityExpanded = false
     @State private var dismissDragY: CGFloat = 0
+    @State private var isSplitStage = false
     @State private var showQueueSheet = false
     @State private var showEqualizerSheet = false
     @State private var showTagEditorSheet = false
@@ -49,14 +50,11 @@ struct KavsoftPlayerView: View {
         let canvasOn = appModel.playback.canvasState.isEnabled && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
         let tallCandidate = canvas?.localTallVideoURL ?? canvas?.tallURL
 
-        GeometryReader { geo in
-            let isSplit = geo.size.width > geo.size.height && (sizeClass == .regular || geo.size.width >= 540)
-            let isCompact = geo.size.height < 640
-            let showTallBackdrop = canvasOn && !isSplit && !showLyrics && tallCandidate != nil
-            let dragProgress = min(max(dismissDragY / 260, 0), 1)
-            let dragCorner: CGFloat = dismissDragY > 0 ? min(42, dismissDragY * 0.25) : 0
-            let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.91, 1.0 - dragProgress * 0.07) : 1.0)
+        let showTallBackdrop = canvasOn && !isSplitStage && !showLyrics && tallCandidate != nil
+        let dragProgress = min(max(dismissDragY / 260, 0), 1)
+        let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.95, 1.0 - dragProgress * 0.04) : 1.0)
 
+        ZStack {
             ZStack {
                 NowPlayingBackdrop(
                     artworkUrl: currentTrack?.artworkUrl,
@@ -89,31 +87,39 @@ struct KavsoftPlayerView: View {
                             endPoint: .bottom
                         )
                     }
-                    .ignoresSafeArea()
                     .allowsHitTesting(false)
-                } else if isSplit {
+                } else if isSplitStage {
                     LinearGradient(
                         colors: [.black.opacity(0.08), .black.opacity(0.36)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .ignoresSafeArea()
-                }
-
-                if isSplit {
-                    splitBody(size: geo.size, compact: isCompact, suppressSquareCanvas: showTallBackdrop)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                } else {
-                    portraitBody(size: geo.size, compact: isCompact, suppressSquareCanvas: showTallBackdrop)
-                        .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: dragCorner, style: .continuous))
-            .scaleEffect(dragScale)
-            .offset(y: dismissDragY > 0 ? dismissDragY * 0.85 : 0)
-            .opacity(1.0 - Double(dragProgress) * 0.14)
-            .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
+            .ignoresSafeArea(.all)
+
+            GeometryReader { geo in
+                let isSplit = geo.size.width > geo.size.height && (sizeClass == .regular || geo.size.width >= 540)
+                let isCompact = geo.size.height < 640
+                let tallHere = canvasOn && !isSplit && !showLyrics && tallCandidate != nil
+
+                Group {
+                    if isSplit {
+                        splitBody(size: geo.size, compact: isCompact, suppressSquareCanvas: tallHere)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    } else {
+                        portraitBody(size: geo.size, compact: isCompact, suppressSquareCanvas: tallHere)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    }
+                }
+                .scaleEffect(dragScale)
+                .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
+                .opacity(1.0 - Double(dragProgress) * 0.22)
+                .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
+                .onChange(of: isSplit, initial: true) { _, val in
+                    if isSplitStage != val { isSplitStage = val }
+                }
+            }
         }
         .foregroundStyle(.white)
         .task(id: currentTrack?.id) {
@@ -615,9 +621,9 @@ struct KavsoftPlayerView: View {
         let canvasOn = appModel.playback.canvasState.isEnabled
         let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
 
-        return RealGlassContainer(spacing: 18) {
-            VStack(spacing: 8) {
-                if isUtilityExpanded {
+        return VStack(spacing: 10) {
+            if isUtilityExpanded {
+                RealGlassContainer(spacing: 10) {
                     HStack(spacing: 8) {
                         Button {
                             canvasPulse += 1
@@ -627,8 +633,7 @@ struct KavsoftPlayerView: View {
                         }
                         .pressScaleFeedback(scale: 0.90)
                         .realGlassEffectID("kavCanvasBtn", in: kavDeckNS)
-                        .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
-                        .realGlassTransitionMatched()
+                        .realGlassTransitionMaterialize()
                         .accessibilityLabel("Canvas")
 
                         Button {
@@ -638,8 +643,7 @@ struct KavsoftPlayerView: View {
                         }
                         .pressScaleFeedback(scale: 0.90)
                         .realGlassEffectID("kavHapticsBtn", in: kavDeckNS)
-                        .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
-                        .realGlassTransitionMatched()
+                        .realGlassTransitionMaterialize()
                         .accessibilityLabel("Music Haptics")
 
                         Menu {
@@ -655,8 +659,7 @@ struct KavsoftPlayerView: View {
                         .menuStyle(.button)
                         .buttonStyle(.plain)
                         .realGlassEffectID("kavSleepBtn", in: kavDeckNS)
-                        .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
-                        .realGlassTransitionMatched()
+                        .realGlassTransitionMaterialize()
                         .accessibilityLabel("Sleep Timer")
 
                         if currentTrack != nil {
@@ -668,7 +671,6 @@ struct KavsoftPlayerView: View {
                             .pressScaleFeedback(scale: 0.90)
                             .zoomTransitionSource(id: "kavShare", in: kavSheetNS)
                             .realGlassEffectID("kavShareBtn", in: kavDeckNS)
-                            .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
                             .realGlassTransitionMaterialize()
                             .accessibilityLabel("Share Lyric Card")
 
@@ -680,7 +682,6 @@ struct KavsoftPlayerView: View {
                             .pressScaleFeedback(scale: 0.90)
                             .zoomTransitionSource(id: "kavTags", in: kavSheetNS)
                             .realGlassEffectID("kavTagsBtn", in: kavDeckNS)
-                            .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
                             .realGlassTransitionMaterialize()
                             .accessibilityLabel("Edit Tags")
                         }
@@ -693,13 +694,14 @@ struct KavsoftPlayerView: View {
                         .pressScaleFeedback(scale: 0.90)
                         .zoomTransitionSource(id: "kavJam", in: kavSheetNS)
                         .realGlassEffectID("kavJamBtn", in: kavDeckNS)
-                        .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
                         .realGlassTransitionMaterialize()
                         .accessibilityLabel("Listen Together")
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                 }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
 
+            RealGlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     Button {
                         withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
@@ -747,12 +749,11 @@ struct KavsoftPlayerView: View {
                     }
                     .pressScaleFeedback(scale: 0.90)
                     .realGlassEffectID("kavHub", in: kavDeckNS)
-                    .realGlassEffectUnion(id: "kavCluster", namespace: kavDeckNS)
                     .accessibilityLabel(isUtilityExpanded ? "Close tools" : "Expand glass tools")
                 }
             }
-            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func pillGlassLabel(_ title: String, symbol: String, active: Bool, accent: Color, variant: GlassStyleVariant) -> some View {

@@ -33,18 +33,16 @@ struct WavesShellView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        @Bindable var model = appModel
+        return ZStack(alignment: .bottom) {
             if #available(iOS 26.1, *), usesSystemBar {
                 systemBarShell
             } else {
                 fallbackShell
             }
-
-            if appModel.isNowPlayingPresented {
-                WavesPlayerView(namespace: namespace)
-                    .zIndex(100)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        }
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+            WavesPlayerView(namespace: namespace)
         }
         .sheet(isPresented: $showStatsSheet) {
             WavesStatsView()
@@ -70,7 +68,7 @@ struct WavesShellView: View {
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, 16)
+        .environment(\.lastWaveBottomClearance, currentTrack != nil ? 38 : 22)
     }
 
     private func tabPage(for tab: AppTab) -> some View {

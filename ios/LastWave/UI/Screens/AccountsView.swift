@@ -181,6 +181,25 @@ struct AccountsView: View {
                 }
             } else if expanded.contains("youtube") {
                 VStack(alignment: .leading, spacing: 12) {
+                    Button {
+                        run("ytm-weblogin") { await appModel.connectYouTubeMusicWithWebLogin() }
+                    } label: {
+                        Label("Sign In with YouTube Music", systemImage: "safari.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(ProminentButtonStyle())
+                    .disabled(appModel.playback.authState.isSyncing)
+
+                    HStack(spacing: 8) {
+                        Rectangle().fill(theme.hairline).frame(height: 0.6)
+                        Text("or paste cookie header")
+                            .font(.system(.caption2, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                            .fixedSize()
+                        Rectangle().fill(theme.hairline).frame(height: 0.6)
+                    }
+
                     InputField(
                         title: "Cookie header",
                         placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…",

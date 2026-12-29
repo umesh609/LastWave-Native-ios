@@ -387,6 +387,8 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     private var engineStarted = false
     private var onSpectrumUpdate: (@MainActor @Sendable ([Float]) -> Void)?
     private var powerObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
 
     public init(onSpectrumUpdate: (@MainActor @Sendable ([Float]) -> Void)? = nil) {
         self.onSpectrumUpdate = onSpectrumUpdate
@@ -402,6 +404,35 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
                 self?.reconcileEngine()
             }
         }
+        #if canImport(UIKit)
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resetTransientFailureAndReconcile()
+            }
+        }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resetTransientFailureAndReconcile()
+            }
+        }
+        #endif
+    }
+
+    private func resetTransientFailureAndReconcile() {
+        runtimeLock.withLock {
+            $0.coreHapticsFailed = false
+            $0.recentStops.removeAll()
+        }
+        refreshBackendLabel()
+        reconcileEngine()
     }
 
     public func setSpectrumHandler(_ handler: (@MainActor @Sendable ([Float]) -> Void)?) {
@@ -677,9 +708,10 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     private func recordEngineStop() {
         let now = ProcessInfo.processInfo.systemUptime
         let switched = runtimeLock.withLock { s -> Bool in
+            guard s.isPlaying else { return false }
             s.recentStops.removeAll { now - $0 > 4.0 }
             s.recentStops.append(now)
-            if s.config.engineMode == .auto && s.recentStops.count >= 2 {
+            if s.config.engineMode == .auto && s.recentStops.count >= 3 {
                 s.coreHapticsFailed = true
                 return true
             }

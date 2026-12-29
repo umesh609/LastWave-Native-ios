@@ -584,12 +584,28 @@ struct OnboardingView: View {
                 }
                 if !connected {
                     Button {
+                        Task {
+                            localError = nil
+                            await appModel.connectYouTubeMusicWithWebLogin()
+                            if appModel.playback.authState.youtubeAccount != nil { showYouTubeFields = false }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if appModel.playback.authState.isSyncing { ProgressView().tint(.white) }
+                            Label(appModel.playback.authState.isSyncing ? "Connecting…" : "Sign In with YouTube Music", systemImage: "safari.fill")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.red, prominent: true))
+                    .disabled(appModel.playback.authState.isSyncing)
+
+                    Button {
                         withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { showYouTubeFields.toggle() }
                     } label: {
-                        Label(showYouTubeFields ? "Hide sign-in" : "Connect YouTube Music", systemImage: "link")
+                        Label(showYouTubeFields ? "Hide manual cookie" : "Or paste cookie header", systemImage: "link")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.red, prominent: showYouTubeFields))
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText, prominent: false))
                     if showYouTubeFields {
                         VStack(spacing: 10) {
                             InputField(title: "Cookie header", placeholder: "SAPISID=…; __Secure-3PAPISID=…; SID=…", isSecure: true, text: binding(\.ytCookieInput))
@@ -603,7 +619,7 @@ struct OnboardingView: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     if appModel.playback.authState.isSyncing { ProgressView().tint(.white) }
-                                    Text(appModel.playback.authState.isSyncing ? "Connecting…" : "Sign In & Sync Library")
+                                    Text(appModel.playback.authState.isSyncing ? "Connecting…" : "Connect & Sync Library")
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -612,19 +628,28 @@ struct OnboardingView: View {
                         }
                     }
                 } else {
-                    Button {
-                        Task { await appModel.syncYouTubeMusic() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if appModel.playback.authState.isSyncing {
-                                ProgressView().controlSize(.small).tint(theme.accent)
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await appModel.syncYouTubeMusic() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if appModel.playback.authState.isSyncing {
+                                    ProgressView().controlSize(.small).tint(theme.accent)
+                                }
+                                Label("Sync Library", systemImage: "arrow.triangle.2.circlepath")
                             }
-                            Label("Sync Library & History", systemImage: "arrow.triangle.2.circlepath")
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                        .disabled(appModel.playback.authState.isSyncing)
+
+                        Button {
+                            Task { await appModel.disconnectYouTubeMusic() }
+                        } label: {
+                            Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .buttonStyle(SurfaceCapsuleButtonStyle(tint: .red))
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
-                    .disabled(appModel.playback.authState.isSyncing)
                 }
             }
         }

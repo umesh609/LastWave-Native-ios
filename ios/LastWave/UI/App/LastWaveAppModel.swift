@@ -793,6 +793,25 @@ public final class LastWaveAppModel {
     }
 
 
+    public func connectYouTubeMusicWithWebLogin() async {
+        playback.authState.isSyncing = true
+        playback.authState.lastSyncError = nil
+        do {
+            let authUser = ytAuthUserInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let account = try await ytMusic.signInWithWebView(authUser: authUser.isEmpty ? "0" : authUser)
+            playback.authState.youtubeAccount = account
+            ytCookieInput = ""
+            showToast("Connected YouTube Music as \(account.displayName)")
+            await syncYouTubeMusic()
+        } catch LastWaveError.cancelled {
+            playback.authState.isSyncing = false
+            return
+        } catch {
+            playback.authState.lastSyncError = error.localizedDescription
+        }
+        playback.authState.isSyncing = false
+    }
+
     public func connectYouTubeMusic() async {
         let cookie = ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cookie.isEmpty else {

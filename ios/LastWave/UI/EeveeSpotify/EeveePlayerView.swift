@@ -30,6 +30,7 @@ struct EeveePlayerView: View {
     @State private var skipPulse = 0
     @State private var favPulse = 0
     @State private var canvasPulse = 0
+    @State private var isSplitStage = false
 
     private var colors: EeveeColors { EeveeColors(theme: theme) }
     private var playbackState: PlaybackState { appModel.playback.state }
@@ -42,15 +43,13 @@ struct EeveePlayerView: View {
         let tallCandidate = canvas?.localTallVideoURL ?? canvas?.tallURL
         let useTallCanvas = canvasOn && tallCandidate != nil
 
-        GeometryReader { geo in
-            let isSplit = geo.size.width > geo.size.height && (sizeClass == .regular || geo.size.width >= 540)
-            let isCompact = geo.size.height < 640
-            let showTallBackdrop = useTallCanvas && !isSplit && !showFullLyrics
+        let showTallStage = useTallCanvas && !isSplitStage && !showFullLyrics
 
+        ZStack {
             ZStack {
                 EeveeCoverBackdrop(artworkUrl: currentTrack?.artworkUrl)
 
-                if showTallBackdrop, let tallURL = tallCandidate {
+                if showTallStage, let tallURL = tallCandidate {
                     CanvasVideoView(
                         url: tallURL,
                         isEnabled: canvasOn,
@@ -71,19 +70,30 @@ struct EeveePlayerView: View {
                             endPoint: .bottom
                         )
                     }
-                    .ignoresSafeArea()
                     .allowsHitTesting(false)
                 }
+            }
+            .ignoresSafeArea(.all)
 
-                if showFullLyrics {
-                    fullLyricsOverlay
-                } else if isSplit {
-                    splitBody(size: geo.size, compact: isCompact, useTallCanvas: useTallCanvas)
-                } else {
-                    portraitBody(size: geo.size, compact: isCompact, showTallBackdrop: showTallBackdrop)
+            GeometryReader { geo in
+                let isSplit = geo.size.width > geo.size.height && (sizeClass == .regular || geo.size.width >= 540)
+                let isCompact = geo.size.height < 640
+                let showTallBackdrop = useTallCanvas && !isSplit && !showFullLyrics
+
+                Group {
+                    if showFullLyrics {
+                        fullLyricsOverlay
+                    } else if isSplit {
+                        splitBody(size: geo.size, compact: isCompact, useTallCanvas: useTallCanvas)
+                    } else {
+                        portraitBody(size: geo.size, compact: isCompact, showTallBackdrop: showTallBackdrop)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .onChange(of: isSplit, initial: true) { _, val in
+                    if isSplitStage != val { isSplitStage = val }
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
         .foregroundStyle(.white)
         .task(id: currentTrack?.id) {

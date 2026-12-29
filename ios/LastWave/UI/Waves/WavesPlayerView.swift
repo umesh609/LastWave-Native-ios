@@ -29,6 +29,7 @@ struct WavesPlayerView: View {
     @State private var playPulse = 0
     @State private var skipPulse = 0
     @State private var favoritePulse = 0
+    @State private var isWideStage = false
 
     private static let controlsHeight: CGFloat = 330
 
@@ -47,25 +48,27 @@ struct WavesPlayerView: View {
         let hasTallCanvas = canvasEnabled && tallCandidate != nil
         let hasSquareCanvas = canvasEnabled && canvas != nil && !hasTallCanvas
 
-        GeometryReader { proxy in
-            let isWide = sizeClass == .regular || proxy.size.width > proxy.size.height
-            let top = proxy.safeAreaInsets.top
-            let isBleeding = !isWide && !showLyrics && top + proxy.size.height - proxy.size.width >= Self.controlsHeight
-            let fillsScreen = hasTallCanvas && !isWide && !showLyrics
+        let fillsStage = hasTallCanvas && !isWideStage && !showLyrics
 
-            ZStack {
-                LinearGradient(colors: paletteColors, startPoint: .top, endPoint: .bottom)
-                    .overlay {
-                        if !reduceTransparency {
-                            frostedCover(url: currentTrack?.artworkUrl)
-                        }
+        ZStack {
+            LinearGradient(colors: paletteColors, startPoint: .top, endPoint: .bottom)
+                .overlay {
+                    if !reduceTransparency {
+                        frostedCover(url: currentTrack?.artworkUrl)
                     }
-                    .overlay {
-                        if fillsScreen, let tallURL = tallCandidate {
-                            tallCanvasLayer(url: tallURL, fallback: canvas?.fallbackURL ?? canvas?.videoURL, shade: paletteColors.first ?? .black)
-                        }
+                }
+                .overlay {
+                    if fillsStage, let tallURL = tallCandidate {
+                        tallCanvasLayer(url: tallURL, fallback: canvas?.fallbackURL ?? canvas?.videoURL, shade: paletteColors.first ?? .black)
                     }
-                    .ignoresSafeArea()
+                }
+                .ignoresSafeArea(.all)
+
+            GeometryReader { proxy in
+                let isWide = sizeClass == .regular || proxy.size.width > proxy.size.height
+                let top = proxy.safeAreaInsets.top
+                let isBleeding = !isWide && !showLyrics && top + proxy.size.height - proxy.size.width >= Self.controlsHeight
+                let fillsScreen = hasTallCanvas && !isWide && !showLyrics
 
                 VStack(spacing: 0) {
                     topButtons
@@ -95,8 +98,11 @@ struct WavesPlayerView: View {
                         .padding(.horizontal, isWide ? WavesMetrics.margin : 0)
                     }
                 }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .onChange(of: isWide, initial: true) { _, val in
+                    if isWideStage != val { isWideStage = val }
+                }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .task(id: currentTrack?.id) {
             isCanvasReady = false

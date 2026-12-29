@@ -1,7 +1,10 @@
 import Accelerate
+import AudioToolbox
 import AVFoundation
+import CoreMedia
 import Foundation
 import MediaPlayer
+import MediaToolbox
 import Observation
 import UniformTypeIdentifiers
 #if canImport(UIKit)
@@ -367,6 +370,171 @@ private final class HapticsTapBridgeBox: @unchecked Sendable {
     }
 }
 
+private final class RemoteTapContext: @unchecked Sendable {
+    let bridgeBox: HapticsTapBridgeBox
+    var sampleRate: Double = 48_000
+    var formatFlags: AudioFormatFlags = 0
+    var bitsPerChannel: UInt32 = 32
+    var channelsPerFrame: UInt32 = 2
+    var isNonInterleaved: Bool = true
+    var monoScratch: [Float] = []
+
+    init(bridgeBox: HapticsTapBridgeBox) {
+        self.bridgeBox = bridgeBox
+    }
+}
+
+private func lwTapInit(
+    _ tap: MTAudioProcessingTap,
+    _ clientInfo: UnsafeMutableRawPointer?,
+    _ tapStorageOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>
+) {
+    guard let clientInfo else { return }
+    let ctx = Unmanaged<RemoteTapContext>.fromOpaque(clientInfo).retain()
+    tapStorageOut.pointee = ctx.toOpaque()
+}
+
+private func lwTapFinalize(_ tap: MTAudioProcessingTap) {
+    let storage = MTAudioProcessingTapGetStorage(tap)
+    Unmanaged<RemoteTapContext>.fromOpaque(storage).release()
+}
+
+private func lwTapPrepare(
+    _ tap: MTAudioProcessingTap,
+    _ maxFrames: CMItemCount,
+    _ processingFormat: UnsafePointer<AudioStreamBasicDescription>
+) {
+    let ctx = Unmanaged<RemoteTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let asbd = processingFormat.pointee
+    ctx.sampleRate = asbd.mSampleRate >= 8_000 ? asbd.mSampleRate : 48_000
+    ctx.formatFlags = asbd.mFormatFlags
+    ctx.bitsPerChannel = asbd.mBitsPerChannel
+    ctx.channelsPerFrame = max(1, asbd.mChannelsPerFrame)
+    ctx.isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+    let capacity = max(1024, Int(maxFrames))
+    if ctx.monoScratch.count < capacity {
+        ctx.monoScratch = [Float](repeating: 0, count: capacity)
+    }
+}
+
+private func lwTapUnprepare(_ tap: MTAudioProcessingTap) {
+    let ctx = Unmanaged<RemoteTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    ctx.monoScratch.removeAll(keepingCapacity: false)
+}
+
+private func lwTapProcess(
+    _ tap: MTAudioProcessingTap,
+    _ numberFrames: CMItemCount,
+    _ flags: MTAudioProcessingTapFlags,
+    _ bufferListInOut: UnsafeMutablePointer<AudioBufferList>,
+    _ numberFramesOut: UnsafeMutablePointer<CMItemCount>,
+    _ flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
+) {
+    let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut)
+    guard status == noErr else { return }
+    let frames = Int(numberFramesOut.pointee)
+    guard frames > 0 else { return }
+    let ctx = Unmanaged<RemoteTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let abl = UnsafeMutableAudioBufferListPointer(bufferListInOut)
+    guard let first = abl.first, let mData = first.mData else { return }
+    let isFloat = (ctx.formatFlags & kAudioFormatFlagIsFloat) != 0
+    let isSignedInt = (ctx.formatFlags & kAudioFormatFlagIsSignedInteger) != 0
+    let ch = max(1, Int(ctx.channelsPerFrame))
+    let count = min(frames, ctx.monoScratch.count)
+    guard count > 0 else { return }
+
+    if isFloat && ctx.bitsPerChannel == 32 {
+        let ptr = mData.assumingMemoryBound(to: Float.self)
+        if ctx.isNonInterleaved {
+            if abl.count > 1, let rightData = abl[1].mData {
+                let rPtr = rightData.assumingMemoryBound(to: Float.self)
+                for i in 0..<count { ctx.monoScratch[i] = 0.5 * (ptr[i] + rPtr[i]) }
+            } else {
+                for i in 0..<count { ctx.monoScratch[i] = ptr[i] }
+            }
+        } else {
+            for i in 0..<count {
+                var sum: Float = 0
+                let base = i * ch
+                for c in 0..<ch { sum += ptr[base + c] }
+                ctx.monoScratch[i] = sum / Float(ch)
+            }
+        }
+        ctx.monoScratch.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                ctx.bridgeBox.process(samples: base, frameCount: count, sampleRate: ctx.sampleRate)
+            }
+        }
+    } else if isSignedInt && ctx.bitsPerChannel == 16 {
+        let ptr = mData.assumingMemoryBound(to: Int16.self)
+        let inv: Float = 1.0 / 32768.0
+        if ctx.isNonInterleaved {
+            for i in 0..<count { ctx.monoScratch[i] = Float(ptr[i]) * inv }
+        } else {
+            for i in 0..<count {
+                var sum: Float = 0
+                let base = i * ch
+                for c in 0..<ch { sum += Float(ptr[base + c]) * inv }
+                ctx.monoScratch[i] = sum / Float(ch)
+            }
+        }
+        ctx.monoScratch.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                ctx.bridgeBox.process(samples: base, frameCount: count, sampleRate: ctx.sampleRate)
+            }
+        }
+    } else if isSignedInt && ctx.bitsPerChannel == 32 {
+        let ptr = mData.assumingMemoryBound(to: Int32.self)
+        let inv: Float = 1.0 / 2147483648.0
+        if ctx.isNonInterleaved {
+            for i in 0..<count { ctx.monoScratch[i] = Float(ptr[i]) * inv }
+        } else {
+            for i in 0..<count {
+                var sum: Float = 0
+                let base = i * ch
+                for c in 0..<ch { sum += Float(ptr[base + c]) * inv }
+                ctx.monoScratch[i] = sum / Float(ch)
+            }
+        }
+        ctx.monoScratch.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                ctx.bridgeBox.process(samples: base, frameCount: count, sampleRate: ctx.sampleRate)
+            }
+        }
+    }
+}
+
+private enum RemoteAudioTapBuilder {
+    static func buildAudioMix(for track: AVAssetTrack, bridgeBox: HapticsTapBridgeBox) -> (AVMutableAudioMix, MTAudioProcessingTap)? {
+        let context = RemoteTapContext(bridgeBox: bridgeBox)
+        var callbacks = MTAudioProcessingTapCallbacks(
+            version: kMTAudioProcessingTapCallbacksVersion_0,
+            clientInfo: Unmanaged.passUnretained(context).toOpaque(),
+            init: lwTapInit,
+            finalize: lwTapFinalize,
+            prepare: lwTapPrepare,
+            unprepare: lwTapUnprepare,
+            process: lwTapProcess
+        )
+        var tapOut: Unmanaged<MTAudioProcessingTap>?
+        let status = withExtendedLifetime(context) {
+            MTAudioProcessingTapCreate(
+                kCFAllocatorDefault,
+                &callbacks,
+                kMTAudioProcessingTapCreationFlag_PostEffects,
+                &tapOut
+            )
+        }
+        guard status == noErr, let unmanaged = tapOut else { return nil }
+        let tap = unmanaged.takeRetainedValue()
+        let params = AVMutableAudioMixInputParameters(track: track)
+        params.audioTapProcessor = tap
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [params]
+        return (mix, tap)
+    }
+}
+
 @MainActor
 @Observable
 public final class LastWaveAudioEngine: AudioEngineProtocol {
@@ -403,6 +571,15 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private let deckBMixer = AVAudioMixerNode()
     private let timePitch = AVAudioUnitTimePitch()
     private let eq = AVAudioUnitEQ(numberOfBands: 15)
+    private let limiter = AVAudioUnitEffect(
+        audioComponentDescription: AudioComponentDescription(
+            componentType: kAudioUnitType_Effect,
+            componentSubType: kAudioUnitSubType_PeakLimiter,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+    )
     private let masterMixer = AVAudioMixerNode()
 
     private var canonicalFormat: AVAudioFormat?
@@ -428,6 +605,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var standbyItem: AVPlayerItem?
     private var activeResourceLoader: ChunkedStreamingLoader?
     private var standbyResourceLoader: ChunkedStreamingLoader?
+    private var activeRemoteTap: MTAudioProcessingTap?
+    private var remoteTapTask: Task<Void, Never>?
     private var remotePlayerToken = UUID()
     private var isUsingStreamingPlayer = false
     private var remotePlaybackFailed = false
@@ -482,9 +661,13 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [.allowAirPlay])
-            if let rate = preferredSampleRate, effects.hiResDacEnabled {
+            let outputPort = session.currentRoute.outputs.first?.portType
+            let supportsHiResRate = (outputPort == .usbAudio || outputPort == .lineOut)
+            if let rate = preferredSampleRate, effects.hiResDacEnabled, supportsHiResRate {
                 let capped = min(max(rate, 44_100), 192_000)
                 try? session.setPreferredSampleRate(capped)
+            } else {
+                try? session.setPreferredSampleRate(0)
             }
             try session.setActive(true)
         } catch {
@@ -514,14 +697,25 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         audioEngine.attach(deckBMixer)
         audioEngine.attach(timePitch)
         audioEngine.attach(eq)
+        audioEngine.attach(limiter)
         audioEngine.attach(masterMixer)
+
+        limiter.bypass = false
+        if let tree = limiter.auAudioUnit.parameterTree {
+            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_AttackTime))?.value = 0.004
+            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_DecayTime))?.value = 0.040
+            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_PreGain))?.value = -1.0
+        }
 
         audioEngine.connect(deckAMixer, to: masterMixer, fromBus: 0, toBus: 0, format: format)
         audioEngine.connect(deckBMixer, to: masterMixer, fromBus: 0, toBus: 1, format: format)
         audioEngine.connect(masterMixer, to: timePitch, fromBus: 0, toBus: 0, format: format)
         audioEngine.connect(timePitch, to: eq, fromBus: 0, toBus: 0, format: format)
-        audioEngine.connect(eq, to: audioEngine.mainMixerNode, fromBus: 0, toBus: 0, format: format)
+        audioEngine.connect(eq, to: limiter, fromBus: 0, toBus: 0, format: format)
+        audioEngine.connect(limiter, to: audioEngine.mainMixerNode, fromBus: 0, toBus: 0, format: format)
 
+        let rate = clampedRate(effects.rate)
+        timePitch.bypass = (abs(rate - 1.0) < 0.001 && abs(effects.pitchCents) < 1.0)
         applyEQBands(effects.eqBands, preampDb: effects.preampDb, enabled: effects.eqEnabled)
         installAnalysisTap()
         audioEngine.prepare()
@@ -789,7 +983,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         activeDeckScheduled = false
 
         try ensureEngineRunning()
-        mixer.outputVolume = userVolume * replayGainLinear
+        mixer.outputVolume = max(0, min(1.0, userVolume * min(1.0, replayGainLinear)))
         applyEffectsSettings()
 
         guard startFrame < file.length else {
@@ -824,13 +1018,14 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         activeResourceLoader = loader
         let item = AVPlayerItem(asset: asset)
         let player = AVPlayer(playerItem: item)
-        player.volume = userVolume * replayGainLinear
+        player.volume = max(0, min(1.0, userVolume * min(1.0, replayGainLinear)))
         player.automaticallyWaitsToMinimizeStalling = true
         player.defaultRate = clampedRate(effects.rate)
         self.streamingPlayer = player
         let token = UUID()
         remotePlayerToken = token
         observeRemoteItem(item, token: token)
+        attachRemoteAudioTap(to: item, asset: asset, token: token)
 
         durationMs = currentTrack?.durationMs ?? 0
         let startMs = max(0, startPositionMs)
@@ -859,6 +1054,23 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             options: stream.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": stream.headers]
         )
         return (asset, nil)
+    }
+
+    private func attachRemoteAudioTap(to item: AVPlayerItem, asset: AVURLAsset, token: UUID) {
+        remoteTapTask?.cancel()
+        activeRemoteTap = nil
+        let bridgeBox = tapBridgeBox
+        remoteTapTask = Task { @MainActor [weak self] in
+            guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+                  !Task.isCancelled,
+                  let self,
+                  self.remotePlayerToken == token,
+                  self.isUsingStreamingPlayer,
+                  self.streamingPlayer?.currentItem === item else { return }
+            guard let (mix, tap) = RemoteAudioTapBuilder.buildAudioMix(for: track, bridgeBox: bridgeBox) else { return }
+            self.activeRemoteTap = tap
+            item.audioMix = mix
+        }
     }
 
     private func observeRemoteItem(_ item: AVPlayerItem, token: UUID) {
@@ -1014,7 +1226,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public func setVolume(_ volume: Float) {
         let finite = volume.isFinite ? volume : 1.0
         userVolume = max(0, min(1, finite))
-        let gain = userVolume * replayGainLinear
+        let gain = max(0, min(1.0, userVolume * min(1.0, replayGainLinear)))
         if isUsingStreamingPlayer {
             streamingPlayer?.volume = gain
         } else {
@@ -1029,16 +1241,23 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     public func applyEQBands(_ bands: [EQBand], preampDb: Float, enabled: Bool) {
-        eq.globalGain = enabled ? max(-24, min(24, preampDb)) : 0
-        eq.bypass = !enabled
+        var maxPositiveGain: Float = 0
         for (idx, band) in bands.prefix(eq.bands.count).enumerated() {
             let avBand = eq.bands[idx]
             avBand.filterType = .parametric
             avBand.frequency = max(20, min(20_000, band.frequencyHz))
-            avBand.gain = max(-18, min(18, band.gainDb))
+            let clampedGain = max(-18, min(18, band.gainDb))
+            avBand.gain = clampedGain
             avBand.bandwidth = max(0.1, min(5.0, band.bandwidthOctaves))
             avBand.bypass = band.isBypassed
+            if !band.isBypassed && clampedGain > maxPositiveGain {
+                maxPositiveGain = clampedGain
+            }
         }
+        let autoHeadroom = maxPositiveGain > 0 ? -(maxPositiveGain * 0.75) : 0
+        let safePreamp = min(preampDb, autoHeadroom)
+        eq.globalGain = enabled ? max(-24, min(0, safePreamp)) : 0
+        eq.bypass = !enabled
     }
 
     public func importAutoEQ(parametricText: String, name: String) throws -> AutoEQProfile {
@@ -1101,6 +1320,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             remotePlayerToken = token
             if let item = standbyItem {
                 observeRemoteItem(item, token: token)
+                if let asset = item.asset as? AVURLAsset {
+                    attachRemoteAudioTap(to: item, asset: asset, token: token)
+                }
                 standbyItem = nil
             }
             activeFile = nil
@@ -1172,6 +1394,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private func applyEffectsSettings() {
         guard isConfigured else { return }
         let rate = clampedRate(effects.rate)
+        let isUnitySpeedPitch = abs(rate - 1.0) < 0.001 && abs(effects.pitchCents) < 1.0
+        timePitch.bypass = isUnitySpeedPitch
         timePitch.rate = rate
         timePitch.pitch = effects.pitchCents
         if let player = streamingPlayer {
@@ -1193,6 +1417,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         positionTimer = nil
         deckA.stop()
         deckB.stop()
+        remoteTapTask?.cancel()
+        remoteTapTask = nil
+        activeRemoteTap = nil
         streamingPlayer?.pause()
         streamingPlayer = nil
         activeResourceLoader?.cancelAll()
@@ -1331,6 +1558,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private func handleEngineConfigurationChange() {
         refreshActiveRoute()
+        let sessionRate = AVAudioSession.sharedInstance().sampleRate
+        if !audioEngine.isRunning, sessionRate >= 8_000, abs((canonicalFormat?.sampleRate ?? 0) - sessionRate) > 1 {
+            canonicalFormat = Self.makeCanonicalFormat()
+        }
         guard !isUsingStreamingPlayer, let file = activeFile, isPlaying else { return }
         setupAudioSession(preferredSampleRate: nil)
         isPlaying = false

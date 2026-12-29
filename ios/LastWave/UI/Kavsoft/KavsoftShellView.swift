@@ -37,7 +37,8 @@ struct KavsoftShellView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        @Bindable var model = appModel
+        return ZStack(alignment: .bottom) {
             AppBackdrop()
                 .ignoresSafeArea()
 
@@ -82,14 +83,12 @@ struct KavsoftShellView: View {
                 .zIndex(10)
             }
 
-            if appModel.isNowPlayingPresented {
-                KavsoftPlayerView(namespace: namespace)
-                    .zIndex(100)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
         }
         .environment(\.lastWaveBottomClearance, bottomClearance)
         .sensoryFeedback(.selection, trigger: appModel.selectedTab)
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+            KavsoftPlayerView(namespace: namespace)
+        }
     }
 
 
