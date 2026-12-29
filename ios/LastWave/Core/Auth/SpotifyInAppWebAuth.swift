@@ -4,7 +4,7 @@ import UIKit
 import WebKit
 
 @MainActor
-final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigationDelegate, @preconcurrency WKUIDelegate {
+final class SpotifyInAppWebAuthController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let safariUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     private static var activeController: SpotifyInAppWebAuthController?
@@ -131,7 +131,7 @@ final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigatio
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         if let url = navigationAction.request.url, isCallbackURL(url) {
             decisionHandler(.cancel)

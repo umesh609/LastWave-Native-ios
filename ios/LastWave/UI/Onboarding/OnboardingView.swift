@@ -1133,6 +1133,24 @@ struct MiniatureAppPreview: View {
         }
     }
 
+    private func kavsoftPreviewPill(idx: Int, w: CGFloat, scale: CGFloat) -> some View {
+        let inactiveFill: Color = isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.10)
+        let inactiveBar: Color = isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35)
+        let pillFill: Color = idx == 0 ? accent.opacity(0.32) : inactiveFill
+        let barFill: Color = idx == 0 ? accent : inactiveBar
+        let pillHeight: CGFloat = max(12, 14 * scale)
+        let barWidth: CGFloat = w * 0.14
+        let barHeight: CGFloat = max(2.5, 3 * scale)
+        return Capsule()
+            .fill(pillFill)
+            .frame(height: pillHeight)
+            .overlay(
+                Capsule()
+                    .fill(barFill)
+                    .frame(width: barWidth, height: barHeight)
+            )
+    }
+
     @ViewBuilder
     private func stylePreviewContent(w: CGFloat, artSize: CGFloat, scale: CGFloat) -> some View {
         switch uiStyle {
@@ -1154,14 +1172,7 @@ struct MiniatureAppPreview: View {
 
             HStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { idx in
-                    Capsule()
-                        .fill(idx == 0 ? accent.opacity(0.32) : (isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.10)))
-                        .frame(height: max(12, 14 * scale))
-                        .overlay(
-                            Capsule()
-                                .fill(idx == 0 ? accent : (isLight ? Color.black.opacity(0.25) : Color.white.opacity(0.35)))
-                                .frame(width: w * 0.14, height: max(2.5, 3 * scale))
-                        )
+                    kavsoftPreviewPill(idx: idx, w: w, scale: scale)
                 }
             }
 

@@ -114,6 +114,7 @@ struct KavsoftHomeView: View {
 
     private var featuredPagingCarousel: some View {
         let cardWidth: CGFloat = layout.metrics.isTablet ? 280 : 236
+        let disableMotion = reduceMotion
         return VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "Spotlight", subtitle: "Swipe horizontally to preview")
 
@@ -123,7 +124,7 @@ struct KavsoftHomeView: View {
                         spotlightCard(section, width: cardWidth)
                             .scrollTransition(.interactive, axis: .horizontal) { content, phase in
                                 content
-                                    .scaleEffect(reduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.93))
+                                    .scaleEffect(disableMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.93))
                                     .opacity(phase.isIdentity ? 1.0 : 0.78)
                             }
                     }

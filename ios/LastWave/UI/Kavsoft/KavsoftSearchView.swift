@@ -6,8 +6,8 @@ struct KavsoftSearchView: View {
         let id: String
         let title: String
         let symbol: String
-        let startHex: UInt
-        let endHex: UInt
+        let startHex: UInt32
+        let endHex: UInt32
     }
 
     @Environment(ThemeController.self) private var theme
