@@ -67,7 +67,6 @@ public final class DownloadManager {
         statusByTrackId[trackId] = nil
     }
 
-    /// Clears any queued/finished status for a track (e.g. after its download is deleted).
     public func clearStatus(trackId: String) {
         activeTasks[trackId]?.cancel()
         activeTasks[trackId] = nil
@@ -108,7 +107,6 @@ public final class DownloadManager {
             let safeName = "\(sanitized.prefix(48))-\(shortHash)"
             let dir = await cacheStore.downloadDirectoryURL()
             let destination = dir.appendingPathComponent("\(safeName).\(ext)")
-            // Preserve the media extension on the staging file so `AudioTagEditor` detects MP3/FLAC cleanly.
             let stagingURL = dir.appendingPathComponent("\(safeName).part.\(ext)")
 
             guard isCurrent(token, trackId: trackId) else { return }

@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 
-// MARK: - Errors
 
 public enum LastWaveError: LocalizedError, Sendable {
     case invalidURL(String)
@@ -29,7 +28,6 @@ public enum LastWaveError: LocalizedError, Sendable {
     }
 }
 
-// MARK: - Core Playback & Track Models
 
 public enum MediaType: String, Codable, Sendable, Equatable {
     case song
@@ -85,7 +83,6 @@ public enum AudioQualityTier: Int, Codable, Sendable, CaseIterable, Equatable, C
         }
     }
 
-    /// Mirrors LastWave-Native LosslessMusicApi quality fallback rules.
     public var attemptOrder: [AudioQualityTier] {
         switch self {
         case .youtube:
@@ -259,7 +256,6 @@ public struct TrackAudioSpecs: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Playback & Queue State
 
 public struct AutomixTelemetry: Sendable, Equatable {
     public let isBlending: Bool
@@ -379,7 +375,6 @@ public protocol PlaybackControllerProtocol: AnyObject {
     func clearError()
 }
 
-// MARK: - Audio Engine, EQ & DSP
 
 public struct EQBand: Identifiable, Codable, Sendable, Equatable {
     public let id: Int
@@ -529,7 +524,6 @@ public protocol AudioEngineProtocol: AnyObject {
     func stop()
 }
 
-// MARK: - Music Haptics
 
 public enum MusicHapticsMode: String, Codable, Sendable, CaseIterable, Equatable {
     case wholeSong
@@ -634,7 +628,6 @@ public protocol MusicHapticsEngineProtocol: AnyObject {
     func processPCMBuffer(samples: UnsafePointer<Float>, frameCount: Int, sampleRate: Double)
 }
 
-// MARK: - Modular Addons & SponsorBlock
 
 public enum AddonKind: String, Codable, Sendable, CaseIterable, Equatable {
     case losslessAudio
@@ -798,7 +791,6 @@ public protocol AddonRegistryProtocol: Sendable {
     func fetchMetadataAndCoverArt(title: String, artist: String, album: String?) async -> [AddonMetadataMatch]
 }
 
-// MARK: - Auth, Sync, Scrobbling, Discord & Jam
 
 public enum AuthProvider: String, Codable, Sendable, Equatable {
     case spotify
@@ -930,7 +922,6 @@ public protocol JamSessionProtocol: Sendable {
     func broadcastState(track: PlayableTrack?, positionMs: Int64, isPlaying: Bool) async
 }
 
-// MARK: - Lyrics
 
 public enum LyricsSyncType: String, Codable, Sendable, Equatable {
     case wordSynced
@@ -1030,7 +1021,6 @@ public protocol LyricsServiceProtocol: Sendable {
     func translate(_ lines: [LyricLine], to languageCode: String) async -> [LyricLine]
 }
 
-// MARK: - Canvas Media
 
 public enum CanvasSource: String, Codable, Sendable, Equatable {
     case spotify
@@ -1071,8 +1061,6 @@ public struct CanvasArtwork: Codable, Sendable, Equatable {
     }
 }
 
-/// Verified local Canvas assets prepared for instant in-app looping and iOS 26 Lock Screen
-/// `MPMediaItemAnimatedArtwork` playback (`1x1` square and `3x4` tall).
 public struct CanvasMediaBundle: Sendable, Equatable {
     public let squareVideoURL: URL?
     public let tallVideoURL: URL?
@@ -1119,7 +1107,6 @@ public protocol CanvasMediaManagerProtocol: Sendable {
     func clearCache() async
 }
 
-// MARK: - Browse, Tags & Services
 
 public struct BrowseSection: Identifiable, Codable, Sendable, Equatable {
     public let id: String

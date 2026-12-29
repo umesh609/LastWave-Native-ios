@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Waves Shell (LastWave-iOS RootView + BottomBar + MiniPlayer)
 
 struct WavesShellView: View {
     let namespace: Namespace.ID
@@ -52,7 +51,6 @@ struct WavesShellView: View {
         }
     }
 
-    // MARK: iOS 26.1+ Native Liquid Glass TabView & Bottom Accessory
 
     @available(iOS 26.1, *)
     private var systemBarShell: some View {
@@ -93,7 +91,6 @@ struct WavesShellView: View {
         .tag(tab)
     }
 
-    // MARK: Floating Liquid Glass Pill Dock & Mini-Player (< iOS 26.1 or iPad)
 
     private var fallbackShell: some View {
         ZStack(alignment: .bottom) {

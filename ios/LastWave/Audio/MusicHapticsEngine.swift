@@ -9,7 +9,6 @@ import AudioToolbox
 import UIKit
 #endif
 
-// MARK: - LiveContainer-Safe Taptic Engine Fallback
 
 @MainActor
 private enum TapticFallback {
@@ -43,7 +42,6 @@ private enum TapticFallback {
         }
         #endif
         #if canImport(AudioToolbox)
-        // Silent Taptic Engine "Pop" (1520) passes through sandboxed hosts like LiveContainer.
         AudioServicesPlaySystemSound(1520)
         #endif
     }
@@ -103,11 +101,7 @@ private enum TapticFallback {
     }
 }
 
-// MARK: - Accelerate / vDSP 3-Band FFT Beat & Onset Analyzer
 
-/// Rebuilt from umesh609/LastWave-Native-ios `feat/ios-port` `MusicHapticsEngine.swift`.
-/// Analyzes sub-bass kick (28–165 Hz), vocal phrasing (260–2400 Hz), and crisp hi-hat/snare (2400–8500 Hz)
-/// using pre-allocated scratch buffers so real-time audio taps stay jitter-free.
 final class HapticFFTAnalyzer: @unchecked Sendable {
     enum PulseKind: Sendable {
         case none
@@ -131,7 +125,6 @@ final class HapticFFTAnalyzer: @unchecked Sendable {
     private let window: [Float]
     private let lock = NSLock()
 
-    // Reusable scratch buffers
     private var monoBuf = [Float](repeating: 0, count: 1024)
     private var realBuf = [Float](repeating: 0, count: 512)
     private var imagBuf = [Float](repeating: 0, count: 512)
@@ -139,7 +132,6 @@ final class HapticFFTAnalyzer: @unchecked Sendable {
     private var barsBuf = [Float](repeating: 0, count: 32)
     private var smoothedSpectrum = [Float](repeating: 0, count: 32)
 
-    // 3-band adaptive envelope state
     private var fastBassEnv: Float = 0
     private var slowBassEnv: Float = 0.01
     private var fastVocalEnv: Float = 0
@@ -296,7 +288,6 @@ final class HapticFFTAnalyzer: @unchecked Sendable {
             }
         }
 
-        // Compute log-spaced 32-bar spectrum at ~22 Hz (or ~55 Hz on ProMotion).
         var emittedSpectrum: [Float]?
         let minStep = (highRefreshSpectrum && !ProcessInfo.processInfo.isLowPowerModeEnabled) ? 0.018 : 0.045
         if now - lastSpectrumEmitTime >= minStep {
@@ -336,12 +327,7 @@ final class HapticFFTAnalyzer: @unchecked Sendable {
     }
 }
 
-// MARK: - CoreHaptics + Taptic Fallback Engine
 
-/// CoreHaptics + Accelerate/vDSP 3-band FFT engine rebuilt from umesh609/LastWave-Native-ios `feat/ios-port`.
-/// Keeps `isAutoShutdownEnabled = false` during active playback for zero-latency bass drops, plays layered
-/// transient + resonant sub-bass decay curves, and automatically switches to LiveContainer-safe Taptic
-/// fallback (`UIImpactFeedbackGenerator` + `AudioServicesPlaySystemSound(1520/1519)`) if CoreHaptics stops.
 @MainActor
 public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     public static let shared = MusicHapticsEngine()
@@ -464,7 +450,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         engine?.stop(completionHandler: nil)
     }
 
-    /// Plays the 3-beat groove preview (kick thump, crisp snare tick, double-kick finish).
     public func triggerPreviewPulse() {
         let scale = Self.effectiveAmplitudeScale(for: state.config.preset)
         if shouldUseTapticFallback() {
@@ -547,7 +532,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         analyzeAndDispatchPCM(samples: samples, frameCount: frameCount, sampleRate: sampleRate)
     }
 
-    /// Safe to invoke directly from an `AVAudioEngine` tap thread.
     public nonisolated func analyzeAndDispatchPCM(
         samples: UnsafePointer<Float>,
         frameCount: Int,
@@ -587,7 +571,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         }
     }
 
-    /// Creates a Sendable tap bridge so AVAudioEngine render threads never hop to @MainActor for FFT work.
     public func makeTapBridge() -> HapticsTapBridge {
         Self.makeTapBridgeNonisolated(analyzer: analyzer, runtimeLock: runtimeLock, owner: self)
     }
@@ -612,7 +595,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         }
     }
 
-    // Stronger scaling ported from feat/ios-port (.light 0.62, .medium 0.88, .strong 1.00).
     fileprivate nonisolated static func effectiveAmplitudeScale(for preset: MusicHapticsPreset) -> Float {
         switch preset {
         case .subtle: return 0.62
@@ -622,7 +604,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     }
 
     private func dispatchPulse(kind: HapticFFTAnalyzer.PulseKind, strength: Float, isSharp: Bool) {
-        // When user explicitly chooses iOS 18 system Music Haptics, yield tactile rendering to the OS.
         if state.config.engineMode == .iosMusicHaptics { return }
 
         if shouldUseTapticFallback() {
@@ -742,9 +723,7 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         if engine == nil {
             do {
                 let created = try CHHapticEngine()
-                // Purely tactile so CoreHaptics never steals AVAudioEngine audio routing.
                 created.playsHapticsOnly = true
-                // Stay warm during active playback so sub-bass drops never incur wake latency.
                 created.isAutoShutdownEnabled = false
                 created.stoppedHandler = Self.makeStoppedHandler(owner: self)
                 created.resetHandler = Self.makeResetHandler(owner: self)
@@ -766,8 +745,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         }
     }
 
-    /// Created in a `nonisolated` context so CoreHaptics' background callbacks never trigger
-    /// Swift 6 `@MainActor` dynamic isolation traps.
     private nonisolated static func makeStoppedHandler(owner: MusicHapticsEngine) -> @Sendable (CHHapticEngine.StoppedReason) -> Void {
         { [weak owner] _ in
             Task { @MainActor [weak owner] in
@@ -789,7 +766,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         }
     }
 
-    /// Layered kick drum: full-strength transient snap + deep resonant sub-bass decay body.
     private func playKickPulse(strength: Float, isSharp: Bool) {
         guard let engine else { return }
         let clamped = max(0.46, min(1.0, strength))
@@ -832,7 +808,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         }
     }
 
-    /// Expressive vocal accent: crisp phrasing transient on strong onsets or fuller warm swell.
     private func playVocalPulse(strength: Float, isSharp: Bool) {
         guard let engine else { return }
         let clamped = max(0.36, min(1.0, strength))
@@ -893,7 +868,6 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         }
     }
 
-    /// Ultra-crisp hi-hat / snare sparkle tick for Whole Song mode.
     private func playCrispTick(strength: Float) {
         guard let engine else { return }
         let clamped = max(0.32, min(0.88, strength))

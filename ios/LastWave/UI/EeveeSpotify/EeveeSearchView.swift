@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - EeveeSpotify Search (GlassSearch.x.swift)
 
 struct EeveeSearchView: View {
     private struct CategoryTile: Identifiable {

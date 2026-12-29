@@ -3,21 +3,10 @@ import Foundation
 import UIKit
 import WebKit
 
-/// In-app Spotify authorization sheet used when `ASWebAuthenticationSession` cannot
-/// deliver the `lastwave://callback` redirect back to the app — most notably inside
-/// LiveContainer, where the host app doesn't register the guest app's custom URL
-/// scheme with iOS.
-///
-/// The sheet loads Spotify's authorize page in a `WKWebView` and intercepts the
-/// redirect to `lastwave://callback` inside `WKNavigationDelegate` before iOS tries
-/// to open the unregistered scheme. This keeps the PKCE sign-in flow working in both
-/// a normal install and LiveContainer.
 @MainActor
 final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigationDelegate, @preconcurrency WKUIDelegate {
     private static let safariUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
-    /// Keeps the controller (and therefore the web view delegate callbacks) alive while
-    /// the authorization sheet is on screen.
     private static var activeController: SpotifyInAppWebAuthController?
 
     private let authURL: URL
@@ -46,7 +35,6 @@ final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigatio
         }
     }
 
-    // MARK: - Presentation
 
     private func present() {
         guard let presenter = Self.topViewController() else {
@@ -102,7 +90,6 @@ final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigatio
         return top
     }
 
-    // MARK: - Completion
 
     private func isCallbackURL(_ url: URL) -> Bool {
         url.scheme?.caseInsensitiveCompare(callbackScheme) == .orderedSame
@@ -135,14 +122,11 @@ final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigatio
     private func handleLoadFailure(_ error: any Error) {
         if didFinish { return }
         let nsError = error as NSError
-        // Navigation cancellations are normal here: we cancel the callback redirect
-        // ourselves and dismiss the sheet after a successful login.
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
         if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
         finish(.failure(LastWaveError.unauthorized("Spotify sign-in failed to load: \(error.localizedDescription)")))
     }
 
-    // MARK: - WKNavigationDelegate
 
     func webView(
         _ webView: WKWebView,
@@ -169,7 +153,6 @@ final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigatio
         finish(.failure(LastWaveError.unauthorized("Spotify sign-in page stopped unexpectedly. Please try again.")))
     }
 
-    // MARK: - WKUIDelegate
 
     func webView(
         _ webView: WKWebView,
@@ -177,7 +160,6 @@ final class SpotifyInAppWebAuthController: NSObject, @preconcurrency WKNavigatio
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        // Keep target="_blank" links inside the same sheet so we can intercept callbacks.
         guard navigationAction.targetFrame == nil, let url = navigationAction.request.url else { return nil }
         if isCallbackURL(url) {
             finish(.success(url))

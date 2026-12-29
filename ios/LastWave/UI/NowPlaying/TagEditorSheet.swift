@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Local Audio Tag Editor Sheet
 
 struct TagEditorSheet: View {
     let track: PlayableTrack
@@ -14,7 +13,6 @@ struct TagEditorSheet: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
-    // Editable form state
     @State private var title: String = ""
     @State private var artist: String = ""
     @State private var album: String = ""
@@ -54,7 +52,6 @@ struct TagEditorSheet: View {
         }
     }
 
-    // MARK: Form Content
 
     private var editorForm: some View {
         ScrollView {
@@ -63,7 +60,6 @@ struct TagEditorSheet: View {
                     ErrorBanner(message: errorMessage)
                 }
 
-                // Audio Specs Info Banner
                 if let bitDepth, let sampleRateHz {
                     SurfaceCard(cornerRadius: 20, padding: 14) {
                         HStack(spacing: 14) {
@@ -82,7 +78,6 @@ struct TagEditorSheet: View {
                     }
                 }
 
-                // Metadata Form
                 SurfaceCard(cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Metadata")
@@ -103,7 +98,6 @@ struct TagEditorSheet: View {
                     }
                 }
 
-                // Embedded Lyrics
                 SurfaceCard(cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Embedded Lyrics")
@@ -114,7 +108,6 @@ struct TagEditorSheet: View {
                     }
                 }
 
-                // Save Action Button
                 Button {
                     saveTags()
                 } label: {
@@ -136,7 +129,6 @@ struct TagEditorSheet: View {
         }
     }
 
-    // MARK: Empty / Loading Views
 
     private var loadingView: some View {
         VStack(spacing: 12) {
@@ -161,7 +153,6 @@ struct TagEditorSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: Logic
 
     private func loadLocalTags() async {
         isLoading = true

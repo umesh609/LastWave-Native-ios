@@ -3,7 +3,6 @@ import Observation
 import SwiftData
 import SwiftUI
 
-// MARK: - Tabs
 
 public enum AppTab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case home
@@ -32,11 +31,7 @@ public enum AppTab: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 }
 
-// MARK: - App Model
 
-/// `@MainActor @Observable` composition root for the SwiftUI layer.
-/// Owns the backend `PlaybackController` (per IOS_INTERFACES.md) and all UI-facing
-/// screen state (Home, Search, Library, Addons, Accounts, Jam, Tag Editor, Share).
 @MainActor
 @Observable
 public final class LastWaveAppModel {
@@ -62,16 +57,13 @@ public final class LastWaveAppModel {
     @ObservationIgnored private var sessionSaveTask: Task<Void, Never>?
     @ObservationIgnored private var sessionSaveGeneration = 0
 
-    // MARK: Navigation & presentation
 
     public var selectedTab: AppTab = .home
     public var isNowPlayingPresented = false
     public var toast: String?
     public var isBootstrapped = false
-    /// Nine-color mesh palette extracted from the current track's artwork.
     public var artworkMeshColors: [Color] = []
 
-    // MARK: Home
 
     public var quickPicks: [BrowseSection] = []
     public var moodRadios: [BrowseSection] = []
@@ -79,7 +71,6 @@ public final class LastWaveAppModel {
     public var homeError: String?
     public var hasLoadedHome = false
 
-    // MARK: Search
 
     public var searchQuery = ""
     public var searchResults: [PlayableTrack] = []
@@ -88,7 +79,6 @@ public final class LastWaveAppModel {
     public var hasSearched = false
     public var recentSearches: [String] = []
 
-    // MARK: Library
 
     public var favorites: [PlayableTrack] = []
     public var downloads: [PlayableTrack] = []
@@ -97,7 +87,6 @@ public final class LastWaveAppModel {
     public var isLoadingLibrary = false
     public var libraryError: String?
 
-    // MARK: Auth form state
 
     public var spotifyClientId = ""
     public var spotifyTokenInput = ""
@@ -109,21 +98,18 @@ public final class LastWaveAppModel {
     public var lastFmPasswordInput = ""
     public var discordTokenInput = ""
 
-    // MARK: Listen Together
 
     public var jamDisplayName = "Listener"
     public var jamJoinCode = ""
     public var jamError: String?
     public var isJamBusy = false
 
-    // MARK: Addons
 
     public var addonURLInput = ""
     public var addonError: String?
     public var addonNotice: String?
     public var isAddonBusy = false
 
-    // MARK: Init
 
     public init(cache: OfflineCacheStore? = nil, container: ModelContainer? = nil, playback: PlaybackController? = nil) {
         self.cache = cache
@@ -149,7 +135,6 @@ public final class LastWaveAppModel {
         hydrateFormDefaults()
     }
 
-    /// Creates the SwiftData container + offline cache and returns a ready model.
     public static func makeDefault() -> LastWaveAppModel {
         var container: ModelContainer?
         var cache: OfflineCacheStore?
@@ -175,7 +160,6 @@ public final class LastWaveAppModel {
         recentSearches = defaults.stringArray(forKey: Self.recentSearchesKey) ?? []
     }
 
-    // MARK: - Bootstrap
 
     public func bootstrap() async {
         guard !isBootstrapped else { return }
@@ -225,8 +209,6 @@ public final class LastWaveAppModel {
         }
     }
 
-    /// Rehydrates connected service accounts from the Keychain after relaunch so
-    /// Settings/Accounts don't incorrectly show "Connect" while valid sessions exist.
     private func restoreAccounts() async {
         if playback.authState.youtubeAccount == nil {
             playback.authState.youtubeAccount = await ytMusic.restoreSavedAccount()
@@ -283,7 +265,6 @@ public final class LastWaveAppModel {
         }
     }
 
-    // MARK: - Toast
 
     public func showToast(_ message: String) {
         toastToken += 1
@@ -302,7 +283,6 @@ public final class LastWaveAppModel {
         toast = nil
     }
 
-    // MARK: - Playback Helpers
 
     public func play(track: PlayableTrack, in list: [PlayableTrack]? = nil, source: String = "LastWave") async {
         let tracks = (list?.isEmpty == false) ? (list ?? [track]) : [track]
@@ -311,8 +291,6 @@ public final class LastWaveAppModel {
         await afterTrackStart()
     }
 
-    /// Plays an explicit queue/index at a given position. Used by Remote Desktop continuity so the
-    /// desktop's queue keeps going on this iPhone from the exact spot it left off.
     public func play(tracks: [PlayableTrack], startIndex: Int, source: String = "LastWave", startAtMs: Int64 = 0) async {
         guard !tracks.isEmpty else { return }
         let safeIndex = max(0, min(startIndex, tracks.count - 1))
@@ -380,7 +358,6 @@ public final class LastWaveAppModel {
         favorites.contains(where: { $0.id == trackId })
     }
 
-    // MARK: - Home
 
     public func loadHome(force: Bool = false) async {
         if isHomeLoading { return }
@@ -437,7 +414,6 @@ public final class LastWaveAppModel {
         return error.localizedDescription
     }
 
-    // MARK: - Search
 
     public func submitSearch() async {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -456,7 +432,6 @@ public final class LastWaveAppModel {
         await runSearch(query)
     }
 
-    /// Resets results immediately when the field is emptied so stale results don't linger.
     public func searchQueryChanged(_ newValue: String) {
         searchQuery = newValue
         if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -498,7 +473,6 @@ public final class LastWaveAppModel {
         }
     }
 
-    // MARK: Recent Searches
 
     public func recordRecentSearch(_ raw: String) {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -521,7 +495,6 @@ public final class LastWaveAppModel {
         AppGroupSync.shared.defaults.removeObject(forKey: Self.recentSearchesKey)
     }
 
-    // MARK: - Library
 
     public func refreshLibrary() async {
         isLoadingLibrary = true
@@ -558,7 +531,6 @@ public final class LastWaveAppModel {
         showToast("Removed “\(removed.title)”")
     }
 
-    /// Imports M3U/M3U8 or CSV playlist files (e.g. Exportify) into the library and persists them.
     public func importPlaylistFiles(from urls: [URL]) async {
         guard !urls.isEmpty else { return }
         var importedCount = 0
@@ -590,9 +562,7 @@ public final class LastWaveAppModel {
         }
     }
 
-    // MARK: Backup & Restore
 
-    /// Serializes settings, favorites and playlists into a portable JSON backup.
     public func exportBackupData() -> Data? {
         try? BackupService.exportJSON(
             audioEffects: playback.audioEngine.effects,
@@ -604,7 +574,6 @@ public final class LastWaveAppModel {
         )
     }
 
-    /// Restores a JSON backup produced by `exportBackupData()`. Returns an error message on failure.
     public func restoreBackup(from data: Data) async -> String? {
         do {
             let payload = try BackupService.decodeBackup(from: data)
@@ -632,7 +601,6 @@ public final class LastWaveAppModel {
         }
     }
 
-    // MARK: History, Downloads & Storage
 
     public func clearHistory() async {
         if let cache {
@@ -713,7 +681,6 @@ public final class LastWaveAppModel {
         showToast("Artwork cache cleared")
     }
 
-    // MARK: - Spotify
 
     public func connectSpotifyWithPKCE() async {
         let id = spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -755,8 +722,6 @@ public final class LastWaveAppModel {
         guard playback.authState.spotifyAccount != nil else { return }
         playback.authState.isSyncing = true
         playback.authState.lastSyncError = nil
-        // Fetch each section independently so one failing endpoint (e.g. playlists) does not
-        // discard the other section that loaded successfully.
         var liked: [PlayableTrack]?
         var playlists: [SyncedPlaylist]?
         var firstError: Error?
@@ -817,7 +782,6 @@ public final class LastWaveAppModel {
     public func disconnectSpotify() async {
         await spotify.signOut()
         playback.authState.spotifyAccount = nil
-        // Keep locally imported playlist files even though they default to the Spotify provider.
         let removedIds = syncedPlaylists
             .filter { $0.provider == .spotify && !$0.id.hasPrefix("file:") }
             .map(\.id)
@@ -828,7 +792,6 @@ public final class LastWaveAppModel {
         showToast("Spotify disconnected")
     }
 
-    // MARK: - YouTube Music
 
     public func connectYouTubeMusic() async {
         let cookie = ytCookieInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -843,8 +806,6 @@ public final class LastWaveAppModel {
             let authUser = ytAuthUserInput.trimmingCharacters(in: .whitespacesAndNewlines)
             let account = try await ytMusic.storeSessionCookie(cookie, authUser: authUser.isEmpty ? "0" : authUser)
             storedAccount = account
-            // Validate + sync before showing "Connected"; a rejected cookie is discarded so the
-            // user can paste a fresh one instead of keeping a dead session.
             let result = try await ytMusic.syncLibraryAndHistory()
             playback.authState.youtubeAccount = account
             ytCookieInput = ""
@@ -855,7 +816,6 @@ public final class LastWaveAppModel {
                 await ytMusic.signOut()
                 playback.authState.youtubeAccount = nil
             } else if let storedAccount {
-                // Credentials are valid in format and stored; keep them for retry on transient errors.
                 playback.authState.youtubeAccount = storedAccount
                 ytCookieInput = ""
             }
@@ -912,7 +872,6 @@ public final class LastWaveAppModel {
         showToast("YouTube Music disconnected")
     }
 
-    // MARK: - Apple Music
 
     public func importAppleMusic() async {
         playback.authState.isSyncing = true
@@ -936,7 +895,6 @@ public final class LastWaveAppModel {
         playback.authState.isSyncing = false
     }
 
-    // MARK: - Last.fm
 
     public func connectLastFM() async {
         let key = lastFmApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -969,7 +927,6 @@ public final class LastWaveAppModel {
         showToast("Last.fm disconnected")
     }
 
-    // MARK: - Discord
 
     public func connectDiscord() async {
         let token = discordTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1004,7 +961,6 @@ public final class LastWaveAppModel {
         showToast("Discord disconnected")
     }
 
-    // MARK: - Listen Together (Jam)
 
     private func registerJamHandlers() {
         let jam = self.jam
@@ -1090,7 +1046,6 @@ public final class LastWaveAppModel {
         showToast("Left Listen Together")
     }
 
-    // MARK: - Lyrics extras
 
     public func translateLyrics(to languageCode: String?) async {
         guard let current = playback.lyricsState.current else {
@@ -1136,7 +1091,6 @@ public final class LastWaveAppModel {
         playback.lyricsState.isLoading = false
     }
 
-    // MARK: - Addons
 
     public func reloadAddons() async {
         let list = await addonService.listAddons()
@@ -1189,7 +1143,6 @@ public final class LastWaveAppModel {
         playback.addonsState.healthById[id] = health
     }
 
-    // MARK: - Audio Effects
 
     public func updateEffects(_ mutate: (inout AudioEffectsSettings) -> Void) {
         var effects = playback.audioEngine.effects
@@ -1206,8 +1159,6 @@ public final class LastWaveAppModel {
         showToast("Canvas cache cleared")
     }
 
-    /// Toggles Canvas from any screen through the playback controller so keyframes, Lock Screen
-    /// artwork, the widget snapshot and Now Playing stay in sync.
     public func toggleCanvas() {
         playback.toggleCanvas()
     }

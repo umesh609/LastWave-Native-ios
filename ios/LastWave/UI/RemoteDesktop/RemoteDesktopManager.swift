@@ -2,16 +2,11 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// App-side controller for the LastWave Desktop LAN companion.
-///
-/// Transport lives in `CompanionClient` (HTTPS on desktop port 47457, certificate-pinned using the
-/// fingerprint embedded in the pairing QR code). Polls `/v1/state` while the Remote Desktop screen is visible.
 @MainActor
 @Observable
 final class RemoteDesktopManager {
     static let shared = RemoteDesktopManager()
 
-    // MARK: State
 
     private(set) var isReady = false
     private(set) var isPairing = false
@@ -27,13 +22,11 @@ final class RemoteDesktopManager {
     private(set) var searchResults: [CompanionSearchTrack] = []
     var connectionError: String?
     var actionError: String?
-    /// Set by `RemoteDesktopView` while it is on screen so background polling can slow down.
     var isRemoteScreenVisible = false
 
     var isPaired: Bool { address != nil }
     var canControl: Bool { isOnline && !isCommanding }
 
-    // MARK: Private
 
     private let credentialStore = KeychainStore(service: "com.lastwave.ios.desktop-companion")
     private let credentialsKey = "desktop-companion.credentials.v1"
@@ -44,7 +37,6 @@ final class RemoteDesktopManager {
 
     private init() {}
 
-    // MARK: Lifecycle
 
     func prepare() async {
         guard !isReady else { return }
@@ -56,9 +48,6 @@ final class RemoteDesktopManager {
         activate(credentials)
     }
 
-    /// Starts the app-lifetime polling loop once. It refreshes every second while the Remote
-    /// Desktop screen is open, every two seconds while desktop playback sync is enabled, and
-    /// stays idle otherwise. Pairing triggers its own immediate refresh.
     func startMonitoring() {
         guard monitorTask == nil else { return }
         monitorTask = Task { @MainActor [weak self] in
@@ -106,7 +95,6 @@ final class RemoteDesktopManager {
         }
     }
 
-    // MARK: Pairing
 
     func pair(code: String) async {
         guard !isPairing else { return }
@@ -150,7 +138,6 @@ final class RemoteDesktopManager {
         isPairing = false
     }
 
-    /// Removes the paired desktop and its token from the keychain.
     func forget() {
         client?.invalidate()
         client = nil
@@ -176,9 +163,7 @@ final class RemoteDesktopManager {
         actionError = "LastWave Desktop revoked this phone's pairing. Pair again from Desktop → Settings → Desktop remote."
     }
 
-    // MARK: Polling
 
-    /// Manual retry for the connection banner; normal polling runs from `monitor()`.
     func refreshNow() async {
         await refresh()
     }
@@ -205,7 +190,6 @@ final class RemoteDesktopManager {
         }
     }
 
-    // MARK: Remote Commands
 
     func togglePlayPause() {
         guard let snapshot else { return }
@@ -250,11 +234,7 @@ final class RemoteDesktopManager {
         sendCommand(["action": "add", "id": track.id])
     }
 
-    // MARK: Continuity Handoff (iPhone → Desktop)
 
-    /// Transfers the iPhone's current playback to LastWave Desktop using the companion's own
-    /// command semantics: search → add → select → play/pause → seek. Waits for the desktop to
-    /// load the selected stream before seeking so the position lands on the new player.
     @discardableResult
     func continuePlaybackOnDesktop(track: PlayableTrack, positionMs: Int64, shouldPlay: Bool) async -> Bool {
         guard let client, isOnline, !isTransferringToDesktop else { return false }
@@ -275,7 +255,6 @@ final class RemoteDesktopManager {
 
             try await client.sendCommand(body: try Self.commandBody(["action": "add", "id": match.id]))
 
-            // Wait for the desktop queue to include the added track and capture its new version.
             var queued: CompanionSnapshot?
             var addedIndex: Int?
             for _ in 0..<40 {
@@ -303,7 +282,6 @@ final class RemoteDesktopManager {
                 "session": queued.session
             ]))
 
-            // Wait until the desktop has selected the added track as its current item.
             var selected = queued
             var didSelect = false
             for _ in 0..<40 {
@@ -332,8 +310,6 @@ final class RemoteDesktopManager {
                 try await client.sendCommand(body: try Self.commandBody(["action": "pause"]))
             }
 
-            // Wait for the desktop player to finish opening the stream so a seek lands on the
-            // new player instead of the previous one.
             if shouldPlay {
                 for _ in 0..<50 {
                     if Task.isCancelled { return false }
@@ -453,7 +429,6 @@ final class RemoteDesktopManager {
     private func sendCommand(_ payload: [String: Any]) {
         guard isOnline else { return }
         guard !isCommanding else {
-            // Commands such as "play" followed immediately by "seek" are queued instead of dropped.
             if queuedCommands.count < 8 {
                 queuedCommands.append(payload)
             }
@@ -508,7 +483,6 @@ final class RemoteDesktopManager {
         actionError = Self.message(for: error)
     }
 
-    // MARK: Search
 
     func search(query: String) async {
         let terms = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -540,7 +514,6 @@ final class RemoteDesktopManager {
         return (try? await client.suggestions(query: terms)) ?? []
     }
 
-    // MARK: Library Sync
 
     func syncLibrary(with appModel: LastWaveAppModel) async {
         guard let client, isOnline, snapshot?.librarySyncEnabled == true, !isSyncingLibrary else { return }
@@ -576,7 +549,6 @@ final class RemoteDesktopManager {
         }
     }
 
-    // MARK: Messages
 
     static func message(for error: Error) -> String {
         if let clientError = error as? CompanionClientError {

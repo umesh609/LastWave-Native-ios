@@ -4,8 +4,6 @@ import Foundation
 import UIKit
 #endif
 
-/// Resolves muted looping Canvas artwork (Apple Music Motion `.m3u8` / Spotify Canvas `.mp4`)
-/// with a 7-day persistent JSON disk cache and extracts/shares a JPEG keyframe via App Group `group.com.lastwave.ios`.
 public actor CanvasMediaManager: CanvasMediaManagerProtocol {
     public static let shared = CanvasMediaManager()
 
@@ -89,7 +87,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             return
         }
         let now = Date().timeIntervalSince1970
-        // Only cache positive hits: a transient miss or offline lookup must not hide Canvas for 7 days.
         cache = decoded.filter { now - $0.value.savedAt < Self.cacheTTLSeconds && $0.value.artwork != nil }
     }
 
@@ -126,7 +123,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
 
         guard let found else { return nil }
 
-        // Persist remote URLs only (iOS container UUIDs can change across launches).
         if cache.count >= Self.maxCacheEntries {
             let oldestKeys = cache.sorted { $0.value.savedAt < $1.value.savedAt }
                 .prefix(max(1, cache.count - Self.maxCacheEntries + 1))
@@ -138,8 +134,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         return hydratedWithLocalFiles(found, trackId: key)
     }
 
-    /// Returns a copy of `artwork` pointing at any already-cached local MP4/JPEG files on disk
-    /// while preserving the original remote URL inside `fallbackURL`.
     public nonisolated func hydratedWithLocalFiles(_ artwork: CanvasArtwork, trackId: String) -> CanvasArtwork {
         guard let dir = Self.videoCacheDirectoryURL else { return artwork }
         let paths = Self.videoPaths(for: trackId, in: dir)
@@ -163,8 +157,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         )
     }
 
-    /// Downloads/exports muted local MP4 loops (`1:1` square and `3:4` tall) plus matching
-    /// first-frame JPEG previews for instant in-app looping and iOS 26 Lock Screen animated artwork.
     public func cacheVideos(from canvas: CanvasArtwork, for trackId: String) async -> CanvasMediaBundle {
         guard let dir = Self.ensureVideoCacheDirectory() else { return CanvasMediaBundle() }
         let paths = Self.videoPaths(for: trackId, in: dir)
@@ -177,7 +169,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         if let localSq { Self.touchModificationDate(localSq) }
         if let localTall { Self.touchModificationDate(localTall) }
 
-        // Avoid redundant downloads/exports in Low Power Mode when clips aren't already cached.
         if (localSq == nil || localTall == nil) && !ProcessInfo.processInfo.isLowPowerModeEnabled {
             let key = Self.cacheKey(for: trackId)
             let remotePrimary = canvas.fallbackURL ?? (canvas.videoURL.isFileURL ? nil : canvas.videoURL)
@@ -192,7 +183,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
                         localTall = out ? Self.existingFile(paths.tallVideo) : nil
                     }
                     if localSq == nil, !Task.isCancelled {
-                        // Crop directly from rawStaging to avoid upscaling 540x720 -> 720x720 and double re-encoding.
                         let out = await Self.prepareAspectMP4(from: rawStaging, targetAspect: 1.0, targetSize: CGSize(width: 720, height: 720), to: paths.squareVideo)
                         localSq = out ? Self.existingFile(paths.squareVideo) : nil
                     }
@@ -217,7 +207,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
                             localTall = out ? Self.existingFile(paths.tallVideo) : nil
                         }
                     } else if let localSq {
-                        // Derive a 3:4 center-cropped loop from the cached square clip so Lock Screen 3x4 matches aspect.
                         let out = await Self.prepareAspectMP4(from: localSq, targetAspect: 3.0 / 4.0, targetSize: CGSize(width: 540, height: 720), to: paths.tallVideo)
                         localTall = out ? Self.existingFile(paths.tallVideo) : nil
                     }
@@ -303,7 +292,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         appGroup.removeCanvasKeyframe(fileName: AppGroupKeys.canvasKeyframeFile)
     }
 
-    // MARK: - Apple Music Motion
 
     private func resolveAppleMusicMotion(title: String, artist: String, album: String?) async -> CanvasArtwork? {
         let queries: [(term: String, entity: String)] = [
@@ -372,7 +360,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         return nil
     }
 
-    // MARK: - Spotify Canvas (Pathfinder + client-token + pure-Swift Protobuf wire codec)
 
     private struct SpotifyTrackMatch: Sendable {
         let id: String
@@ -457,11 +444,9 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         artist: String
     ) async -> SpotifyTrackMatch? {
         let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?.trimmingCharacters(in: .whitespaces) ?? artist
-        // 1. Official Web API search (works with both OAuth PKCE tokens and sp_dc web tokens).
         if let match = await searchSpotifyTrackWebAPI(token: apiToken, title: title, artist: primaryArtist) {
             return match
         }
-        // 2. Pathfinder v2, then v1 fallback for web-player tokens.
         for endpoint in ["https://api-partner.spotify.com/pathfinder/v2/query", Self.spotifyPathfinder] {
             if let match = await searchSpotifyTrackPathfinder(
                 endpoint: endpoint,
@@ -613,8 +598,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         return nil
     }
 
-    /// Decodes `EntityCanvazResponse { repeated Canvaz canvases = 1; }` where
-    /// `Canvaz { string url = 2; Type type = 3; }` (`0=IMAGE, 1=VIDEO, 2=VIDEO_LOOPING, 3=VIDEO_LOOPING_RANDOM, 4=GIF`).
     private nonisolated static func decodeSpotifyCanvazURL(from data: Data) -> URL? {
         let bytes = Array(data)
         var candidates: [(url: URL, rank: Int)] = []
@@ -630,7 +613,7 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
 
                 var sub = start
                 var urlStr: String?
-                var mediaType: UInt64 = 2 // Default to looping video if omitted.
+                var mediaType: UInt64 = 2
                 while sub < end, let (sf, sw, sn) = readProtoTag(bytes, from: sub) {
                     sub = sn
                     if sf == 2 && sw == 2 {
@@ -656,10 +639,10 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
                    mediaType != 0 {
                     let rank: Int
                     switch mediaType {
-                    case 2: rank = 0 // VIDEO_LOOPING
-                    case 3: rank = 1 // VIDEO_LOOPING_RANDOM
-                    case 1: rank = 2 // VIDEO
-                    case 4: rank = 3 // GIF
+                    case 2: rank = 0
+                    case 3: rank = 1
+                    case 1: rank = 2
+                    case 4: rank = 3
                     default: rank = 4
                     }
                     candidates.append((parsed, rank))
@@ -727,7 +710,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         return cleaned.isEmpty ? raw : cleaned
     }
 
-    // MARK: - Local MP4 Export & Cache Helpers
 
     private func downloadDirectMP4(from url: URL, to destination: URL) async -> Bool {
         guard let resp = try? await http.send(url: url, headers: ["User-Agent": Self.browserUA], timeout: 25),
@@ -832,7 +814,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             return true
         }
         guard !Task.isCancelled else { return false }
-        // Fallback for progressive streams or OS versions that support direct HLS export.
         let asset = AVURLAsset(url: sourceURL)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
             return false
@@ -848,9 +829,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
         }
     }
 
-    /// Downloads Apple Music Motion fragmented MP4 (fMP4) HLS playlists (`#EXT-X-MAP` +
-    /// `.mp4`/`.m4s` segments or `#EXT-X-BYTERANGE` slices) into a single local MP4 file that
-    /// `AVURLAsset` / `AVAssetExportSession` can cleanly remux and center-crop offline.
     private func downloadFMP4Playlist(from playlistURL: URL, to destination: URL) async -> Bool {
         guard let resp = try? await http.send(url: playlistURL, headers: ["User-Agent": Self.browserUA], timeout: 15),
               resp.isSuccess,
@@ -899,7 +877,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             return nil
         }
         if let br = segment.byteRange, br.length > 0 {
-            // If a server ignores Range and returns HTTP 200 with the full file, slice safely.
             if resp.statusCode == 200, resp.data.count >= br.offset + br.length {
                 let start = resp.data.startIndex + br.offset
                 return Data(resp.data[start..<(start + br.length)])
@@ -978,7 +955,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
                     finalRange = HLSByteRange(length: br.length, offset: resolvedOffset)
                     lastOffsetByURL[resolved] = resolvedOffset + br.length
                 }
-                // Only collect fMP4/fragmented containers when #EXT-X-MAP is present (skip .ts/.aac).
                 let ext = resolved.pathExtension.lowercased()
                 if ext == "mp4" || ext == "m4s" || ext == "cmfv" || ext == "m4v" || finalRange != nil {
                     mediaSegments.append(HLSFMP4Segment(url: resolved, byteRange: finalRange, duration: pendingDuration))
@@ -1023,7 +999,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             duration: CMTime(seconds: clipSeconds, preferredTimescale: 600)
         )
 
-        // Video-only composition guarantees silent/muted loops for Lock Screen & Canvas.
         let composition = AVMutableComposition()
         guard let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             return false
@@ -1119,7 +1094,6 @@ public actor CanvasMediaManager: CanvasMediaManagerProtocol {
             options: [.skipsHiddenFiles]
         ) else { return }
 
-        // Remove stale staging files first.
         for url in urls where url.lastPathComponent.contains(".part.") {
             try? fm.removeItem(at: url)
         }

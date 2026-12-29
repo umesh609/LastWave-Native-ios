@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Waves Listening Stats (LastWave-iOS StatsView)
 
 struct WavesStatsView: View {
     enum RepeatKind: String, CaseIterable, Identifiable {

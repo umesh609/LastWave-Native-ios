@@ -26,9 +26,6 @@ private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationPr
     }
 }
 
-/// Keeps the active `ASWebAuthenticationSession` and its presentation provider alive while the
-/// system auth sheet is on screen. Retained references are released on `clear()` once the
-/// callback URL or an error arrives.
 private final class WebAuthSessionHolder: @unchecked Sendable {
     static let shared = WebAuthSessionHolder()
 
@@ -154,7 +151,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             await keychain.removeValue(forKey: Self.keyWebToken)
             await keychain.removeValue(forKey: Self.keyWebExpires)
 
-            // Verify sp_dc immediately via TOTP web token exchange.
             guard let exchanged = await refreshSpDcPersonalToken(spdc: clean), !exchanged.isEmpty else {
                 return AuthAccount(
                     provider: .spotify,
@@ -181,7 +177,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return try await fetchCurrentProfile()
     }
 
-    /// Returns the best usable Spotify access token (auto-refreshing OAuth PKCE or sp_dc TOTP).
     public func validAccessTokenOrNil() async -> String? {
         if let token = try? await validAccessToken(), !token.isEmpty {
             return token
@@ -192,8 +187,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return nil
     }
 
-    /// Prefers the `sp_dc` Web Player token (required by Spotify `canvaz-cache` / Pathfinder),
-    /// falling back to the standard OAuth/Bearer access token when no cookie session is stored.
     public func webAccessTokenOrNil() async -> String? {
         if let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie),
            !spdc.isEmpty,
@@ -204,7 +197,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return await validAccessTokenOrNil()
     }
 
-    /// True when Keychain still holds a Spotify access token, refresh token or `sp_dc` cookie.
     public func hasSavedSession() async -> Bool {
         if let token = await keychain.string(forKey: CredentialKeys.spotifyAccessToken), !token.isEmpty { return true }
         if let refresh = await keychain.string(forKey: CredentialKeys.spotifyRefreshToken), !refresh.isEmpty { return true }
@@ -212,13 +204,11 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return false
     }
 
-    /// Rehydrates the signed-in Spotify profile from saved Keychain credentials.
     public func restoreSavedAccount() async -> AuthAccount? {
         guard await hasSavedSession() else { return nil }
         return try? await fetchCurrentProfile()
     }
 
-    /// Obtains and caches Spotify Web Player `client-token` needed for Pathfinder & Canvas endpoints.
     public func webClientToken() async -> String? {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         if let cached = await keychain.string(forKey: Self.keyClientToken), !cached.isEmpty,
@@ -303,7 +293,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             }
             return tracks
         } catch {
-            // Fallback to Pathfinder GraphQL for `sp_dc` web tokens restricted from `/v1/me/tracks`.
             if let pfTracks = await fetchLikedSongsPathfinder(token: token), !pfTracks.isEmpty {
                 return pfTracks
             }
@@ -444,7 +433,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         }
     }
 
-    // MARK: - sp_dc TOTP Exchange
 
     private func refreshSpDcPersonalToken(spdc: String) async -> String? {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -531,7 +519,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             }
         }
 
-        // Fallback to published secretDict.json.
         guard let url = URL(string: Self.secretsDictURL),
               let resp = try? await http.send(url: url, headers: ["User-Agent": Self.webUA]),
               resp.isSuccess,
@@ -556,7 +543,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return String(format: "%06u", binary % 1_000_000)
     }
 
-    // MARK: - Helpers
 
     private func fetchPlaylistTracks(playlistId: String, token: String) async throws -> [PlayableTrack] {
         guard let url = URL(string: "\(Self.apiBase)/playlists/\(playlistId)/tracks?limit=100") else { return [] }
@@ -668,8 +654,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         )
     }
 
-    /// True when the app is running as a guest inside LiveContainer. LiveContainer's host
-    /// process does not register the guest's `lastwave://` URL scheme with iOS.
     public static var isRunningInLiveContainer: Bool {
         let env = ProcessInfo.processInfo.environment
         if env["LC_HOME_PATH"] != nil { return true }
@@ -685,9 +669,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return false
     }
 
-    /// Runs the Spotify authorize page and returns the `lastwave://callback` redirect.
-    /// Uses `ASWebAuthenticationSession` normally, and an in-app `WKWebView` sheet when
-    /// the system cannot route the custom callback scheme back (LiveContainer, etc.).
     @MainActor
     private func authenticateWithSpotify(url: URL) async throws -> URL {
         if Self.isRunningInLiveContainer {
@@ -705,7 +686,6 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             if let authError = error as? ASWebAuthenticationSessionError, authError.code == .canceledLogin {
                 throw LastWaveError.unauthorized("Spotify sign-in was cancelled.")
             }
-            // The system auth sheet couldn't hand the callback scheme back; retry in-app.
             return try await SpotifyInAppWebAuthController(
                 authURL: url,
                 callbackScheme: Self.callbackScheme

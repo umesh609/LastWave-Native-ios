@@ -1,7 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - EeveeSpotify Library
 
 struct EeveeLibraryView: View {
     @Environment(ThemeController.self) private var theme

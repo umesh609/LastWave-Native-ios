@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Kavsoft Home (Paging ScrollTransition Carousel + Glass Segmented Feed)
 
 private enum KavHomeFeed: String, CaseIterable, Identifiable, Sendable {
     case forYou = "For You"

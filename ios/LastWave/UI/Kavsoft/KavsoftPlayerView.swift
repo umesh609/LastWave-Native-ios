@@ -2,7 +2,6 @@ import AVKit
 import SwiftUI
 import UIKit
 
-// MARK: - Kavsoft Flagship Expandable Liquid Glass Player
 
 struct KavsoftPlayerView: View {
     let namespace: Namespace.ID
@@ -258,7 +257,6 @@ struct KavsoftPlayerView: View {
         .padding(.top, 4)
         .padding(.bottom, compact ? 6 : 12)
     }
-    // MARK: Top Bar
 
     private var topBar: some View {
         let variant = glassVariant
@@ -339,7 +337,6 @@ struct KavsoftPlayerView: View {
         }
     }
 
-    // MARK: Hero Artwork & Canvas
 
     private func artworkHero(side: CGFloat, allowCanvas: Bool) -> some View {
         let canvasState = appModel.playback.canvasState

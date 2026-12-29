@@ -1,9 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Screen Scaffold
 
-/// Standard scrollable screen with consistent safe-area padding and section rhythm.
 struct ScreenScaffold<Content: View>: View {
     var title: String? = nil
     var subtitle: String? = nil
@@ -51,7 +49,6 @@ struct ScreenScaffold<Content: View>: View {
     }
 }
 
-// MARK: - Section Header
 
 struct SectionHeader: View {
     let title: String
@@ -86,7 +83,6 @@ struct SectionHeader: View {
     }
 }
 
-// MARK: - Text Fields & Search
 
 struct SearchInputField: View {
     let placeholder: String
@@ -199,7 +195,6 @@ struct TextEditorField: View {
     }
 }
 
-// MARK: - Chips & Badges
 
 struct ChoiceChip: View {
     let title: String
@@ -274,7 +269,6 @@ struct StatusBadge: View {
     }
 }
 
-// MARK: - Empty / Error / Loading States
 
 struct EmptyStateCard: View {
     let symbol: String
@@ -402,7 +396,6 @@ struct LoadingShimmerCard: View {
     }
 }
 
-// MARK: - Toast
 
 struct ToastOverlay: View {
     let message: String
@@ -436,7 +429,6 @@ struct ToastOverlay: View {
     }
 }
 
-// MARK: - Toggle Row
 
 struct ToggleRow: View {
     let title: String
@@ -479,7 +471,6 @@ struct ToggleRow: View {
     }
 }
 
-// MARK: - Sheet Chrome
 
 struct SheetHeader: View {
     let title: String

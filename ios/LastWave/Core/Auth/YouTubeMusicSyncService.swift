@@ -28,7 +28,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         self.keychain = keychain
     }
 
-    // MARK: - Session
 
     public func storeSessionCookie(_ cookie: String, authUser: String = "0") async throws -> AuthAccount {
         let pairs = Self.cookiePairs(from: cookie)
@@ -57,7 +56,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         )
     }
 
-    /// Rehydrates the saved YouTube Music connection from Keychain after an app relaunch.
     public func restoreSavedAccount() async -> AuthAccount? {
         guard let cookie = await keychain.string(forKey: CredentialKeys.youtubeCookie), !cookie.isEmpty,
               let sapisid = await keychain.string(forKey: CredentialKeys.youtubeSapisid), !sapisid.isEmpty else {
@@ -78,7 +76,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         await keychain.removeValue(forKey: CredentialKeys.youtubeSapisid)
     }
 
-    // MARK: - Library Sync
 
     public func syncLibraryAndHistory() async throws -> (liked: [PlayableTrack], playlists: [SyncedPlaylist], history: [PlayableTrack]) {
         var liked: [PlayableTrack] = []
@@ -87,8 +84,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         var succeeded = 0
         var firstError: Error?
 
-        // Each section is independent: a single endpoint failing (e.g. history unavailable)
-        // should not discard the sections that did load.
         do {
             liked = try await browseTracks(browseId: "VLLM")
             succeeded += 1
@@ -136,7 +131,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         _ = try await postAuthenticated(endpoint: "browse/edit_playlist", body: body)
     }
 
-    // MARK: - Private InnerTube Requests
 
     private func browseTracks(browseId: String) async throws -> [PlayableTrack] {
         let data = try await postAuthenticated(endpoint: "browse", body: [
@@ -173,8 +167,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
                     let playlistId = shell.id
                     group.addTask {
                         let browseId = playlistId.hasPrefix("VL") ? playlistId : "VL\(playlistId)"
-                        // nil means this playlist's track fetch failed: preserve any cached copy
-                        // instead of overwriting it with an empty track list.
                         let tracks = try? await self.browseTracks(browseId: browseId)
                         return (playlistId, tracks)
                     }
@@ -262,9 +254,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         ]
     }
 
-    /// YouTube Music answers expired/missing cookies with HTTP 200 and a sign-in message.
-    /// Inspect the `logged_in` tracking parameter so sync reports a real auth failure instead
-    /// of silently returning empty libraries.
     private func ensureSignedIn(_ root: [String: Any]) throws {
         var sawLoggedInFlag = false
         if let context = root["responseContext"] as? [String: Any],
@@ -281,8 +270,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
                 }
             }
         }
-        // Some InnerTube replies omit `logged_in` for anonymous requests and instead render a
-        // sign-in message. Treat that as an auth failure so "empty" is never mistaken for synced.
         if !sawLoggedInFlag, containsSignInPrompt(root) {
             throw LastWaveError.unauthorized("YouTube Music rejected the saved cookie. Copy a fresh Cookie header from music.youtube.com and reconnect.")
         }
@@ -303,7 +290,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         return false
     }
 
-    // MARK: - Cookie Helpers
 
     private static func cookiePairs(from raw: String) -> [(name: String, value: String)] {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -336,7 +322,6 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         pairs.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
     }
 
-    // MARK: - Track Parsing
 
     private func extractTracks(from node: Any) -> [PlayableTrack] {
         var result: [PlayableTrack] = []

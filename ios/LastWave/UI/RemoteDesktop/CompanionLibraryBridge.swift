@@ -1,7 +1,5 @@
 import Foundation
 
-/// Converts between the phone's library model (`LastWaveAppModel`) and the compact portable
-/// snapshot exchanged with LastWave Desktop's `/v1/library` endpoint.
 @MainActor
 enum CompanionLibraryBridge {
     private static let desktopPlaylistPrefix = "desktop:"
@@ -9,10 +7,7 @@ enum CompanionLibraryBridge {
     private static let artworkPrefix = "https://i.ytimg.com/vi/"
     private static let artworkSuffix = "/hqdefault.jpg"
 
-    // MARK: Export (phone → desktop)
 
-    /// Favorites become `likes`; synced playlists become desktop playlists with stable UUIDs.
-    /// Listening history is not exported (the phone cache has no original play timestamp).
     static func exportSnapshot(from appModel: LastWaveAppModel) -> CompanionLibrarySnapshot {
         let defaults = UserDefaults.standard
         var usedPlaylistIDs = Set<String>()
@@ -46,10 +41,7 @@ enum CompanionLibraryBridge {
         return CompanionLibrarySnapshot(playlists: playlists, likes: likes, history: [])
     }
 
-    // MARK: Merge (desktop → phone)
 
-    /// Merges the desktop's likes into the SwiftData cache as favorites and adds/replaces the
-    /// desktop's playlists in `syncedPlaylists` under `desktop:<uuid>` identifiers.
     static func merge(_ remote: CompanionLibrarySnapshot, into appModel: LastWaveAppModel) async {
         let likedTracks = deduplicatedPlayableTracks(remote.likes)
 
@@ -94,7 +86,6 @@ enum CompanionLibraryBridge {
         }
     }
 
-    // MARK: Helpers
 
     private static func wireTrack(from track: PlayableTrack) -> CompanionLibraryTrack? {
         guard let videoID = track.videoId, isValidVideoID(videoID) else { return nil }
@@ -134,8 +125,6 @@ enum CompanionLibraryBridge {
         return tracks
     }
 
-    /// Deterministic desktop playlist UUID for a local playlist id, persisted in UserDefaults.
-    /// Playlists that already came from the desktop keep their embedded UUID.
     private static func portablePlaylistID(
         for localID: String,
         defaults: UserDefaults,

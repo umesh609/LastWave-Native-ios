@@ -2,7 +2,6 @@ import AVKit
 import SwiftUI
 import UIKit
 
-// MARK: - EeveeSpotify Now Playing (GlassPlayer.x.swift + CoverBackdrop.swift)
 
 struct EeveePlayerView: View {
     let namespace: Namespace.ID
@@ -124,7 +123,6 @@ struct EeveePlayerView: View {
         .sensoryFeedback(.selection, trigger: canvasPulse)
     }
 
-    // MARK: Portrait & Split
 
     private func portraitBody(size: CGSize, compact: Bool, showTallBackdrop: Bool) -> some View {
         let horizontalPad: CGFloat = 20
@@ -188,7 +186,6 @@ struct EeveePlayerView: View {
         .padding(.top, 4)
     }
 
-    // MARK: Full Lyrics Modal View (KaraokeGlassBackground)
 
     private var fullLyricsOverlay: some View {
         VStack(spacing: 0) {
@@ -204,7 +201,6 @@ struct EeveePlayerView: View {
         .ignoresSafeArea(edges: .bottom)
     }
 
-    // MARK: Subviews
 
     private var topBarGlassVariant: GlassStyleVariant {
         let canvas = appModel.playback.canvasState.current
@@ -560,7 +556,6 @@ struct EeveePlayerView: View {
         }
     }
 
-    // MARK: Album-Tinted Liquid Glass Lyrics Card (PlayerLyricsCard)
 
     private var lyricsCard: some View {
         let lines = appModel.playback.lyricsState.current?.lines ?? []

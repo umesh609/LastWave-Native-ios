@@ -1,11 +1,5 @@
 import Foundation
 
-/// Additional pure-Swift lyric providers wired into `LRCLIBService`:
-/// - BetterLyrics (TTML & karaoke word-sync, with 401 suppression cache)
-/// - Kugou (XOR + zlib KRC encrypted word-sync)
-/// - NetEase Cloud Music (YRC word-sync & LRC fallback)
-/// - Genius (balanced `<div>` plain lyrics fallback)
-/// - External Lyric Addons registered in `AddonRegistry`
 public actor ExtraLyricsProviders {
     public static let shared = ExtraLyricsProviders()
 
@@ -23,7 +17,6 @@ public actor ExtraLyricsProviders {
         self.addonRegistry = addonRegistry
     }
 
-    // MARK: - Registered Lyric Addons
 
     public func fetchFromAddons(track: PlayableTrack, lrcParser: @Sendable (String, String, String) -> LyricsResult) async -> LyricsResult? {
         let urls = await addonRegistry.enabledLyricAddonURLs()
@@ -60,7 +53,6 @@ public actor ExtraLyricsProviders {
         return nil
     }
 
-    // MARK: - BetterLyrics (TTML / Karaoke word-sync)
 
     public func fetchBetterLyrics(track: PlayableTrack) async -> LyricsResult? {
         let key = "\(track.title.lowercased())\u{0}\(track.artist.lowercased())"
@@ -113,7 +105,6 @@ public actor ExtraLyricsProviders {
         return nil
     }
 
-    // MARK: - Kugou (XOR + zlib KRC word-sync)
 
     public func fetchKugouLyrics(track: PlayableTrack) async -> LyricsResult? {
         guard var searchComps = URLComponents(string: "https://lyrics.kugou.com/search") else { return nil }
@@ -165,7 +156,6 @@ public actor ExtraLyricsProviders {
         )
     }
 
-    // MARK: - NetEase Cloud Music (YRC / LRC)
 
     public func fetchNetEaseLyrics(track: PlayableTrack, lrcParser: @Sendable (String, String, String) -> LyricsResult) async -> LyricsResult? {
         guard var searchComps = URLComponents(string: "https://music.163.com/api/search/get") else { return nil }
@@ -212,7 +202,6 @@ public actor ExtraLyricsProviders {
         return nil
     }
 
-    // MARK: - Genius Plain Lyrics Fallback
 
     public func fetchGeniusPlainLyrics(track: PlayableTrack) async -> LyricsResult? {
         guard var comps = URLComponents(string: "https://genius.com/api/search/multi") else { return nil }
@@ -240,7 +229,6 @@ public actor ExtraLyricsProviders {
         return LyricsResult(trackKey: track.id, providerName: "Genius", syncType: .plain, lines: lines, rawLrc: plain)
     }
 
-    // MARK: - Parsers & Decryptors
 
     private static func decryptKRC(base64Content: String) -> String? {
         guard let enc = Data(base64Encoded: base64Content, options: .ignoreUnknownCharacters), enc.count > 4 else { return nil }

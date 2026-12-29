@@ -3,7 +3,6 @@ import Observation
 import SwiftUI
 import UIKit
 
-// MARK: - Theme Modes & Palettes
 
 public enum ThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case light
@@ -35,8 +34,6 @@ public enum ThemeMode: String, CaseIterable, Identifiable, Codable, Sendable {
     public var isPureBlack: Bool { self == .amoled }
 }
 
-/// 19 curated accent palettes ported from the LastWave iOS reference design.
-/// The first is LastWave's signature lime-on-deep-teal scheme.
 public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable {
     case cobalt = 0
     case aurora
@@ -84,7 +81,6 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
         }
     }
 
-    /// Ordered `[primary, secondary, accent, highlight]` hex values.
     public var hexColors: [UInt32] {
         switch self {
         case .cobalt: return [0xC9FB00, 0x38E5B7, 0x22D3EE, 0xF472B6]
@@ -109,7 +105,6 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
         }
     }
 
-    /// Deep tint paired with the accent in palette swatches.
     public var surfaceHex: UInt32 {
         switch self {
         case .cobalt: return 0x012226
@@ -143,7 +138,6 @@ public enum LastWavePalette: Int, CaseIterable, Identifiable, Codable, Sendable 
     public var accentHex: String { String(format: "#%06X", hexColors[0]) }
 }
 
-// MARK: - Color Helpers
 
 public extension Color {
     init(hex: UInt32, opacity: Double = 1.0) {
@@ -158,7 +152,6 @@ public extension Color {
         self.init(hex: UInt32(cleaned, radix: 16) ?? fallback)
     }
 
-    /// Resolves a `Color` into linear RGB components.
     func resolvedRGB(in scheme: ColorScheme) -> SIMD3<Float> {
         let ui = UIColor(self).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .light ? .light : .dark))
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -172,7 +165,6 @@ public extension Color {
         return SIMD3<Float>(0.5, 0.5, 0.5)
     }
 
-    /// WCAG 2.1 relative luminance.
     var relativeLuminance: Double {
         let rgb = resolvedRGB(in: .light)
         func lin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
@@ -184,7 +176,6 @@ public extension Color {
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
     }
 
-    /// Black or white, whichever reads better on top of this color.
     var contrastingForeground: Color {
         contrastRatio(against: .white) >= contrastRatio(against: .black) ? .white : .black
     }
@@ -222,7 +213,6 @@ public extension UIColor {
     }
 }
 
-// MARK: - UI Experience Style
 
 public enum UIExperienceStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case appleMusic = "apple_music"
@@ -270,7 +260,6 @@ public enum UIExperienceStyle: String, CaseIterable, Identifiable, Codable, Send
     }
 }
 
-// MARK: - Theme Controller
 
 @MainActor
 @Observable
@@ -290,12 +279,10 @@ public final class ThemeController {
         didSet { defaults.set(palette.rawValue, forKey: Self.paletteKey) }
     }
 
-    /// Drives the artwork-tinted Now Playing backdrop pulse/crossfade.
     public var animatedBackdrop: Bool {
         didSet { defaults.set(animatedBackdrop, forKey: Self.backdropKey) }
     }
 
-    /// Active visual shell experience chosen in Onboarding or Settings.
     public var uiStyle: UIExperienceStyle {
         didSet { defaults.set(uiStyle.rawValue, forKey: Self.uiStyleKey) }
     }
@@ -315,9 +302,7 @@ public final class ThemeController {
     public var accentSecondary: Color { palette.secondary }
     public var accentHex: String { palette.accentHex }
 
-    // MARK: Neutral iOS-style layer backgrounds
 
-    /// Grouped background base: light gray in Light, near-black gray in Dark, pure black in AMOLED.
     public var background: Color {
         switch mode {
         case .light: return Color(hex: 0xF2F2F7)
@@ -326,7 +311,6 @@ public final class ThemeController {
         }
     }
 
-    /// Grouped cell surface: white in Light, charcoal in Dark/AMOLED (matches iOS Settings).
     public var surface: Color {
         switch mode {
         case .light: return Color.white
@@ -335,7 +319,6 @@ public final class ThemeController {
         }
     }
 
-    /// Raised controls inside a grouped cell (fills, thumbnails, secondary buttons).
     public var surfaceElevated: Color {
         switch mode {
         case .light: return Color(hex: 0xE9E9EE)
@@ -344,7 +327,6 @@ public final class ThemeController {
         }
     }
 
-    /// Screen-level neutral gradient: light gray → white in Light, dark gray → black in Dark.
     public var backgroundGradient: LinearGradient {
         switch mode {
         case .light:
@@ -388,26 +370,20 @@ public final class ThemeController {
         mode == .light ? Color.black.opacity(0.12) : Color.white.opacity(0.14)
     }
 
-    /// Hairline used on grouped cells and filled surfaces.
     public var hairlineBorder: Color {
         mode == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
     }
 
-    /// Very subtle fill for secondary capsules and unselected chips.
     public var subtleFill: Color {
         mode == .light ? Color.black.opacity(0.055) : Color.white.opacity(0.085)
     }
 
-    /// Text/glyph color for content placed on top of an accent fill.
     public var accentForeground: Color { accent.contrastingForeground }
 
-    /// Accent shaded just enough to read as text/glyph on the grouped surface.
     public var accentOnSurface: Color { readableAccent(against: surface) }
 
-    /// Accent shaded just enough to read as text/glyph on the screen background.
     public var accentOnBackground: Color { readableAccent(against: background) }
 
-    /// Ensures accent-tinted text and glyphs meet WCAG AA contrast across Light, Dark, and AMOLED.
     public func readableAccent(against bg: Color, minimumRatio: Double = 4.5) -> Color {
         if accent.contrastRatio(against: bg) >= minimumRatio { return accent }
         let ui = UIColor(accent)
@@ -439,7 +415,6 @@ public final class ThemeController {
         }
     }
 
-    /// Nine colors for the artwork-derived 3x3 MeshGradient (Now Playing backdrop).
     public func meshColors(alpha: Double = 1.0) -> [Color] {
         let c = palette.colors
         let base: Color = mode == .light ? Color(hex: 0xF2F2F7) : (mode == .amoled ? .black : Color(hex: 0x111113))

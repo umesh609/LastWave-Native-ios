@@ -1,6 +1,5 @@
 import Foundation
 
-/// Discord Rich Presence delivered over Gateway WebSocket (`wss://gateway.discord.gg/?v=10&encoding=json`).
 public actor DiscordPresenceService: DiscordPresenceProtocol {
     public static let shared = DiscordPresenceService()
 
@@ -89,7 +88,7 @@ public actor DiscordPresenceService: DiscordPresenceProtocol {
         let artwork = if let candidate = track.artworkUrl, candidate.hasPrefix("http") { candidate } else { Self.logoURL }
 
         var activity: [String: Any] = [
-            "type": 2, // Listening
+            "type": 2,
             "name": "LastWave",
             "details": title,
             "state": stateText,

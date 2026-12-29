@@ -2,7 +2,6 @@ import AVKit
 import SwiftUI
 import UIKit
 
-// MARK: - Waves Now Playing (LastWave-iOS NowPlayingView)
 
 struct WavesPlayerView: View {
     let namespace: Namespace.ID
@@ -55,7 +54,6 @@ struct WavesPlayerView: View {
             let fillsScreen = hasTallCanvas && !isWide && !showLyrics
 
             ZStack {
-                // Background: luminance-clamped artwork colors + frosted blur cover + optional tall Canvas
                 LinearGradient(colors: paletteColors, startPoint: .top, endPoint: .bottom)
                     .overlay {
                         if !reduceTransparency {
@@ -136,7 +134,6 @@ struct WavesPlayerView: View {
         .sensoryFeedback(.success, trigger: favoritePulse)
     }
 
-    // MARK: Backdrop Helpers
 
     private func frostedCover(url: String?) -> some View {
         GeometryReader { proxy in
@@ -181,7 +178,6 @@ struct WavesPlayerView: View {
         .accessibilityHidden(true)
     }
 
-    // MARK: Top Buttons
 
     private var topGlassVariant: GlassStyleVariant {
         let canvas = appModel.playback.canvasState.current
@@ -258,7 +254,6 @@ struct WavesPlayerView: View {
         }
     }
 
-    // MARK: Column Layout
 
     private func mainColumn(
         track: PlayableTrack,

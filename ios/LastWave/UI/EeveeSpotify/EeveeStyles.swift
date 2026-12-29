@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - EeveeSpotify Tokens & Real Liquid Glass Helpers
 
 @MainActor
 struct EeveeColors {
@@ -44,7 +43,6 @@ struct EeveeColors {
     var secondary: Color { theme.secondaryText }
     var hairline: Color { theme.hairlineBorder }
 
-    /// Signature Spotify vibrant green for primary playback states & controls.
     var spotifyGreen: Color { Color(hex: 0x1DB954) }
     var spotifyGreenTextOnDark: Color { Color(hex: 0x1ED760) }
 
@@ -54,7 +52,6 @@ struct EeveeColors {
     }
 }
 
-/// Blurred 48px-sampled cover artwork under a dark scrim ending near black, matching `CoverBackdrop.swift`.
 struct EeveeCoverBackdrop: View {
     let artworkUrl: String?
     var bottomAlpha: Double = 0.94
@@ -91,8 +88,6 @@ struct EeveeCoverBackdrop: View {
 }
 
 extension View {
-    /// Applies album-tinted iOS 26 Liquid Glass (`GlassKit.pane` + `GlassKit.tint`),
-    /// falling back to sleek Spotify surface chrome on iOS 18–25 or Reduce Transparency.
     func eeveeLiquidGlass<S: InsettableShape>(in shape: S, albumTint: Color? = nil, variant: GlassStyleVariant = .regular, interactive: Bool = true, fallback: Color) -> some View {
         realLiquidGlass(in: shape, variant: variant, tint: albumTint, tintOpacity: 0.22, interactive: interactive, fallbackColor: fallback)
     }

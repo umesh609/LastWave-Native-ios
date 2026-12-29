@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Account Connections
 
 struct AccountsView: View {
     @Environment(ThemeController.self) private var theme
@@ -73,7 +72,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: Spotify
 
     private var spotifyCard: some View {
         let account = appModel.playback.authState.spotifyAccount
@@ -151,7 +149,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: YouTube Music
 
     private var youtubeMusicCard: some View {
         let account = appModel.playback.authState.youtubeAccount
@@ -216,7 +213,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: Apple Music
 
     private var appleMusicCard: some View {
         connectionCard(
@@ -257,7 +253,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: Last.fm
 
     private var lastFmCard: some View {
         let username = appModel.playback.authState.lastFmUsername
@@ -298,7 +293,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: Discord
 
     private var discordCard: some View {
         let connected = appModel.playback.authState.isDiscordConnected
@@ -345,7 +339,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: Listen Together
 
     private var listenTogetherCard: some View {
         let active = appModel.playback.state.isJamActive
@@ -386,7 +379,6 @@ struct AccountsView: View {
         .cardSurface(cornerRadius: 28, tint: theme.palette.tertiary, animated: true, elevation: 1.0)
     }
 
-    // MARK: Card Scaffold
 
     private func connectionCard<Content: View>(
         key: String,
@@ -481,7 +473,6 @@ struct AccountsView: View {
         }
     }
 
-    // MARK: Helpers
 
     private func binding(_ keyPath: ReferenceWritableKeyPath<LastWaveAppModel, String>) -> Binding<String> {
         Binding(

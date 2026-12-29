@@ -2,7 +2,6 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Full-screen QR scanner for the LastWave Desktop pairing code (`LW1|ip:port|pin|ticket`).
 struct CompanionQRScannerView: UIViewControllerRepresentable {
     let onCode: @MainActor (String) -> Void
     let onFailure: @MainActor (String) -> Void
@@ -115,7 +114,6 @@ final class CompanionQRScannerController: UIViewController {
     }
 }
 
-/// Owns the `AVCaptureSession` and does all session work on a private serial queue (never the main thread).
 private final class CompanionQRScannerEngine: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.lastwave.ios.desktop.qr")

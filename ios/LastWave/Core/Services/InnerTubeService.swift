@@ -1,10 +1,5 @@
 import Foundation
 
-/// InnerTube / Limusic API client aligned with `LastWave-Native` `InnerTubeMusicApi.kt` & `InnerTubeMusicModels.kt`:
-/// - Probes `VISIONOS` → `VISIONOS 1.02` → `ANDROID_VR` → `IOS` → `ANDROID` audio profiles with
-///   `WEB_REMIX` fallbacks for search, browse and authenticated requests
-/// - Strips web `Origin`/`Referer` on stream requests minted by the app clients
-/// - Flags streams with `isChunkedRangeRequired = true` (<= 512 KB range chunks)
 public actor InnerTubeService: InnerTubeServiceProtocol {
     public static let shared = InnerTubeService()
 
@@ -154,9 +149,6 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
     }
 
     public func fetchQuickPicks() async throws -> [BrowseSection] {
-        // Fetch Home and Explore concurrently. Signed-out `FEmusic_home` currently returns
-        // playlist cards (`browseEndpoint`) with zero direct `watchEndpoint` items, while
-        // `FEmusic_explore` returns directly playable `Trending` and `New music videos` shelves.
         async let homeFetch = fetchBrowseResult(browseId: "FEmusic_home")
         async let exploreFetch = fetchBrowseResult(browseId: "FEmusic_explore")
 
@@ -255,8 +247,6 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             return directShelves
         }
 
-        // Live `FEmusic_moods_and_genres` returns `gridRenderer` tiles backed by
-        // `musicNavigationButtonRenderer` (`browseId` + `params`), not track shelves.
         let tiles = selectFeaturedMoods(extractMoodTiles(from: root), limit: Self.maxMoodResolutions)
         guard !tiles.isEmpty else { return [] }
 
@@ -294,7 +284,6 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             } catch {
                 if isCancellation(error) { throw error }
                 lastError = error
-                // Prefer a concrete playability/format reason over a transport error from a later profile.
                 if informativeError == nil, case LastWaveError.notFound = error {
                     informativeError = error
                 }
@@ -305,7 +294,6 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         throw LastWaveError.notFound("No playable audio format found for \(videoId).")
     }
 
-    // MARK: - Helpers
 
     private func fetchBrowseResult(browseId: String, params: String? = nil) async -> Result<Data, Error> {
         var body: [String: Any] = [
@@ -495,7 +483,6 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         )
     }
 
-    /// Prefers the direct `url`, falling back to the `url` query value inside `signatureCipher`/`cipher`.
     private func directURL(from format: [String: Any]) -> URL? {
         if let raw = format["url"] as? String, let url = URL(string: raw) { return url }
         guard let cipherRaw = (format["signatureCipher"] as? String) ?? (format["cipher"] as? String),

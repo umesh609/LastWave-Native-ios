@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Kavsoft Dock Geometry Preference
 
 private struct KavTabFrameKey: PreferenceKey {
     static let defaultValue: [AppTab: CGRect] = [:]
@@ -10,10 +9,6 @@ private struct KavTabFrameKey: PreferenceKey {
     }
 }
 
-/// Kavsoft-signature floating Liquid Glass shell:
-/// - Expandable floating capsule mini-player with elastic pull-up gesture
-/// - Floating 3-tab dock (`Home`, `Library`, `Settings`) with draggable refractive selection lens
-/// - Detached circular Search glass orb inside `RealGlassContainer(spacing: 16)`
 struct KavsoftShellView: View {
     let namespace: Namespace.ID
     @Binding var playTogglePulse: Int
@@ -99,7 +94,6 @@ struct KavsoftShellView: View {
         .sensoryFeedback(.selection, trigger: appModel.selectedTab)
     }
 
-    // MARK: Floating Pill Dock (`Home` · `Library` · `Settings`)
 
     private var mainDockPill: some View {
         let lensFallback = reduceTransparency
@@ -217,7 +211,6 @@ struct KavsoftShellView: View {
         )
     }
 
-    // MARK: Detached Search Orb (Kavsoft Liquid Droplet Pattern)
 
     private var detachedSearchOrb: some View {
         let isSearch = appModel.selectedTab == .search
@@ -256,7 +249,6 @@ struct KavsoftShellView: View {
         .accessibilityAddTraits(isSearch ? .isSelected : [])
     }
 
-    // MARK: Expandable Kavsoft Mini-Player Pill
 
     private func kavsoftMiniPlayer(track: PlayableTrack) -> some View {
         let isPlaying = playbackState.isPlaying

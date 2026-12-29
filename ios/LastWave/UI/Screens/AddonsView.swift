@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Addons Manager
 
 struct AddonsView: View {
     @Environment(ThemeController.self) private var theme
@@ -61,7 +60,6 @@ struct AddonsView: View {
         }
     }
 
-    // MARK: Install
 
     private var installCard: some View {
         SurfaceCard(cornerRadius: 28, padding: 16, animated: true) {
@@ -121,7 +119,6 @@ struct AddonsView: View {
         }
     }
 
-    // MARK: Feature toggles
 
     private var featureToggles: some View {
         SurfaceCard(cornerRadius: 26, padding: 16) {
@@ -195,7 +192,6 @@ struct AddonsView: View {
         }
     }
 
-    // MARK: SponsorBlock
 
     private var sponsorBlockCard: some View {
         SurfaceCard(cornerRadius: 26, padding: 16) {
@@ -245,7 +241,6 @@ struct AddonsView: View {
         }
     }
 
-    // MARK: Installed Addons
 
     @ViewBuilder
     private var installedList: some View {

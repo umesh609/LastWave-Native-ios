@@ -2,9 +2,7 @@ import Foundation
 import Observation
 import SwiftUI
 
-// MARK: - Onboarding Choices
 
-/// Device families presented in onboarding (live preview frames + layout hints).
 public enum DeviceModelPreset: String, CaseIterable, Identifiable, Sendable {
     case seCompact
     case standard61
@@ -79,7 +77,6 @@ public enum DeviceModelPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Logical point size used for on-device geometry hints and preview frames.
     public var logicalSize: CGSize {
         switch self {
         case .seCompact: return CGSize(width: 375, height: 667)
@@ -159,7 +156,6 @@ public enum DensityPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-// MARK: - Layout Metrics
 
 public struct LayoutMetrics: Sendable, Equatable {
     public let screenPadding: CGFloat
@@ -192,9 +188,7 @@ public struct LayoutMetrics: Sendable, Equatable {
     }
 }
 
-// MARK: - Layout Preferences
 
-/// Persists onboarding device/ratio/density choices and exposes live layout metrics.
 @MainActor
 @Observable
 public final class LayoutPreferences {
@@ -218,7 +212,6 @@ public final class LayoutPreferences {
         didSet { defaults.set(density.rawValue, forKey: Self.densityKey) }
     }
 
-    /// Live root container size captured from GeometryReader so auto aspect ratios match the physical screen.
     public var liveScreenSize: CGSize = .zero
 
     public init(defaults: UserDefaults = AppGroupSync.shared.defaults) {
@@ -228,7 +221,6 @@ public final class LayoutPreferences {
         self.density = DensityPreset(rawValue: defaults.string(forKey: Self.densityKey) ?? "") ?? .standard
     }
 
-    /// Tall ratio (`longSide / shortSide`, e.g. `19.5 / 9.0 = 2.167`).
     public var effectiveRatio: CGFloat {
         if let manual = aspectPreset.ratio { return manual }
         if liveScreenSize.width > 1, liveScreenSize.height > 1 {
@@ -240,7 +232,6 @@ public final class LayoutPreferences {
         return devicePreset.nativeRatio
     }
 
-    /// SwiftUI aspect ratio (`width / height`, e.g. `9.0 / 19.5 ≈ 0.4615` for portrait frames).
     public var portraitAspectRatio: CGFloat {
         1.0 / max(effectiveRatio, 1.0)
     }
@@ -289,7 +280,6 @@ public final class LayoutPreferences {
         LayoutMetrics(density: density, bucket: effectiveBucket)
     }
 
-    /// Writes the manual override into the shared device profile so every screen and widget adapts.
     public func apply(to store: DevicePreferencesStore) {
         store.applyManualOverride(
             bucket: effectiveBucket,

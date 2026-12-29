@@ -1,9 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Synced Lyrics View
 
-/// Glowing millisecond-synced lyrics with word-level karaoke, romanization, translation, and line seeking.
 struct LyricsView: View {
     var isExpanded: Bool = false
     var onToggleExpand: (() -> Void)? = nil
@@ -37,7 +35,6 @@ struct LyricsView: View {
         .padding(.vertical, 12)
     }
 
-    // MARK: Header Bar
 
     private var headerBar: some View {
         HStack(spacing: 10) {
@@ -58,7 +55,6 @@ struct LyricsView: View {
 
             Spacer()
 
-            // Romanization Toggle
             Button {
                 withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
                     lyricsState.showRomanization.toggle()
@@ -72,7 +68,6 @@ struct LyricsView: View {
             .accessibilityLabel("Romanized Lyrics")
             .accessibilityValue(lyricsState.showRomanization ? "On" : "Off")
 
-            // Translation Menu
             Menu {
                 Button("Original (Off)") {
                     Task { await appModel.translateLyrics(to: nil) }
@@ -128,7 +123,6 @@ struct LyricsView: View {
         .padding(.horizontal, 16)
     }
 
-    // MARK: Lyrics Scroll List
 
     private func lyricsList(result: LyricsResult) -> some View {
         ScrollViewReader { proxy in
@@ -165,7 +159,6 @@ struct LyricsView: View {
         }
     }
 
-    // MARK: Empty & Loading States
 
     private var loadingView: some View {
         VStack(spacing: 12) {
@@ -197,7 +190,6 @@ struct LyricsView: View {
     }
 }
 
-// MARK: - Line Row
 
 private struct LineRow: View {
     let line: LyricLine
@@ -214,21 +206,18 @@ private struct LineRow: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                // Main Lyric Line / Word Karaoke
                 if syncType == .wordSynced && !line.syllables.isEmpty {
                     wordSyncedLine
                 } else {
                     plainLine
                 }
 
-                // Romanized Text Row
                 if showRomanization, let romaji = line.romanizedText, !romaji.isEmpty {
                     Text(romaji)
                         .font(.system(.subheadline, weight: .medium))
                         .foregroundStyle(isActive ? theme.accentOnSurface : theme.secondaryText.opacity(0.85))
                 }
 
-                // Translated Text Row
                 if let translated = line.translatedText, !translated.isEmpty {
                     Text(translated)
                         .font(.system(.subheadline, weight: .regular))

@@ -58,7 +58,6 @@ private struct HomeWidgetView: View {
         }
     }
 
-    // MARK: Small Widget
 
     private var smallWidgetView: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -95,7 +94,6 @@ private struct HomeWidgetView: View {
         .padding(12)
     }
 
-    // MARK: Medium Widget
 
     private var mediumWidgetView: some View {
         HStack(spacing: 14) {
@@ -173,7 +171,6 @@ private struct HomeWidgetView: View {
         .padding(14)
     }
 
-    // MARK: Large Widget
 
     private var largeWidgetView: some View {
         VStack(alignment: .leading, spacing: 14) {

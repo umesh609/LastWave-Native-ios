@@ -304,7 +304,6 @@ public actor OfflineCacheStore {
         return try modelContext.fetch(descriptor).map { $0.toPlayableTrack() }
     }
 
-    /// Clears listening history while keeping favorites and offline downloads intact.
     public func clearHistory() throws {
         let descriptor = FetchDescriptor<CachedTrackEntity>(
             predicate: #Predicate { $0.lastPlayedAt != nil }
@@ -325,7 +324,6 @@ public actor OfflineCacheStore {
         }
     }
 
-    /// Deletes the downloaded audio file for a track and keeps its metadata/favorite status.
     public func removeLocalDownload(trackId: String) throws {
         var descriptor = FetchDescriptor<CachedTrackEntity>(predicate: #Predicate { $0.trackId == trackId })
         descriptor.fetchLimit = 1
@@ -337,7 +335,6 @@ public actor OfflineCacheStore {
         try modelContext.save()
     }
 
-    /// Total byte size of offline audio files stored in the download directory.
     public func downloadStorageBytes() -> Int64 {
         let dir = downloadDirectoryURL()
         guard let enumerator = FileManager.default.enumerator(
@@ -383,7 +380,6 @@ public actor OfflineCacheStore {
         try modelContext.save()
     }
 
-    /// Loads persisted playlists together with their cached tracks (newest first).
     public func fetchPlaylists() throws -> [SyncedPlaylist] {
         let playlistEntities = try modelContext.fetch(
             FetchDescriptor<CachedPlaylistEntity>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
@@ -410,7 +406,6 @@ public actor OfflineCacheStore {
         }
     }
 
-    /// Removes a persisted playlist (cached track metadata and downloads are kept).
     public func deletePlaylist(id: String) throws {
         try deletePlaylists(ids: [id])
     }

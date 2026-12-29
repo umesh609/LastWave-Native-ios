@@ -137,7 +137,6 @@ public final class DevicePreferencesStore {
         persist()
     }
 
-    /// Applies a device layout profile restored from a LastWave backup and persists it.
     public func applyRestoredProfile(_ restored: DeviceLayoutProfile) {
         profile = restored
         persist()

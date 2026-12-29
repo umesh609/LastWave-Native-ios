@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Home
 
 struct HomeView: View {
     @Environment(ThemeController.self) private var theme
@@ -95,7 +94,6 @@ struct HomeView: View {
         await appModel.refreshArtworkColors(for: appModel.playback.state.currentTrack, fallback: fallback)
     }
 
-    // MARK: Header
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -152,7 +150,6 @@ struct HomeView: View {
         }
     }
 
-    // MARK: Hero
 
     @ViewBuilder
     private var heroCard: some View {
@@ -293,7 +290,6 @@ struct HomeView: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: Quick Status Pills
 
     private var pillsRow: some View {
         let haptics = appModel.playback.hapticsEngine.state.config.enabled
@@ -342,7 +338,6 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
     }
 
-    // MARK: Quick Picks
 
     private var quickPicksSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -404,7 +399,6 @@ struct HomeView: View {
         .accessibilityLabel("\(section.title), \(section.items.count) tracks. Tap to play.")
     }
 
-    // MARK: Moods
 
     private var moodSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -467,7 +461,6 @@ struct HomeView: View {
         return symbols[index % symbols.count]
     }
 
-    // MARK: Recently Played
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -500,7 +493,6 @@ struct HomeView: View {
     }
 }
 
-// MARK: - Helpers
 
 func formatTime(_ ms: Int64) -> String {
     let total = max(0, Int(ms / 1000))
@@ -516,7 +508,6 @@ private func shortQuality(_ badge: String) -> String {
     return badge
 }
 
-// MARK: - Track Row
 
 struct TrackRow: View {
     let track: PlayableTrack

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Pure-Swift importer for CSV (e.g. Exportify / Spotify exports) and M3U / M3U8 playlist files.
 public enum PlaylistFileImporter {
     public static func importPlaylist(from fileURL: URL) throws -> SyncedPlaylist {
         let content = try String(contentsOf: fileURL, encoding: .utf8)

@@ -9,7 +9,6 @@ import UIKit
 #endif
 
 public enum AutoEQParser {
-    /// Parses standard AutoEQ / EqualizerAPO ParametricEQ text (`Preamp: -X dB`, `Filter N: ON PK Fc ... Gain ... Q ...`).
     public static func parse(parametricText: String, name: String, source: String = "AutoEQ") throws -> AutoEQProfile {
         var preampDb: Float = 0
         var parsedFilters: [(freq: Float, gain: Float, q: Float)] = []
@@ -47,7 +46,6 @@ public enum AutoEQParser {
             throw LastWaveError.decodingFailure("No valid ParametricEQ filter lines found.")
         }
 
-        // Map parametric filters onto the 15 ISO bands (nearest band wins with gain accumulation).
         var bands = AudioEffectsSettings.default15Bands
         for filter in parsedFilters {
             guard let nearestIndex = bands.indices.min(by: {
@@ -68,8 +66,6 @@ public enum AutoEQParser {
     }
 }
 
-/// Streams remote audio that rejects open-ended GETs (e.g. YouTube `googlevideo.com` HTTP 403 on
-/// `Range: bytes=0-`) by translating `AVURLAsset` requests into bounded <= 512 KB byte-range calls.
 private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     static let customScheme = "lastwave-chunked"
     private static let chunkBytes = HTTPClient.youtubeRangeChunkBytes
@@ -84,7 +80,6 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
     private let mimeType: String
     private let queue = DispatchQueue(label: "com.lastwave.ios.chunked-loader")
 
-    // Accessed exclusively on `queue`.
     private var cachedTotalLength: Int64?
     private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var isCancelled = false
@@ -164,7 +159,6 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
             }
         }
 
-        // Read request geometry on `queue` (AVAssetResourceLoadingRequest is queue-bound).
         let plan: (wantsInfo: Bool, startOffset: Int64, endOffset: Int64?, hasData: Bool, alreadyCancelled: Bool) =
             await withCheckedContinuation { cont in
                 queue.async { [weak self] in
@@ -197,7 +191,6 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
         var offset = plan.startOffset
         var filledInfo = false
 
-        // Probe-only request (`contentInformationRequest` without `dataRequest`).
         if !plan.hasData {
             if plan.wantsInfo {
                 do {
@@ -223,7 +216,6 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
             return
         }
 
-        // Stream bounded <= 512 KB chunks until the request is satisfied or EOF is reached.
         while !Task.isCancelled {
             let chunkEnd: Int64
             if let requestedEnd = plan.endOffset {
@@ -351,8 +343,6 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
     }
 }
 
-/// Thread-safe holder for the realtime audio tap's haptics bridge.
-/// The tap runs on the audio render thread while `attachHapticsEngine` swaps the bridge on the main actor.
 private final class HapticsTapBridgeBox: @unchecked Sendable {
     typealias Bridge = MusicHapticsEngine.HapticsTapBridge
 
@@ -391,7 +381,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public private(set) var currentPositionMs: Int64 = 0
     public private(set) var durationMs: Int64 = 0
     public private(set) var isPlaying: Bool = false
-    /// Last runtime playback failure (stream error, engine failure). Cleared on the next load.
     public private(set) var playbackErrorMessage: String?
 
     public var onTrackEnded: (@MainActor @Sendable () async -> Void)?
@@ -399,7 +388,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public var onSeekCommand: (@MainActor @Sendable (Int64) async -> Void)?
     public var onPlaybackError: (@MainActor @Sendable (String) async -> Void)?
 
-    /// True when there is a live local file or remote stream that `resume()` can restart.
     public var hasActiveMedia: Bool {
         if isUsingStreamingPlayer {
             return streamingPlayer != nil && !remotePlaybackFailed
@@ -407,7 +395,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         return activeFile != nil && activeDeckScheduled
     }
 
-    // MARK: Audio Graph
 
     private let audioEngine = AVAudioEngine()
     private let deckA = AVAudioPlayerNode()
@@ -418,15 +405,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private let eq = AVAudioUnitEQ(numberOfBands: 15)
     private let masterMixer = AVAudioMixerNode()
 
-    /// Fixed Float32 stereo format used between the mixers and effects. Individual decks are
-    /// connected to their deck mixers with each file's own processing format (the mixer resamples),
-    /// so `AVAudioPlayerNode.scheduleSegment` can never hit a format-mismatch exception.
     private var canonicalFormat: AVAudioFormat?
     private var deckFormatA: AVAudioFormat?
     private var deckFormatB: AVAudioFormat?
     private var analysisTapInstalled = false
 
-    // MARK: Playback State
 
     private var activeDeckIsA = true
     private var activeFile: AVAudioFile?
@@ -437,18 +420,14 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var userVolume: Float = 1.0
     private var replayGainLinear: Float = 1.0
     private var activeDeckScheduled = false
-    /// Identity of the active deck's scheduled segment; stale completion handlers are ignored.
     private var activeToken = UUID()
     private var standbyToken: UUID?
 
-    /// Fallback player for remote HTTPS/HLS streams.
     private var streamingPlayer: AVPlayer?
     private var standbyPlayer: AVPlayer?
     private var standbyItem: AVPlayerItem?
     private var activeResourceLoader: ChunkedStreamingLoader?
     private var standbyResourceLoader: ChunkedStreamingLoader?
-    /// Identity of the active remote stream's player/item; stale notifications and ticker
-    /// failures are checked against this token instead of capturing non-Sendable AVPlayer refs.
     private var remotePlayerToken = UUID()
     private var isUsingStreamingPlayer = false
     private var remotePlaybackFailed = false
@@ -473,20 +452,16 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var canvasArtwork: MPMediaItemArtwork?
     private var canvasAnimatedGeneration: Int = 0
     private var canvasAnimatedTrackId: String?
-    /// Type-erased `MPMediaItemAnimatedArtwork` storage so the class stays compatible with iOS 18.0.
     private var canvasAnimated1x1: Any?
     private var canvasAnimated3x4: Any?
     private var nowPlayingTrackId: String?
     private var nowPlayingElapsedCounter = 0
 
     public init() {
-        // Restore the user's saved EQ, effects, speed and DAC preferences before the graph is built.
         if let data = AppGroupSync.shared.defaults.data(forKey: Self.effectsDefaultsKey),
            let saved = try? JSONDecoder().decode(AudioEffectsSettings.self, from: data) {
             self.effects = saved
         }
-        // The haptics engine / tap bridge is attached by `PlaybackController` through
-        // `attachHapticsEngine`; the analysis tap reads the bridge box lazily.
         setupAudioSession(preferredSampleRate: nil)
         setupEngineGraph()
         setupRemoteCommands()
@@ -502,7 +477,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    // MARK: Audio Session
 
     private func setupAudioSession(preferredSampleRate: Double?) {
         let session = AVAudioSession.sharedInstance()
@@ -514,7 +488,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             }
             try session.setActive(true)
         } catch {
-            // Best-effort on environments without a hardware route (e.g. Simulator).
         }
     }
 
@@ -543,8 +516,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         audioEngine.attach(eq)
         audioEngine.attach(masterMixer)
 
-        // Both decks sum into separate buses of masterMixer before time/pitch and EQ. (Connecting two
-        // nodes to the same input bus of a non-mixer effect would replace the first connection.)
         audioEngine.connect(deckAMixer, to: masterMixer, fromBus: 0, toBus: 0, format: format)
         audioEngine.connect(deckBMixer, to: masterMixer, fromBus: 0, toBus: 1, format: format)
         audioEngine.connect(masterMixer, to: timePitch, fromBus: 0, toBus: 0, format: format)
@@ -557,9 +528,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         isConfigured = true
     }
 
-    /// Connects (or reconnects) a player deck to its mixer using the exact processing format of the
-    /// file it will play. `AVAudioPlayerNode` throws an uncatchable ObjC exception when a scheduled
-    /// file's format differs from the deck's connected output format, so this must happen before scheduling.
     private func connectDeck(
         _ deck: AVAudioPlayerNode,
         to mixer: AVAudioMixerNode,
@@ -572,7 +540,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
         deck.stop()
         if allowEngineStop, audioEngine.isRunning {
-            // Reconfiguring the graph is safest while the engine is stopped. The caller restarts it.
             audioEngine.stop()
         }
         audioEngine.disconnectNodeOutput(deck)
@@ -586,8 +553,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private func installAnalysisTap() {
         guard !analysisTapInstalled else { return }
-        // masterMixer's output bus is wired to timePitch with the canonical format, so tapping it
-        // with the same format always matches (querying hardware formats before start can be empty).
         guard let format = canonicalFormat, format.sampleRate > 0, format.channelCount > 0 else { return }
         let block = Self.makeRealtimeTapBlock(
             sampleRate: format.sampleRate,
@@ -599,8 +564,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         analysisTapInstalled = true
     }
 
-    /// Created in a `nonisolated` context so Swift 6 never injects a `@MainActor` executor check
-    /// into the CoreAudio realtime render callback (which would trap with `SIGTRAP` on play).
     private nonisolated static func makeRealtimeTapBlock(
         sampleRate: Double,
         bridgeBox: HapticsTapBridgeBox,
@@ -640,7 +603,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    // MARK: Loading & Transport
 
     public func loadAndPlay(stream: ResolvedAudioStream, track: PlayableTrack, startPositionMs: Int64 = 0) async throws {
         stopTimersAndPlayers()
@@ -679,7 +641,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             let standbyDeck = standbyIsA ? deckA : deckB
             let standbyMixer = standbyIsA ? deckAMixer : deckBMixer
             let existingFormat = standbyIsA ? deckFormatA : deckFormatB
-            // Never disconnect/reconnect a deck while the engine is running (raises ObjC NSException).
             if audioEngine.isRunning, let existingFormat, !existingFormat.isEqual(file.processingFormat) {
                 return
             }
@@ -729,8 +690,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    /// Schedules the active deck from `startFrame` and binds the completion handler to a fresh token.
-    /// Returns false when there are no frames left (caller decides whether to advance the queue).
     @discardableResult
     private func scheduleActiveDeck(file: AVAudioFile, startFrame: AVAudioFramePosition) -> Bool {
         let deckIsA = activeDeckIsA
@@ -834,7 +793,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         applyEffectsSettings()
 
         guard startFrame < file.length else {
-            // Started at/after the end of the file: nothing to schedule, advance the queue instead.
             isPlaying = false
             activeToken = UUID()
             Task { @MainActor [weak self] in
@@ -985,9 +943,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     public func resume() {
-        // LiveContainer (and interruptions / route changes) can deactivate or reset the shared
-        // audio session while paused; always reactivate before playing. Never call `play()` on a
-        // deck that has no scheduled audio or an engine that isn't running (that raises an ObjC exception).
         guard let track = currentTrack, let stream = activeStream else { return }
         setupAudioSession(preferredSampleRate: nil)
 
@@ -1007,8 +962,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 return
             }
             if !engineWasRunning || !activeDeckScheduled {
-                // The engine was stopped (interruption, route change, media services reset) or the
-                // deck lost its schedule. Restart from the last known position.
                 let startFrame = framePosition(forMs: currentPositionMs, in: file)
                 guard scheduleActiveDeck(file: file, startFrame: startFrame) else {
                     isPlaying = false
@@ -1047,7 +1000,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                     }
                 }
             } else if wasPlaying {
-                // Seeking to the very end of the file: move to the next queued track.
                 isPlaying = false
                 Task { @MainActor [weak self] in
                     await self?.onTrackEnded?()
@@ -1112,7 +1064,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
             for step in 1...steps {
                 let progress = Float(step) / Float(steps)
-                // Equal-power crossfade curve prevents mid-fade volume dip.
                 let outGain = cos(progress * .pi * 0.5) * userVolume * replayGainLinear
                 let inGain = sin(progress * .pi * 0.5) * userVolume * replayGainLinear
                 outgoingMixer.outputVolume = outGain
@@ -1207,7 +1158,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         )
     }
 
-    // MARK: - Helpers
 
     private func clampedRate(_ rate: Float) -> Float {
         let finite = rate.isFinite ? rate : 1.0
@@ -1412,8 +1362,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         Self.attachRemoteTargets(owner: self)
     }
 
-    /// Registers `MPRemoteCommandCenter` handlers from a `nonisolated` context so Swift 6
-    /// does not insert `@MainActor` assertions if the OS invokes a target off the main queue.
     private nonisolated static func attachRemoteTargets(owner: LastWaveAudioEngine) {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak owner] _ in
@@ -1482,10 +1430,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    // MARK: - Canvas Lock-Screen Artwork
 
-    /// Uses the Canvas keyframe as the Lock Screen / Control Center static artwork while Canvas
-    /// is active (preserving full compatibility with iOS 18–25 and CarPlay/AirPlay surfaces).
     public func setCanvasKeyframe(_ url: URL?, trackId: String? = nil) {
         guard let url else {
             let hadCanvas = canvasKeyframePath != nil || canvasArtwork != nil || canvasAnimated1x1 != nil || canvasAnimated3x4 != nil
@@ -1525,9 +1470,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    /// Configures iOS 26 Lock Screen looping artwork (`MPMediaItemAnimatedArtwork` for `1x1` and
-    /// `3x4`) from verified local `file://` MP4 loops and matching first-frame JPEG previews.
-    /// Passing `nil` (or an empty bundle) clears animated keys and keeps static cover art intact.
     public func setCanvasMedia(_ bundle: CanvasMediaBundle?, trackId: String?) {
         canvasAnimatedGeneration += 1
         let generation = canvasAnimatedGeneration
@@ -1637,10 +1579,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
-    /// Re-applies the artwork slots on `MPNowPlayingInfoCenter` without touching the rest of the
-    /// metadata: prefers the Canvas keyframe **only when it belongs to the track currently
-    /// published on the Lock Screen**, keeps static artwork for all surfaces, and attaches iOS 26
-    /// animated artwork keys only when verified for the active track.
     private func refreshNowPlayingArtworkOverride() {
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
@@ -1661,7 +1599,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         center.nowPlayingInfo = info
     }
 
-    // MARK: Now Playing
 
     private func updateNowPlaying(track: PlayableTrack, stream: ResolvedAudioStream) {
         nowPlayingTrackId = track.id
@@ -1715,7 +1652,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             guard let image = UIImage(data: data) else { return }
             let artwork = Self.makeArtworkNonisolated(data: data, size: image.size)
             self.nowPlayingArtwork = artwork
-            // Keep the Canvas keyframe on the Lock Screen while it is the active artwork.
             guard self.canvasArtwork == nil else { return }
             guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
             updated[MPMediaItemPropertyArtwork] = artwork
@@ -1725,8 +1661,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     #if canImport(UIKit)
-    /// Built in a `nonisolated` context because MediaRemote invokes the artwork handler off-main;
-    /// an inline closure inside `@MainActor` traps under Swift 6 dynamic isolation checking.
     private nonisolated static func makeArtworkNonisolated(data: Data, size: CGSize) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: size) { _ in
             UIImage(data: data) ?? UIImage()

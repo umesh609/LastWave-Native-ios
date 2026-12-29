@@ -2,13 +2,10 @@ import CryptoKit
 import Foundation
 import Security
 
-// MARK: - Wire Models (LastWave Desktop LAN companion v1)
 
-/// Endpoint of a LastWave Desktop companion server on the local network.
 struct CompanionEndpoint: Codable, Sendable, Equatable {
     let host: String
     let port: Int
-    /// Base64url (no padding) SHA-256 digest of the desktop's self-signed DER certificate.
     let fingerprint: String
 
     var displayAddress: String { "\(host):\(port)" }
@@ -25,13 +22,11 @@ struct CompanionEndpoint: Codable, Sendable, Equatable {
     }
 }
 
-/// Persisted pairing: endpoint + 43-character bearer token.
 struct CompanionCredentials: Codable, Sendable, Equatable {
     let endpoint: CompanionEndpoint
     let token: String
 }
 
-/// Parsed `LW1|<ip>:<port>|<certificate pin>|<one-time ticket>` QR payload.
 struct CompanionInvite: Sendable, Equatable {
     let endpoint: CompanionEndpoint
     let ticket: String
@@ -81,7 +76,6 @@ struct CompanionInvite: Sendable, Equatable {
     }
 }
 
-/// A desktop queue / now-playing track. `artworkUrl` is empty unless the desktop has an https image.
 struct CompanionTrack: Codable, Sendable, Equatable {
     let title: String
     let artist: String
@@ -95,7 +89,6 @@ struct CompanionTrack: Codable, Sendable, Equatable {
     }
 }
 
-/// An entry from `GET /v1/search` (track fields flattened next to a short-lived `id`).
 struct CompanionSearchTrack: Codable, Sendable, Equatable, Identifiable {
     let id: String
     let title: String
@@ -114,7 +107,6 @@ struct CompanionSearchTrack: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Entry from `GET /v1/suggestions`.
 struct CompanionSuggestion: Codable, Sendable, Equatable, Identifiable {
     let text: String
     let subtitle: String
@@ -129,7 +121,6 @@ struct CompanionSuggestion: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Response from `GET /v1/state`. `queue` is only sent again when it changed (kept from the previous snapshot).
 struct CompanionSnapshot: Codable, Sendable, Equatable {
     let session: String
     let current: CompanionTrack?
@@ -144,7 +135,6 @@ struct CompanionSnapshot: Codable, Sendable, Equatable {
     let volume: Double
 }
 
-// MARK: - Library Sync Wire Models
 
 struct CompanionLibraryTrack: Codable, Sendable, Equatable {
     let videoId: String
@@ -199,7 +189,6 @@ struct CompanionLibrarySnapshot: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Errors
 
 enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
     case invalidInvite
@@ -233,7 +222,6 @@ enum CompanionClientError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-// MARK: - Pinned TLS Transport
 
 private final class CompanionPinTracker: @unchecked Sendable {
     private let lock = NSLock()
@@ -254,7 +242,6 @@ private final class CompanionPinTracker: @unchecked Sendable {
     }
 }
 
-/// URLSession pinned to the exact self-signed certificate whose SHA-256 digest was inside the pairing code.
 private final class CompanionTransport: NSObject, URLSessionDelegate, URLSessionTaskDelegate, @unchecked Sendable {
     private let pinnedDigest: Data
     private let pinTracker: CompanionPinTracker
@@ -306,7 +293,6 @@ private final class CompanionTransport: NSObject, URLSessionDelegate, URLSession
         }
     }
 
-    // MARK: URLSessionDelegate / URLSessionTaskDelegate
 
     func urlSession(
         _ session: URLSession,
@@ -332,7 +318,6 @@ private final class CompanionTransport: NSObject, URLSessionDelegate, URLSession
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        // Never follow redirects: the companion server does not use them and the pin only covers this endpoint.
         completionHandler(nil)
     }
 
@@ -358,9 +343,6 @@ private final class CompanionTransport: NSObject, URLSessionDelegate, URLSession
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        // The desktop certificate is self-signed for `lastwave-companion.local`, while the socket
-        // connects to a private LAN IP. The SHA-256 pin of the exact DER certificate replaces both
-        // chain evaluation and hostname matching (the same trust decision as the Android client).
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
@@ -374,10 +356,7 @@ private final class CompanionTransport: NSObject, URLSessionDelegate, URLSession
     }
 }
 
-// MARK: - Companion Client
 
-/// HTTPS client for the LastWave Desktop LAN companion (fixed desktop port 47457), pinned to the
-/// certificate fingerprint delivered inside the desktop's pairing QR code.
 final class CompanionClient: Sendable {
     static let defaultResponseLimit = 4 * 1024 * 1024
     static let libraryBodyLimit = 16 * 1024 * 1024
@@ -412,7 +391,6 @@ final class CompanionClient: Sendable {
         let token: String
     }
 
-    // MARK: Endpoints
 
     func pair(ticket: String) async throws -> String {
         let body = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
@@ -454,12 +432,10 @@ final class CompanionClient: Sendable {
         return try decode([CompanionSearchTrack].self, from: data)
     }
 
-    /// `POST /v1/command`; the desktop answers `204 No Content`.
     func sendCommand(body: Data) async throws {
         _ = try await send(method: "POST", route: "command", body: body)
     }
 
-    // MARK: Request Plumbing
 
     private func send(
         method: String,
@@ -509,11 +485,8 @@ final class CompanionClient: Sendable {
     }
 }
 
-// MARK: - Library Sync
 
 extension CompanionClient {
-    /// Uploads the phone's library snapshot (split into ≤16 MB batches when needed) and downloads every
-    /// page of the desktop's merged snapshot (`POST/GET /v1/library`, opaque cursor paging).
     func syncLibrary(_ local: CompanionLibrarySnapshot) async throws -> CompanionLibrarySnapshot {
         let batches = try Self.uploadBatches(local)
         var firstPage: CompanionLibrarySnapshot?
@@ -602,8 +575,6 @@ extension CompanionClient {
         return CompanionLibrarySnapshot(playlists: playlists, likes: likes, history: history)
     }
 
-    /// Splits a snapshot until every batch serializes to ≤ 16 MB, mirroring the desktop/Android upload strategy:
-    /// halve the entry list first, and as a last resort split one playlist's tracks across batches.
     private static func uploadBatches(_ snapshot: CompanionLibrarySnapshot) throws -> [CompanionLibrarySnapshot] {
         if let encoded = try? JSONEncoder().encode(snapshot), encoded.count <= libraryBodyLimit {
             return [snapshot]

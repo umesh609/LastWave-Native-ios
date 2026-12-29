@@ -2,11 +2,7 @@ import AVKit
 import SwiftUI
 import UIKit
 
-// MARK: - Full-Screen Now Playing View
 
-/// Apple Music-style full player: blurred artwork stage, artwork-derived mesh gradient,
-/// hero cover with accent glow, double-tap ±10s seek, rounded scrubber, circular accent
-/// transport button and a compact capsule deck (Lyrics / Studio / Queue).
 struct NowPlayingView: View {
     let namespace: Namespace.ID
 
@@ -52,7 +48,6 @@ struct NowPlayingView: View {
         playbackState.currentTrack
     }
 
-    /// Accent tuned to stay readable on the dark Now Playing stage across all 19 palettes.
     private var stageAccent: Color {
         theme.readableAccent(against: Color(hex: 0x141416))
     }
@@ -150,14 +145,10 @@ struct NowPlayingView: View {
         .sensoryFeedback(.selection, trigger: canvasPulse)
     }
 
-    // MARK: Stage Background
 
     @ViewBuilder
     private func stageBackground(isSplit: Bool) -> some View {
         ZStack {
-            // Apple Music-style stage: heavily blurred artwork + artwork-derived mesh gradient.
-            // Canvas plays inside the hero cover (and mini-player pill), so there is never a
-            // second video player running behind it.
             NowPlayingBackdrop(
                 artworkUrl: currentTrack?.artworkUrl,
                 meshColors: appModel.artworkMeshColors.isEmpty
@@ -166,7 +157,6 @@ struct NowPlayingView: View {
                 transitionKey: currentTrack?.id ?? "np"
             )
 
-            // Split layouts darken the trailing half slightly so the controls stay legible.
             if isSplit {
                 LinearGradient(
                     colors: [.black.opacity(0.05), .black.opacity(0.34)],
@@ -179,7 +169,6 @@ struct NowPlayingView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: currentTrack?.id)
     }
 
-    // MARK: Layouts
 
     private func portraitLayout(size: CGSize, compact: Bool) -> some View {
         let widthBound = max(140, size.width - (layout.metrics.screenPadding * 2 + 16))
@@ -254,7 +243,6 @@ struct NowPlayingView: View {
         .padding(.bottom, compact ? 6 : 12)
     }
 
-    // MARK: Top Bar
 
     private var topBar: some View {
         let variant = glassVariant
@@ -388,7 +376,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Artwork Stage
 
     private func artworkStage(maxDimension: CGFloat) -> some View {
         let isPlaying = playbackState.isPlaying
@@ -405,7 +392,6 @@ struct NowPlayingView: View {
                 size: maxDimension
             )
             if showsCanvas, let canvas = canvasState.current {
-                // Canvas loop overlays cover seamlessly with local-cached 1:1 MP4 first and remote fallback.
                 CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: canvasState.isEnabled, fallbackURL: canvas.fallbackURL)
                     .frame(width: maxDimension, height: maxDimension)
                     .clipShape(shape)
@@ -520,7 +506,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Track Info & Badges
 
     private func trackInfoRow(compact: Bool) -> some View {
         HStack(alignment: .center, spacing: 10) {
@@ -683,7 +668,6 @@ struct NowPlayingView: View {
         .scrollIndicators(.hidden)
     }
 
-    // MARK: Options Menu Helpers
 
     @ViewBuilder
     private var downloadMenuItems: some View {
@@ -764,7 +748,6 @@ struct NowPlayingView: View {
         )
     }
 
-    // MARK: Progress Bar
 
     private func progressBar(accent: Color) -> some View {
         let duration = max(playbackState.durationMs, 1)
@@ -846,7 +829,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Transport Controls
 
     private func transportRow(compact: Bool, accent: Color) -> some View {
         let playSize: CGFloat = compact ? 60 : 68
@@ -966,7 +948,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Bottom Deck Bar
 
     private func bottomDeckBar(accent: Color) -> some View {
         let queueCount = playbackState.queue.items.count
@@ -1194,7 +1175,6 @@ struct NowPlayingView: View {
             .contentShape(Circle())
     }
 
-    // MARK: Helpers
 
     private func formatTime(_ ms: Int64) -> String {
         let totalSeconds = max(0, ms / 1000)
@@ -1204,7 +1184,6 @@ struct NowPlayingView: View {
     }
 }
 
-// MARK: - Shareable Lyric Quote Card Sheet
 
 struct ShareLyricCardSheet: View {
     let track: PlayableTrack
@@ -1489,7 +1468,6 @@ private struct LyricQuoteCardView: View {
     }
 }
 
-/// Native iOS AirPlay route picker button for Now Playing.
 @MainActor
 private struct AirPlayRouteButton: UIViewRepresentable {
     var tintColor: UIColor = .white

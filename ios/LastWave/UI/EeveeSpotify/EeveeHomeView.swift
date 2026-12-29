@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - EeveeSpotify Home
 
 struct EeveeHomeView: View {
     enum Filter: String, CaseIterable, Identifiable {

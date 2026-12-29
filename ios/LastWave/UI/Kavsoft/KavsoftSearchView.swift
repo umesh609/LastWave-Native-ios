@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Kavsoft Search (Floating Glass Search Capsule + Bento Category Grid)
 
 struct KavsoftSearchView: View {
     private struct BentoCategory: Identifiable {

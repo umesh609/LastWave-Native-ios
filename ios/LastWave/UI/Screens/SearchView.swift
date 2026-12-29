@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Search
 
 enum SearchResultFilter: String, CaseIterable, Identifiable, Sendable {
     case all
@@ -122,7 +121,6 @@ struct SearchView: View {
         )
     }
 
-    // MARK: Discover (pre-search)
 
     private var discoverContent: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -183,7 +181,6 @@ struct SearchView: View {
         return "music.note"
     }
 
-    // MARK: Results
 
     @ViewBuilder
     private var resultsContent: some View {

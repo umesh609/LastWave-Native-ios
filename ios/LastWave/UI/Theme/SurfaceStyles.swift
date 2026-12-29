@@ -1,15 +1,12 @@
 import SwiftUI
 
-// MARK: - Motion & Geometry Tokens
 
-/// Shared spring curves matching the iOS 26 expressive motion feel of the reference shell.
 public enum ExpressiveMotion {
     public static let spring = Animation.spring(response: 0.36, dampingFraction: 0.78)
     public static let gentle = Animation.spring(response: 0.55, dampingFraction: 0.86)
     public static let snappy = Animation.spring(response: 0.26, dampingFraction: 0.72)
 }
 
-/// Unified geometric corner radius tokens across LastWave iOS surfaces.
 public enum LastWaveRadius {
     public static let dock: CGFloat = 32
     public static let miniPlayer: CGFloat = 26
@@ -27,18 +24,13 @@ private struct LastWaveBottomClearanceKey: EnvironmentKey {
 }
 
 public extension EnvironmentValues {
-    /// Clearance injected by `RootTabView` so scroll content can clear the floating dock + playback bar.
     var lastWaveBottomClearance: CGFloat {
         get { self[LastWaveBottomClearanceKey.self] }
         set { self[LastWaveBottomClearanceKey.self] = newValue }
     }
 }
 
-// MARK: - Rounded Surface Background
 
-/// Flat, theme-aware grouped-cell surface following the iOS Settings palette:
-/// white cells on light gray (Light), charcoal cells on near-black (Dark),
-/// graphite cells on pure black (AMOLED). No material blur or glass layers.
 struct SurfaceBackground: View {
     var cornerRadius: CGFloat = 28
     var tint: Color? = nil
@@ -77,7 +69,6 @@ struct SurfaceBackground: View {
 }
 
 extension View {
-    /// Wraps the view in a flat, rounded grouped-card surface from the iOS Settings palette.
     func cardSurface(
         cornerRadius: CGFloat = 28,
         tint: Color? = nil,
@@ -98,7 +89,6 @@ extension View {
             )
     }
 
-    /// Lighter inline capsule surface for chips, badges and small controls.
     func capsuleSurface(tint: Color? = nil, intensity: Double = 0.8) -> some View {
         self
             .clipShape(Capsule(style: .continuous))
@@ -114,7 +104,6 @@ extension View {
     }
 }
 
-/// Reusable rounded surface container.
 struct SurfaceCard<Content: View>: View {
     var cornerRadius: CGFloat = 28
     var padding: CGFloat = 16
@@ -129,16 +118,12 @@ struct SurfaceCard<Content: View>: View {
     }
 }
 
-// MARK: - Real Native iOS 26 Liquid Glass
 
-/// Native Liquid Glass optical variant: `.regular` for content/chrome, `.clear` over live video Canvas.
 enum GlassStyleVariant: Sendable {
     case regular
     case clear
 }
 
-/// Groups adjacent Liquid Glass elements inside a single iOS 26 `GlassEffectContainer`
-/// with optional droplet-merge spacing; passes through unchanged prior to iOS 26.
 struct RealGlassContainer<Content: View>: View {
     var spacing: CGFloat? = nil
     @ViewBuilder var content: () -> Content
@@ -160,8 +145,6 @@ struct RealGlassContainer<Content: View>: View {
     }
 }
 
-/// Applies genuine Apple iOS 26 Liquid Glass (`glassEffect(_:in:)`) on iOS 26+,
-/// falling back cleanly to a calm grouped surface on iOS 18–25 or when Reduce Transparency is active.
 struct RealLiquidGlassModifier<GlassShape: InsettableShape>: ViewModifier {
     let shape: GlassShape
     var variant: GlassStyleVariant = .regular
@@ -227,7 +210,6 @@ struct RealLiquidGlassModifier<GlassShape: InsettableShape>: ViewModifier {
     }
 }
 
-/// Preserved modifier entry point used by floating bars, backed directly by real iOS 26 Liquid Glass.
 struct LiquidGlassBarModifier: ViewModifier {
     var cornerRadius: CGFloat = LastWaveRadius.card
     var variant: GlassStyleVariant = .regular
@@ -374,7 +356,6 @@ struct PressScaleButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Button Styles
 
 struct SurfaceIconButtonStyle: ButtonStyle {
     var size: CGFloat = 44
@@ -459,7 +440,6 @@ struct SurfaceCapsuleButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Small shared visual helpers
 
 struct GlowText: View {
     let text: String
@@ -478,7 +458,6 @@ struct GlowText: View {
     }
 }
 
-/// Equalizer-style animated bars used for "now playing" indicators.
 struct PlayingBarsView: View {
     var isAnimating: Bool = true
     var color: Color = .white
@@ -504,7 +483,6 @@ struct PlayingBarsView: View {
     }
 }
 
-// MARK: - Interactive Draggable Glass Segmented Control
 
 private struct SegmentFramePreferenceKey: PreferenceKey {
     static let defaultValue: [Int: CGRect] = [:]
@@ -514,7 +492,6 @@ private struct SegmentFramePreferenceKey: PreferenceKey {
     }
 }
 
-/// Kavsoft-style interactive pill segmented control with a draggable Liquid Glass lens.
 struct GlassSegmentedControl<Selection: Hashable & Sendable>: View {
     let options: [Selection]
     @Binding var selection: Selection

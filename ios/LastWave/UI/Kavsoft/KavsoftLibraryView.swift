@@ -1,7 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Kavsoft Library (Draggable Glass Segmented Lens + Visual Playlist Grid)
 
 struct KavsoftLibraryView: View {
     @Environment(ThemeController.self) private var theme

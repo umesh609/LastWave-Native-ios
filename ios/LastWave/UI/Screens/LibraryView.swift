@@ -1,7 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Library
 
 enum LibrarySegment: String, CaseIterable, Identifiable, Sendable {
     case favorites
@@ -147,7 +146,6 @@ struct LibraryView: View {
         return types
     }
 
-    // MARK: Header
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -175,7 +173,6 @@ struct LibraryView: View {
         .padding(.top, 4)
     }
 
-    // MARK: Segment Picker
 
     private var segmentPicker: some View {
         GlassSegmentedControl(
@@ -187,7 +184,6 @@ struct LibraryView: View {
         )
     }
 
-    // MARK: Content
 
     @ViewBuilder
     private var content: some View {
@@ -203,7 +199,6 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: Favorites
 
     @ViewBuilder
     private var favoritesContent: some View {
@@ -298,7 +293,6 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: Downloads
 
     @ViewBuilder
     private var downloadsContent: some View {
@@ -372,7 +366,6 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: History
 
     @ViewBuilder
     private var historyContent: some View {
@@ -440,7 +433,6 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: Playlists
 
     @ViewBuilder
     private var playlistsContent: some View {

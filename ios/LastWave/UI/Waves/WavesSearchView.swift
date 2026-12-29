@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Waves Search (LastWave-iOS SearchView)
 
 struct WavesSearchView: View {
     enum Scope: String, CaseIterable, Identifiable {

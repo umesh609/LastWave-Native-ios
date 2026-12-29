@@ -17,7 +17,6 @@ public struct DiagnosticEntry: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Thread-safe in-memory ring-buffer logger for diagnostics export.
 public final class DiagnosticsLog: Sendable {
     public static let shared = DiagnosticsLog()
 

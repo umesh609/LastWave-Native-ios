@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Up Next & Queue Sheet
 
 struct QueueSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -41,14 +40,12 @@ struct QueueSheet: View {
                     .padding(24)
                 } else {
                     List {
-                        // Sleep Timer Section
                         Section {
                             sleepTimerCard
                         }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
 
-                        // Up Next Track List Section
                         Section {
                             ForEach(Array(queueState.items.enumerated()), id: \.element.id) { index, track in
                                 let isCurrent = index == queueState.currentIndex
@@ -78,7 +75,6 @@ struct QueueSheet: View {
                                 .listRowBackground(Color.clear)
                             }
                             .onDelete { offsets in
-                                // Remove from the highest index down so earlier removals don't shift later offsets.
                                 for index in offsets.sorted(by: >) {
                                     appModel.playback.removeFromQueue(at: index)
                                 }
@@ -122,7 +118,6 @@ struct QueueSheet: View {
                     .environment(\.editMode, .constant(isEditing ? EditMode.active : EditMode.inactive))
                 }
 
-                // Footer Controls: Shuffle & Repeat Toggles
                 footerControls
             }
         }
@@ -148,7 +143,6 @@ struct QueueSheet: View {
         }
     }
 
-    // MARK: Sleep Timer Card
 
     private var sleepTimerCard: some View {
         SurfaceCard(cornerRadius: 22, padding: 14) {
@@ -223,7 +217,6 @@ struct QueueSheet: View {
         return String(format: "%02d:%02d", m, s)
     }
 
-    // MARK: Footer Controls
 
     private var footerControls: some View {
         HStack(spacing: 16) {

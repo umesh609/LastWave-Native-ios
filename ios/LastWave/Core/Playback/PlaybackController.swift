@@ -1,8 +1,6 @@
 import Foundation
 import Observation
 
-/// Central @MainActor playback coordinator connecting AudioEngine, MusicHaptics, Addons,
-/// InnerTube, Canvas, Lyrics, SponsorBlock, Scrobbler, Discord, Jam, SwiftData, Widgets, and Intents.
 @MainActor
 @Observable
 public final class PlaybackController: PlaybackControllerProtocol {
@@ -29,7 +27,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
             appGroup.defaults.set(preferredQuality.rawValue, forKey: Self.preferredQualityKey)
         }
     }
-    /// Called whenever queue/transport state changes so the app can persist the session.
     @ObservationIgnored public var onSessionChanged: (@MainActor () -> Void)?
     private static let preferredQualityKey = "audio.preferred_quality.v1"
     private var activeSponsorSegments: [SponsorBlockSegment] = []
@@ -100,8 +97,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         await play(tracks: tracks, startIndex: startIndex, sourceLabel: sourceLabel, startAtMs: 0)
     }
 
-    /// Starts a queue at `startAtMs`. Used by Desktop continuity handoff so the stream opens
-    /// directly at the other device's position instead of starting at zero and seeking after.
     public func play(tracks: [PlayableTrack], startIndex: Int, sourceLabel: String, startAtMs: Int64) async {
         guard !tracks.isEmpty, tracks.indices.contains(startIndex) else { return }
         defer { notifySessionChanged() }
@@ -180,7 +175,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         }
     }
 
-    /// Removes every queued track except the current one without interrupting playback.
     public func clearUpcomingQueue() {
         guard state.queue.items.indices.contains(state.queue.currentIndex),
               state.queue.items.count > 1 else { return }
@@ -220,8 +214,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
             audioEngine.resume()
             state.isPlaying = audioEngine.isPlaying
         } else if state.currentTrack != nil {
-            // Nothing live on the engine (first launch, restored session, or a prior stream failure):
-            // resolve and start the current queue item from the saved position.
             let duration = state.durationMs
             let saved = max(0, state.positionMs)
             let resumeMs = (duration > 1_500 && saved >= duration - 1_000) ? 0 : saved
@@ -252,7 +244,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         if state.queue.shuffleEnabled {
             let order = normalizedShuffleOrder()
             guard let pos = order.firstIndex(of: current) else {
-                // Current item vanished from the shuffle order: rebuild from the current track.
                 state.queue.shuffleOrder = Self.makeShuffleOrder(count: count, startingAt: current)
                 return
             }
@@ -260,7 +251,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
                 state.queue.currentIndex = order[pos + 1]
                 await startCurrentTrack()
             } else if state.queue.repeatMode == .all {
-                // Finished a full pass through the shuffled queue: reshuffle and start again.
                 let first = Self.makeShuffleOrder(count: count, startingAt: nil, avoiding: current).first ?? 0
                 state.queue.shuffleOrder = Self.makeShuffleOrder(count: count, startingAt: first)
                 state.queue.currentIndex = first
@@ -321,9 +311,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         state.queue.repeatMode = state.queue.repeatMode.next
     }
 
-    // MARK: - Shuffle Order Helpers
 
-    /// Builds a play order with `first` at position 0 and every other index shuffled after it.
     private static func makeShuffleOrder(count: Int, startingAt first: Int?, avoiding avoided: Int? = nil) -> [Int] {
         guard count > 0 else { return [] }
         var remaining = Array(0..<count)
@@ -345,8 +333,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         return remaining
     }
 
-    /// Drops stale/duplicate indices from the shuffle order and appends any queue items that
-    /// were added before shuffle was enabled.
     @discardableResult
     private func normalizedShuffleOrder() -> [Int] {
         let count = state.queue.items.count
@@ -416,7 +402,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         }
     }
 
-    /// Stops playback once the current track finishes instead of advancing the queue.
     public func setSleepTimerAtEndOfTrack() {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
@@ -439,10 +424,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         state.errorMessage = nil
     }
 
-    // MARK: - Track End & Session Persistence
 
-    /// Handles natural track completion (or repeat-one): honours an end-of-track sleep timer,
-    /// restarts the current song for repeat-one, otherwise advances the queue safely.
     private func handleTrackEnded() async {
         state.isPlaying = false
         state.isBuffering = false
@@ -473,7 +455,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         onSessionChanged?()
     }
 
-    // MARK: - Track Activation Pipeline
 
     private func startCurrentTrack(startAtMs: Int64 = 0) async {
         guard let track = state.queue.currentTrack else { return }
@@ -491,8 +472,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         lyricsState.current = nil
         lyricsState.activeLineIndex = nil
         resetCanvasForTrackChange()
-        // Start Canvas resolution in parallel with stream resolution so the hero loop + Lock
-        // Screen keyframe are ready as soon as playback begins (instead of waiting on lyrics).
         if canvasState.isEnabled {
             Task { @MainActor [weak self] in
                 guard let self, self.playRequestToken == token, self.state.currentTrack?.id == track.id else { return }
@@ -535,7 +514,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     private func resolveBestStream(for track: PlayableTrack) async throws -> ResolvedAudioStream {
-        // 1. Offline local download takes immediate priority.
         if let cacheStore, let localURL = try? await cacheStore.localFileURL(for: track.id) {
             return ResolvedAudioStream(
                 url: localURL,
@@ -547,9 +525,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
             )
         }
 
-        // 2. Direct playback URL if already provided (e.g. remote stream or existing local file).
-        // A missing local path (e.g. an imported M3U from another device) falls through to the
-        // addon / InnerTube search resolution below instead of failing immediately.
         if let rawURL = track.playbackUrl, let url = URL(string: rawURL) {
             if !url.isFileURL || FileManager.default.fileExists(atPath: url.path) {
                 return ResolvedAudioStream(
@@ -561,21 +536,15 @@ public final class PlaybackController: PlaybackControllerProtocol {
             }
         }
 
-        // 3. Hi-Res Lossless FLAC addon registry (up to 24-bit/192 kHz).
         if preferredQuality != .youtube,
            let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
             return lossless
         }
 
-        // 4. InnerTube fallback (iOS-safe AAC/WebM formats).
         if let videoId = track.videoId, !videoId.isEmpty {
             return try await innerTube.resolveStream(videoId: videoId)
         }
 
-        // 5. Search InnerTube by title/artist for imported / desktop-continuity tracks.
-        // Rank every hit against the wanted title + artist instead of trusting the first result
-        // (search often puts covers, live versions or shorts ahead of the actual song), then
-        // try the best few playable candidates.
         let hits = try await innerTube.search(query: "\(track.title) \(track.artist)")
         let ranked = Self.rankSearchHits(hits, title: track.title, artist: track.artist)
         guard !ranked.isEmpty else {
@@ -593,7 +562,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         throw lastError ?? LastWaveError.notFound("No stream found for \(track.title).")
     }
 
-    // MARK: - Search Hit Ranking
 
     private static func rankSearchHits(_ hits: [PlayableTrack], title: String, artist: String) -> [PlayableTrack] {
         let wantedTitle = normalizeForMatch(title)
@@ -695,9 +663,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         return await addonRegistry.fetchSponsorBlockSegments(videoId: videoId)
     }
 
-    // MARK: - Canvas Lifecycle
 
-    /// Toggles Canvas (looping hero artwork in Now Playing + mini player, keyframe on the Lock Screen).
     public func toggleCanvas() {
         setCanvasEnabled(!canvasState.isEnabled)
     }
@@ -710,8 +676,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
             canvasLoadTask = nil
             canvasLoadTrackId = nil
             canvasState.isMutedLoopReady = false
-            // Keep the resolved Canvas for this track so re-enabling is instant, but drop the
-            // shared keyframe/Lock Screen override right away.
             clearCanvasKeyframe()
             return
         }
@@ -722,14 +686,12 @@ public final class PlaybackController: PlaybackControllerProtocol {
         }
     }
 
-    /// Resolves Canvas for the restored/current track without starting playback.
     public func prepareCanvasForCurrentTrackIfNeeded() async {
         guard canvasState.isEnabled, let track = state.currentTrack else { return }
         if canvasState.current != nil, canvasState.localKeyframePath != nil { return }
         await prepareCanvasArtwork(for: track, reuseResolvedCanvas: canvasState.current != nil)
     }
 
-    /// Clears the Canvas disk cache + keyframe, then resolves the current track again if Canvas is on.
     public func clearCanvasCacheAndReload() async {
         canvasLoadTask?.cancel()
         canvasLoadTask = nil
@@ -767,7 +729,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
 
     private func prepareCanvasArtwork(for track: PlayableTrack, reuseResolvedCanvas: Bool) async {
         guard canvasState.isEnabled, state.currentTrack?.id == track.id else { return }
-        // Already resolved + keyframe cached for this track: avoid re-downloading the keyframe.
         if reuseResolvedCanvas, canvasState.current != nil, canvasState.localKeyframePath != nil { return }
         if let existing = canvasLoadTask, canvasLoadTrackId == track.id {
             await existing.value
@@ -804,7 +765,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         canvasState.current = canvas
         canvasState.isMutedLoopReady = true
 
-        // Download/cache static keyframe and muted local MP4 loops concurrently.
         async let keyframeTask = canvasManager.cacheKeyframe(from: canvas, for: track.id)
         async let videosTask = canvasManager.cacheVideos(from: canvas, for: track.id)
 
@@ -839,8 +799,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
         syncTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
-                // Only publish values that actually changed so SwiftUI views observing
-                // `PlaybackState` are not invalidated on every 250 ms telemetry tick.
                 let enginePosition = self.audioEngine.currentPositionMs
                 if self.state.positionMs != enginePosition {
                     self.state.positionMs = enginePosition
@@ -858,7 +816,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
                     self.state.outputRouteName = routeName
                 }
 
-                // SponsorBlock auto-skip
                 if self.addonsState.sponsorBlockEnabled, self.state.isPlaying {
                     let posSec = Double(self.state.positionMs) / 1000.0
                     if let seg = self.activeSponsorSegments.first(where: {
@@ -869,7 +826,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
                     }
                 }
 
-                // Active lyrics line highlight
                 if let lines = self.lyricsState.current?.lines, !lines.isEmpty {
                     let pos = self.state.positionMs
                     let activeLine = lines.lastIndex(where: { $0.startMs <= pos })
@@ -878,7 +834,6 @@ public final class PlaybackController: PlaybackControllerProtocol {
                     }
                 }
 
-                // Last.fm scrobble threshold (>= 50% or >= 240s)
                 if !self.didScrobbleCurrent,
                    let track = self.state.currentTrack,
                    let started = self.trackStartedAt,

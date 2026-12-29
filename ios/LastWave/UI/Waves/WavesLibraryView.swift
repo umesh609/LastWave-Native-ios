@@ -1,7 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Waves Library (LastWave-iOS LibraryView)
 
 struct WavesLibraryView: View {
     enum SortOrder: String, CaseIterable, Identifiable {
@@ -131,7 +130,6 @@ struct WavesLibraryView: View {
         }
     }
 
-    // MARK: Library Tiles (Matched to LastWave-iOS)
 
     private var tilesSection: some View {
         let cols = Array(repeating: GridItem(.flexible(), spacing: 12), count: sizeClass == .regular ? 4 : 2)
@@ -208,7 +206,6 @@ struct WavesLibraryView: View {
             )
     }
 
-    // MARK: Segment Content
 
     @ViewBuilder
     private var segmentContent: some View {

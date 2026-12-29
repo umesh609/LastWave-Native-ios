@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Onboarding Steps
 
 enum OnboardingStep: Int, CaseIterable {
     case welcome
@@ -18,7 +17,6 @@ enum OnboardingStep: Int, CaseIterable {
     }
 }
 
-/// First-launch onboarding (also reused in Settings → Display & Onboarding).
 struct OnboardingView: View {
     var embedded: Bool = false
     var onFinish: (() -> Void)? = nil
@@ -78,7 +76,6 @@ struct OnboardingView: View {
     }
 
 
-    // MARK: Header
 
     @ViewBuilder
     private var header: some View {
@@ -123,7 +120,6 @@ struct OnboardingView: View {
         .padding(.top, 12)
         .padding(.bottom, 8)
 
-        // Progress segments
         HStack(spacing: 6) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, _ in
                 Capsule()
@@ -135,7 +131,6 @@ struct OnboardingView: View {
         .padding(.bottom, 4)
     }
 
-    // MARK: Step Content
 
     @ViewBuilder
     private var stepContent: some View {
@@ -157,7 +152,6 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: Welcome
 
     private var welcomeStep: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -285,7 +279,6 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: Device & Display
 
     private var deviceStep: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -397,7 +390,6 @@ struct OnboardingView: View {
     }
 
     private var previewWidth: CGFloat {
-        // Compute portrait width cleanly from height/width ratio so tall phones stay tall, not horizontal.
         min(185, 310 / max(layoutPrefs.effectiveRatio, 1.0))
     }
 
@@ -494,7 +486,6 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: Services
 
     private func binding(_ keyPath: ReferenceWritableKeyPath<LastWaveAppModel, String>) -> Binding<String> {
         Binding(
@@ -795,7 +786,6 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: Ready
 
     private var readyStep: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -914,7 +904,6 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: Footer
 
     @ViewBuilder
     private var footer: some View {
@@ -964,7 +953,6 @@ struct OnboardingView: View {
         )
     }
 
-    // MARK: Actions
 
     private func advance() {
         guard let idx = steps.firstIndex(of: step) else { return }
@@ -985,7 +973,6 @@ struct OnboardingView: View {
     }
 }
 
-// MARK: - Prominent Button Style
 
 struct ProminentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -1014,7 +1001,6 @@ struct ProminentButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Device Bezel Frame & Miniature Live Preview
 
 struct DeviceBezelFrame<Content: View>: View {
     let device: DeviceModelPreset
@@ -1062,7 +1048,6 @@ struct DeviceBezelFrame<Content: View>: View {
     }
 }
 
-/// Miniature rendering of the active LastWave UI experience (Apple Music / Kavsoft Glass / Waves / EeveeSpotify).
 struct MiniatureAppPreview: View {
     let metrics: LayoutMetrics
     let accent: Color

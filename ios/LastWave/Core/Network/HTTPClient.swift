@@ -12,7 +12,6 @@ public struct HTTPResponse: Sendable {
 public actor HTTPClient {
     public static let shared = HTTPClient()
 
-    /// Bounded googlevideo range size (<= 512 KB) to prevent mid-stream HTTP 403 disconnects.
     public static let youtubeRangeChunkBytes = 512 * 1024
 
     private let session: URLSession
@@ -103,7 +102,6 @@ public actor HTTPClient {
         }
     }
 
-    /// Downloads a remote media file in bounded byte ranges (<= 512 KB) to satisfy YouTube CDN rules.
     public func downloadChunked(
         url: URL,
         to destinationURL: URL,

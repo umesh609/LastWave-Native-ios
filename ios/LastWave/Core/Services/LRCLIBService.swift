@@ -1,7 +1,5 @@
 import Foundation
 
-/// LRCLIB synced lyrics client with ms-accurate `.lrc` & enhanced word-synced parser,
-/// pure-Foundation transliteration/romanization (`CFStringTransform`), and optional translation hook.
 public actor LRCLIBService: LyricsServiceProtocol {
     public static let shared = LRCLIBService()
 
@@ -20,7 +18,6 @@ public actor LRCLIBService: LyricsServiceProtocol {
             return await applyLanguageOptions(cached, to: preferredLanguage)
         }
 
-        // Waterfall: SwiftData cache -> Lyric Addons -> BetterLyrics (word-sync) -> LRCLIB (synced) -> Kugou (KRC) -> NetEase (YRC/LRC) -> Genius (plain)
         if let addon = await ExtraLyricsProviders.shared.fetchFromAddons(track: track, lrcParser: { @Sendable lrc, key, provider in
             self.parseLRC(lrc, trackKey: key, providerName: provider)
         }) {
@@ -35,14 +32,12 @@ public actor LRCLIBService: LyricsServiceProtocol {
             return enriched
         }
 
-        // Exact match first (/api/get)
         if let exact = await fetchExact(track: track), exact.syncType != .plain {
             let enriched = await applyLanguageOptions(exact, to: preferredLanguage)
             if let cacheStore { try? await cacheStore.cacheLyrics(enriched) }
             return enriched
         }
 
-        // Fallback search (/api/search)
         var plainFallback: LyricsResult?
         if let searched = await fetchSearch(track: track) {
             if searched.syncType != .plain {
@@ -140,7 +135,6 @@ public actor LRCLIBService: LyricsServiceProtocol {
         }
 
         parsed.sort { $0.startMs < $1.startMs }
-        // Populate endMs from subsequent line starts for smooth highlight transitions.
         for idx in parsed.indices {
             let nextStart = idx + 1 < parsed.count ? parsed[idx + 1].startMs : nil
             let item = parsed[idx]
@@ -198,7 +192,6 @@ public actor LRCLIBService: LyricsServiceProtocol {
 
     public func translate(_ lines: [LyricLine], to languageCode: String) async -> [LyricLine] {
         guard !lines.isEmpty, !languageCode.isEmpty else { return lines }
-        // Uses public Google GTX endpoint when user requests translation; falls back cleanly to originals.
         let separator = "\n[#0001#]\n"
         let joined = lines.map(\.text).joined(separator: separator)
         guard var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single") else { return lines }
@@ -233,7 +226,6 @@ public actor LRCLIBService: LyricsServiceProtocol {
         }
     }
 
-    // MARK: - Private Network Calls
 
     private func fetchExact(track: PlayableTrack) async -> LyricsResult? {
         guard var comps = URLComponents(string: "\(Self.baseURL)/get") else { return nil }
@@ -268,7 +260,6 @@ public actor LRCLIBService: LyricsServiceProtocol {
               let list = try? JSONSerialization.jsonObject(with: resp.data) as? [[String: Any]] else {
             return nil
         }
-        // Prefer synced lyrics over plain text.
         if let synced = list.first(where: { ($0["syncedLyrics"] as? String)?.isEmpty == false }),
            let parsed = decodeLRCLIBItem(synced, trackKey: track.id) {
             return parsed

@@ -1,10 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Artwork Memory Cache
 
-/// Main-actor image cache backed by `NSCache` (no external dependencies).
-/// Networking uses nonisolated `URLSession` APIs; decoding happens on the main actor.
 @MainActor
 final class ArtworkImageCache {
     static let shared = ArtworkImageCache()
@@ -48,7 +45,6 @@ final class ArtworkImageCache {
         }
     }
 
-    /// Drops in-memory artwork plus the disk/memory URL cache used for cover art.
     func clear() {
         cache.removeAllObjects()
         session.configuration.urlCache?.removeAllCachedResponses()
@@ -56,9 +52,7 @@ final class ArtworkImageCache {
     }
 }
 
-// MARK: - ArtworkImage
 
-/// Cached, rounded, aspect-fill artwork view with a placeholder.
 struct ArtworkImage: View {
     let url: String?
     var cornerRadius: CGFloat = 14
@@ -120,10 +114,8 @@ struct ArtworkImage: View {
     }
 }
 
-// MARK: - Artwork Color Extraction
 
 enum ArtworkColorExtractor {
-    /// Extracts a vivid 9-color mesh palette from artwork, falling back to the theme mesh.
     @MainActor
     static func meshColors(from image: UIImage, fallback: [Color]) -> [Color] {
         guard let cgImage = image.cgImage else { return fallback }
@@ -213,9 +205,7 @@ enum ArtworkColorExtractor {
     }
 }
 
-// MARK: - Mesh Gradient Backdrop
 
-/// A 3x3 `MeshGradient` layer.
 struct MeshBackdropLayer: View {
     var colors: [Color]
     var showsBleed: Bool = true
@@ -234,7 +224,6 @@ struct MeshBackdropLayer: View {
     }
 }
 
-/// Crossfades album-art-derived `MeshGradient` palettes whenever the playing track changes.
 struct CrossfadingMeshBackdrop: View {
     var colors: [Color]
     var transitionKey: String
@@ -281,11 +270,6 @@ struct CrossfadingMeshBackdrop: View {
     }
 }
 
-/// Full-screen app layer background: neutral iOS Settings-style grouped gradient
-/// (light gray → white in Light, dark gray → black in Dark, pure black in AMOLED).
-///
-/// Artwork-tinted blur and mesh gradients are reserved for the Now Playing stage
-/// (`NowPlayingBackdrop`) and never tint the app-level layers.
 struct AppBackdrop: View {
     var accentColors: [Color]? = nil
     var transitionKey: String = "app"
@@ -308,11 +292,7 @@ struct AppBackdrop: View {
     }
 }
 
-// MARK: - Apple Music-Style Now Playing Backdrop
 
-/// Full-bleed Now Playing stage backdrop: heavily blurred album artwork layered with the
-/// artwork-derived 3x3 `MeshGradient` and dark scrims for white-on-dark legibility.
-/// Crossfades whenever the playing track (and therefore the artwork + mesh palette) changes.
 struct NowPlayingBackdrop: View {
     var artworkUrl: String?
     var meshColors: [Color]

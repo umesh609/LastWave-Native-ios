@@ -1,6 +1,5 @@
 import SwiftUI
 
-// MARK: - Waves Home (LastWave-iOS HomeView)
 
 struct WavesHomeView: View {
     var onOpenStats: () -> Void
@@ -98,7 +97,6 @@ struct WavesHomeView: View {
         }
     }
 
-    // MARK: Greeting
 
     private var greetingHeader: some View {
         TimelineView(.everyMinute) { ctx in
@@ -144,7 +142,6 @@ struct WavesHomeView: View {
         }
     }
 
-    // MARK: Infinite Radio Poster Card
 
     private func infiniteRadioCard(seeds: [PlayableTrack]) -> some View {
         let palette = WavesArtworkColors(meshColors: appModel.artworkMeshColors).poster
@@ -208,7 +205,6 @@ struct WavesHomeView: View {
         .padding(.vertical, 6)
     }
 
-    // MARK: Quick Access Horizontal Tiles
 
     private var quickAccessSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -273,7 +269,6 @@ struct WavesHomeView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: Connected Songs & Cards Shelves
 
     private func connectedSongsShelf(_ section: BrowseSection) -> some View {
         let items = Array(section.items.prefix(8))

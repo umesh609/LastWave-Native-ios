@@ -2,12 +2,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-// MARK: - Muted Looping Canvas Video
 
-/// SwiftUI wrapper that renders a Spotify/Apple Music Canvas video as a muted,
-/// seamlessly looping backdrop using `AVQueuePlayer` + `AVPlayerLooper`.
-/// Automatically pauses when backgrounded or disabled, swaps to `fallbackURL` on failure,
-/// and notifies `onReady` once the first frame is ready for display.
 struct CanvasVideoView: View {
     let url: URL
     var isEnabled: Bool = true
@@ -158,7 +153,6 @@ struct LoopingPlayerView: UIViewRepresentable {
     }
 }
 
-/// UIView backed directly by `AVPlayerLayer` (more efficient than a sublayer).
 final class PlayerContainerView: UIView {
     override static var layerClass: AnyClass { AVPlayerLayer.self }
 

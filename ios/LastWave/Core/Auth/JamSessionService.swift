@@ -1,6 +1,5 @@
 import Foundation
 
-/// Listen Together WebSocket rooms (`wss://jam.clashgram.org/ws`).
 public actor JamSessionService: JamSessionProtocol {
     public static let shared = JamSessionService()
     public static let defaultWSURL = "wss://jam.clashgram.org/ws"

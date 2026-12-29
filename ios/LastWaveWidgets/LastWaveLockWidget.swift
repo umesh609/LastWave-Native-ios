@@ -37,11 +37,9 @@ private struct LockWidgetView: View {
         .widgetURL(URL(string: "lastwave://nowplaying"))
     }
 
-    // MARK: Rectangular Lock Widget (with Canvas frame / artwork preview)
 
     private var rectangularView: some View {
         HStack(spacing: 8) {
-            // Lock Screen Canvas keyframe / artwork thumb
             if let data = entry.keyframeData ?? entry.artworkData, let uiImage = UIImage(data: data) {
                 Image(uiImage: uiImage)
                     .resizable()
@@ -83,7 +81,6 @@ private struct LockWidgetView: View {
         }
     }
 
-    // MARK: Circular Lock Widget
 
     private var circularView: some View {
         ZStack {
@@ -108,7 +105,6 @@ private struct LockWidgetView: View {
         }
     }
 
-    // MARK: Inline Lock Widget
 
     private var inlineView: some View {
         Label(

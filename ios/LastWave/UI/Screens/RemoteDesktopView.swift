@@ -1,10 +1,7 @@
 import Foundation
 import SwiftUI
 
-// MARK: - Remote Desktop Screen
 
-/// Controls LastWave Desktop on the local network through its certificate-pinned LAN companion
-/// (`CompanionClient`): pairing, now playing, queue, track search and two-way library sync.
 struct RemoteDesktopView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
@@ -126,7 +123,6 @@ struct RemoteDesktopView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: remote.snapshot?.current?.title)
     }
 
-    // MARK: Top Bar & Header
 
     private var topBar: some View {
         HStack(spacing: 12) {
@@ -161,7 +157,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Loading
 
     private var loadingCard: some View {
         SurfaceCard(cornerRadius: 26, padding: 18) {
@@ -176,7 +171,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Pairing
 
     private var pairingCard: some View {
         SurfaceCard(cornerRadius: 28, padding: 18, animated: true) {
@@ -295,7 +289,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Paired Device
 
     private var deviceCard: some View {
         SurfaceCard(cornerRadius: 26, padding: 16) {
@@ -366,7 +359,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Scanner Cover
 
     private var scannerCover: some View {
         ZStack(alignment: .topTrailing) {
@@ -427,7 +419,6 @@ struct RemoteDesktopView: View {
         remote.actionError = message
     }
 
-    // MARK: Now Playing
 
     private func nowPlayingCard(_ snapshot: CompanionSnapshot) -> some View {
         let current = snapshot.current
@@ -609,7 +600,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Playback Sync
 
     private var playbackSyncCard: some View {
         let sync = syncCoordinator
@@ -746,7 +736,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Queue
 
     @ViewBuilder
     private func queueSection(_ snapshot: CompanionSnapshot) -> some View {
@@ -829,7 +818,6 @@ struct RemoteDesktopView: View {
         .accessibilityHint(isCurrent ? "Currently playing on the desktop" : "Plays this track on the desktop")
     }
 
-    // MARK: Search
 
     private var searchCard: some View {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -969,7 +957,6 @@ struct RemoteDesktopView: View {
         .cardSurface(cornerRadius: 20, intensity: 0.7, elevation: 0.5)
     }
 
-    // MARK: Library Sync
 
     private var librarySyncCard: some View {
         let canSync = remote.isOnline && !remote.isSyncingLibrary && !remote.isPairing
@@ -1041,7 +1028,6 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: Actions & Helpers
 
     private func runSearch(_ explicitQuery: String? = nil) {
         let raw = explicitQuery ?? searchQuery
@@ -1085,8 +1071,6 @@ struct RemoteDesktopView: View {
         suggestions = loaded
     }
 
-    /// Caps the query at 80 UTF-8 bytes (the desktop rejects anything over 320 bytes, the Android
-    /// client caps the UI at 80 characters; byte-capping keeps both happy without splitting graphemes).
     private static func cappedQuery(_ raw: String) -> String {
         var result = ""
         var bytes = 0

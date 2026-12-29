@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Dock Geometry Preference
 
 private struct TabFramePreferenceKey: PreferenceKey {
     static let defaultValue: [AppTab: CGRect] = [:]
@@ -21,7 +20,6 @@ private func dockSymbol(for tab: AppTab, isSelected: Bool) -> String {
     }
 }
 
-// MARK: - Root Tab View
 
 struct RootTabView: View {
     @Namespace private var playerNS
@@ -58,13 +56,11 @@ struct RootTabView: View {
         return false
     }
 
-    /// Bottom safe clearance for scrollable content above the floating dock + playback bar.
     private var bottomClearance: CGFloat {
         let mini: CGFloat = currentTrack != nil ? layout.metrics.miniPlayerHeight + 10 : 0
         return mini + 64 + 24
     }
 
-    /// Shadow strength shared by both floating bars; reacts to playback activity.
     private var barElevation: Double {
         if playbackState.isBuffering { return 1.20 }
         return playbackState.isPlaying ? 1.15 : 0.90
@@ -99,7 +95,6 @@ struct RootTabView: View {
                 appleMusicShell
             }
 
-            // Toast Overlay
             if let toastMessage = appModel.toast {
                 VStack {
                     ToastOverlay(message: toastMessage) {
@@ -112,7 +107,6 @@ struct RootTabView: View {
                 .zIndex(200)
             }
 
-            // First-Launch Onboarding Overlay Gate
             if !devicePrefs.profile.hasCompletedOnboarding {
                 OnboardingView(embedded: false, onFinish: {
                     withAnimation(reduceMotion ? nil : ExpressiveMotion.gentle) {
@@ -158,7 +152,6 @@ struct RootTabView: View {
         }
     }
 
-    // MARK: Apple Music Shell (Native iOS 26.1+ Liquid Glass TabView & Fallback Floating Dock)
 
     private var appleMusicShell: some View {
         ZStack(alignment: .bottom) {
@@ -168,7 +161,6 @@ struct RootTabView: View {
                 appleMusicFloatingShell
             }
 
-            // Full-Screen Now Playing Overlay
             if appModel.isNowPlayingPresented {
                 NowPlayingView(namespace: playerNS)
                     .zIndex(100)
@@ -235,7 +227,6 @@ struct RootTabView: View {
             }
             .transition(reduceMotion ? .opacity : .opacity.animation(.easeInOut(duration: 0.2)))
 
-            // Floating Liquid Glass playback bar + navigation dock
             if !appModel.isNowPlayingPresented {
                 RealGlassContainer(spacing: 24) {
                     VStack(spacing: 8) {
@@ -262,7 +253,6 @@ struct RootTabView: View {
         .environment(\.lastWaveBottomClearance, bottomClearance)
     }
 
-    // MARK: Mini-Player Pill
 
     @ViewBuilder
     private var miniPlayerPill: some View {
@@ -273,8 +263,6 @@ struct RootTabView: View {
             let progress = progressFraction
 
             HStack(spacing: 12) {
-                // Miniature Artwork (live Canvas loop while collapsed; only one Canvas player runs
-                // at a time because this pill is removed while Now Playing is presented).
                 let canvasActive = !appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
                 Group {
                     if canvasActive, let canvas = appModel.playback.canvasState.current {
@@ -299,7 +287,6 @@ struct RootTabView: View {
                 .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: canvasActive)
                 .matchedGeometryEffect(id: "playerArtwork", in: playerNS)
 
-                // Track Title & Artist
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))
@@ -330,7 +317,6 @@ struct RootTabView: View {
 
                 Spacer(minLength: 4)
 
-                // Play / Pause
                 Button {
                     playTogglePulse += 1
                     Task { await appModel.playback.togglePlayPause() }
@@ -356,7 +342,6 @@ struct RootTabView: View {
                 .accessibilityLabel(isPlaying ? "Pause" : "Play")
                 .accessibilityHint("Toggle playback")
 
-                // Next Track
                 Button {
                     skipPulse += 1
                     Task { await appModel.playback.skipNext() }
@@ -486,7 +471,6 @@ struct RootTabView: View {
         return String(format: "%d:%02d", clamped / 60, clamped % 60)
     }
 
-    // MARK: Bottom Floating Pill Dock
 
     private var bottomTabBar: some View {
         let lensFallback = reduceTransparency
@@ -610,7 +594,6 @@ struct RootTabView: View {
     }
 }
 
-// MARK: - iOS 26.1+ Apple Music TabView Bottom Accessory Mini-Player
 
 @available(iOS 26.1, *)
 private struct AppleMusicAccessoryMiniPlayer: View {

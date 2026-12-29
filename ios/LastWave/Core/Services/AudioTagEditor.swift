@@ -1,6 +1,5 @@
 import Foundation
 
-/// Pure-Swift binary parser and atomic writer for ID3v2.3/v2.4 (MP3/AIFF) and FLAC metadata blocks.
 public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
     public init() {}
 
@@ -30,7 +29,6 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
         try updated.write(to: fileURL, options: .atomic)
     }
 
-    // MARK: - ID3v2.3 / ID3v2.4
 
     private func readID3v2Tags(from data: Data) throws -> LocalAudioTag {
         let majorVersion = data[3]
@@ -98,7 +96,7 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
         var frames = Data()
         func appendTextFrame(_ id: String, _ value: String?) {
             guard let value, !value.isEmpty else { return }
-            var body = Data([0x03]) // UTF-8
+            var body = Data([0x03])
             body.append(Data(value.utf8))
             frames.append(id3Frame(id: id, payload: body))
         }
@@ -111,19 +109,19 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
         if let year = tags.year { appendTextFrame("TDRC", "\(year)") }
         if let track = tags.trackNumber { appendTextFrame("TRCK", "\(track)") }
         if let lyrics = tags.lyrics, !lyrics.isEmpty {
-            var body = Data([0x03]) // UTF-8
+            var body = Data([0x03])
             body.append(Data("eng".utf8))
-            body.append(0x00) // empty description terminator
+            body.append(0x00)
             body.append(Data(lyrics.utf8))
             frames.append(id3Frame(id: "USLT", payload: body))
         }
         if let cover = tags.coverArtData, !cover.isEmpty {
             let mime = tags.coverArtMimeType ?? "image/jpeg"
-            var body = Data([0x03]) // UTF-8
+            var body = Data([0x03])
             body.append(Data(mime.utf8))
             body.append(0x00)
-            body.append(0x03) // front cover
-            body.append(0x00) // empty description
+            body.append(0x03)
+            body.append(0x00)
             body.append(cover)
             frames.append(id3Frame(id: "APIC", payload: body))
         }
@@ -190,7 +188,7 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
         let encoding = raw[0]
         guard let mimeEnd = raw[1...].firstIndex(of: 0) else { return nil }
         let mime = String(data: raw[1..<mimeEnd], encoding: .ascii) ?? "image/jpeg"
-        let descStart = mimeEnd + 2 // skip null + picture type
+        let descStart = mimeEnd + 2
         guard descStart < raw.count else { return nil }
         var imageStart = descStart
         if encoding == 0x01 || encoding == 0x02 {
@@ -209,10 +207,9 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
         return (mime, raw.subdata(in: imageStart..<raw.count))
     }
 
-    // MARK: - FLAC Metadata Blocks
 
     private func readFLACTags(from data: Data) throws -> LocalAudioTag {
-        var cursor = 4 // skip "fLaC"
+        var cursor = 4
         var tag = LocalAudioTag()
         var isLast = false
 
@@ -227,7 +224,7 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
             cursor += blockLength
 
             switch blockType {
-            case 0: // STREAMINFO
+            case 0:
                 if blockData.count >= 18 {
                     let b10 = UInt32(blockData[10])
                     let b11 = UInt32(blockData[11])
@@ -238,9 +235,9 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
                     tag.sampleRateHz = Double(sampleRate)
                     tag.bitDepth = Int(bpsMinusOne) + 1
                 }
-            case 4: // VORBIS_COMMENT
+            case 4:
                 parseVorbisComments(blockData, into: &tag)
-            case 6: // PICTURE
+            case 6:
                 if let (mime, imageData) = parseFLACPicture(blockData) {
                     tag.coverArtMimeType = mime
                     tag.coverArtData = imageData
@@ -348,7 +345,7 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
     }
 
     private func parseFLACPicture(_ block: Data) -> (String, Data)? {
-        var offset = 4 // skip picture type
+        var offset = 4
         guard offset + 4 <= block.count else { return nil }
         let mimeLen = Int(readBigEndianUInt32(block, offset: offset))
         offset += 4
@@ -356,7 +353,7 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
         let mime = String(data: block.subdata(in: offset..<(offset + mimeLen)), encoding: .ascii) ?? "image/jpeg"
         offset += mimeLen
         let descLen = Int(readBigEndianUInt32(block, offset: offset))
-        offset += 4 + descLen + 16 // width, height, depth, colors
+        offset += 4 + descLen + 16
         guard offset + 4 <= block.count else { return nil }
         let dataLen = Int(readBigEndianUInt32(block, offset: offset))
         offset += 4
@@ -367,20 +364,19 @@ public struct AudioTagEditor: AudioTagEditorProtocol, Sendable {
     private func buildFLACPictureBlock(data: Data, mimeType: String) -> Data {
         var block = Data()
         let mimeBytes = Data(mimeType.utf8)
-        block.append(encodeBigEndianUInt32(3)) // front cover
+        block.append(encodeBigEndianUInt32(3))
         block.append(encodeBigEndianUInt32(UInt32(mimeBytes.count)))
         block.append(mimeBytes)
-        block.append(encodeBigEndianUInt32(0)) // description len
-        block.append(encodeBigEndianUInt32(0)) // width
-        block.append(encodeBigEndianUInt32(0)) // height
-        block.append(encodeBigEndianUInt32(24)) // color depth
-        block.append(encodeBigEndianUInt32(0)) // indexed colors
+        block.append(encodeBigEndianUInt32(0))
+        block.append(encodeBigEndianUInt32(0))
+        block.append(encodeBigEndianUInt32(0))
+        block.append(encodeBigEndianUInt32(24))
+        block.append(encodeBigEndianUInt32(0))
         block.append(encodeBigEndianUInt32(UInt32(data.count)))
         block.append(data)
         return block
     }
 
-    // MARK: - Integer Helpers
 
     private func nonEmpty(_ value: String) -> String? { value.isEmpty ? nil : value }
 

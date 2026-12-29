@@ -2,15 +2,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-// MARK: - Playback Sync Preferences
 
-/// How the iPhone should relate to LastWave Desktop's playback when the LAN companion is paired.
 enum DesktopPlaybackSyncMode: String, Codable, CaseIterable, Sendable, Identifiable {
-    /// Ask before syncing whenever the two devices have music loaded.
     case ask
-    /// Automatically follow the desktop's track, play state and position.
     case followDesktop
-    /// Never prompt or sync; the iPhone plays on its own.
     case independent
 
     var id: String { rawValue }
@@ -42,7 +37,6 @@ enum DesktopPlaybackSyncMode: String, Codable, CaseIterable, Sendable, Identifia
     var isFollowing: Bool { self == .followDesktop }
 }
 
-/// Which device's speaker/output should play when both devices share the same song.
 enum DesktopPlaybackOutput: String, Codable, Sendable, CaseIterable, Identifiable {
     case phone
     case desktop
@@ -75,9 +69,7 @@ enum DesktopPlaybackOutput: String, Codable, Sendable, CaseIterable, Identifiabl
     }
 }
 
-// MARK: - Comparable Track Summary
 
-/// Device-agnostic snapshot of a track used to decide whether the phone and desktop share the same song.
 struct DesktopSyncTrack: Equatable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -167,7 +159,6 @@ struct DesktopSyncTrack: Equatable, Identifiable, Sendable {
         return cleaned.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Loose title + artist comparison tolerant of "(Official Video)", "feat.", remaster tags, etc.
     func matches(_ other: DesktopSyncTrack) -> Bool {
         let titleA = normalizedTitle
         let titleB = other.normalizedTitle
@@ -182,14 +173,10 @@ struct DesktopSyncTrack: Equatable, Identifiable, Sendable {
     }
 }
 
-// MARK: - Prompts
 
 enum DesktopSyncPromptKind: Equatable, Sendable {
-    /// Both devices have the same song: ask which output(s) should play it.
     case chooseOutput(track: DesktopSyncTrack, desktopIsPlaying: Bool, phoneIsPlaying: Bool)
-    /// The devices have different songs (or only the desktop has one): ask whether to sync or stay independent.
     case differentTracks(phone: DesktopSyncTrack?, desktop: DesktopSyncTrack, desktopIsPlaying: Bool, phoneIsPlaying: Bool)
-    /// The iPhone is playing and LastWave Desktop is idle: offer Apple Continuity-style handoff.
     case desktopIdle(phone: DesktopSyncTrack, phoneIsPlaying: Bool)
 }
 
@@ -198,15 +185,7 @@ struct DesktopSyncPrompt: Identifiable, Equatable, Sendable {
     let kind: DesktopSyncPromptKind
 }
 
-// MARK: - Coordinator
 
-/// Decides when to ask the listener about playing music in sync with LastWave Desktop and
-/// applies their choice to both devices.
-///
-/// - Same song on both devices → asks which output should play (iPhone / Desktop / both).
-/// - Different songs (or desktop-only playback) → asks whether the iPhone should sync with
-///   the desktop or remain independent.
-/// - `mode == .followDesktop` keeps the iPhone mirrored to the desktop automatically.
 @MainActor
 @Observable
 final class DesktopPlaybackSyncCoordinator {
@@ -236,9 +215,7 @@ final class DesktopPlaybackSyncCoordinator {
     }
 
     private(set) var preferredOutput: DesktopPlaybackOutput
-    /// True while the phone is deliberately mirroring the desktop after the user chose to sync.
     private(set) var followDesktopActive = false
-    /// True while a handoff (either direction) is resolving or loading.
     private(set) var isTransferring = false
     var prompt: DesktopSyncPrompt?
     private(set) var statusText = "Pair a desktop to sync playback"
@@ -252,14 +229,11 @@ final class DesktopPlaybackSyncCoordinator {
     @ObservationIgnored private var evaluationTask: Task<Void, Never>?
     @ObservationIgnored private var isApplyingChoice = false
     @ObservationIgnored private var lastFollowActionAt = Date.distantPast
-    /// Desktop track match key → resolved YouTube video ID so a re-handoff skips the search.
     @ObservationIgnored private var resolvedVideoIds: [String: String] = [:]
-    /// Tracks how long the iPhone has been ahead of the desktop inside the shared queue.
     @ObservationIgnored private var aheadSince: Date?
     @ObservationIgnored private var lastAheadSelectAt = Date.distantPast
     @ObservationIgnored private var lastAheadSelectKey = ""
 
-    /// Whether the background monitor should keep polling even when Remote Desktop isn't visible.
     var needsDesktopPolling: Bool { mode != .independent }
 
     private init() {
@@ -267,7 +241,6 @@ final class DesktopPlaybackSyncCoordinator {
         self.preferredOutput = defaults.string(forKey: Keys.output).flatMap(DesktopPlaybackOutput.init(rawValue:)) ?? .both
     }
 
-    // MARK: Lifecycle
 
     func bind(appModel: LastWaveAppModel) {
         self.appModel = appModel
@@ -293,7 +266,6 @@ final class DesktopPlaybackSyncCoordinator {
         defaults.set(output.rawValue, forKey: Keys.output)
     }
 
-    // MARK: Evaluation
 
     func evaluate(force: Bool = false) {
         guard let appModel, !isApplyingChoice, !isTransferring else { return }
@@ -318,7 +290,6 @@ final class DesktopPlaybackSyncCoordinator {
         let desktopSignature = Self.desktopSignature(for: snapshot)
         if desktopSignature != lastDesktopSignature {
             lastDesktopSignature = desktopSignature
-            // A different desktop song/session deserves a fresh question, even if the prior one was dismissed.
             dismissedPromptKeys.removeAll()
             aheadSince = nil
         }
@@ -359,8 +330,6 @@ final class DesktopPlaybackSyncCoordinator {
                 return
             }
             if prompt != nil { return }
-            // The iPhone moved on to the next track of the shared desktop queue before the
-            // desktop's polled snapshot caught up: keep following instead of treating it as takeover.
             if followDesktopActive, pendingFollowKey == nil, phoneState.isPlaying,
                let phoneTrack, let desktopTrack, !phoneTrack.matches(desktopTrack),
                continuePhoneAhead(phoneTrack: phoneTrack, snapshot: snapshot) {
@@ -375,7 +344,6 @@ final class DesktopPlaybackSyncCoordinator {
                     if let phoneTrack { dismissedPromptKeys.insert("handoff|\(phoneTrack.id)") }
                     statusText = "Synced · desktop is idle"
                 } else if phoneState.isPlaying, let phoneTrack {
-                    // Apple Continuity-style offer: iPhone is playing and the desktop is idle.
                     let key = "handoff|\(phoneTrack.id)"
                     if !force, dismissedPromptKeys.contains(key) {
                         statusText = "Playing on this iPhone"
@@ -392,8 +360,6 @@ final class DesktopPlaybackSyncCoordinator {
                 }
                 return
             }
-            // The listener picked something else on this iPhone: end the follow session and
-            // don't immediately nag with a prompt for the track they just chose.
             if followDesktopActive,
                pendingFollowKey == nil,
                phoneState.isPlaying,
@@ -456,8 +422,6 @@ final class DesktopPlaybackSyncCoordinator {
         return [snapshot.session, String(snapshot.currentIndex), key].joined(separator: "|")
     }
 
-    /// Manual "Compare & Sync" from the Remote Desktop screen: always asks, even for songs
-    /// whose earlier prompt was dismissed.
     func promptNow() {
         guard appModel != nil, RemoteDesktopManager.shared.isOnline else { return }
         dismissedPromptKeys.removeAll()
@@ -466,7 +430,6 @@ final class DesktopPlaybackSyncCoordinator {
         evaluate(force: true)
     }
 
-    // MARK: Following the Desktop
 
     private func follow(
         appModel: LastWaveAppModel,
@@ -481,15 +444,11 @@ final class DesktopPlaybackSyncCoordinator {
         let sameTrack = phoneTrack?.matches(desktopTrack) == true
 
         guard sameTrack else {
-            // The phone advanced to the next track of the shared desktop queue: wait for the
-            // desktop snapshot (and nudge it to select that item) instead of reloading the old song.
             if pendingFollowKey == nil, phoneState.isPlaying, let phoneTrack,
                continuePhoneAhead(phoneTrack: phoneTrack, snapshot: snapshot) {
                 statusText = "Continuing through the desktop queue"
                 return
             }
-            // The phone is playing something else that isn't our pending desktop load: the user took
-            // over on the iPhone, so stop following instead of fighting their choice.
             if !force, followDesktopActive, pendingFollowKey != key, phoneState.isPlaying {
                 followDesktopActive = false
                 statusText = "Independent"
@@ -516,8 +475,6 @@ final class DesktopPlaybackSyncCoordinator {
                 )
                 self.pendingFollowKey = nil
                 if let error {
-                    // The desktop song couldn't be resolved or played on this iPhone: stop
-                    // retrying every poll tick and tell the listener why.
                     self.followDesktopActive = false
                     self.dismissedPromptKeys.insert("different|\(phoneTrack?.id ?? "none")|\(desktopTrack.matchKey)")
                     self.statusText = "Couldn't continue on this iPhone: \(error)"
@@ -558,9 +515,6 @@ final class DesktopPlaybackSyncCoordinator {
         return true
     }
 
-    /// True while the iPhone's current track sits ahead of the desktop's current index in the
-    /// desktop queue (the iPhone auto-advanced first). If the desktop stays behind for more than a
-    /// moment, selects that queue item on the desktop so both devices stay on the same song.
     private func continuePhoneAhead(phoneTrack: DesktopSyncTrack, snapshot: CompanionSnapshot) -> Bool {
         let queue = snapshot.queue ?? []
         let currentIndex = snapshot.currentIndex
@@ -584,15 +538,12 @@ final class DesktopPlaybackSyncCoordinator {
         return true
     }
 
-    // MARK: Continuity Transfer (Desktop → iPhone)
 
     private struct PhoneHandoffPlan {
         let tracks: [PlayableTrack]
         let index: Int
     }
 
-    /// Loads the desktop's current song plus its surrounding queue on this iPhone at the exact
-    /// position and play/pause state. Returns an error message, or nil on success.
     private func transferToPhone(
         appModel: LastWaveAppModel,
         snapshot: CompanionSnapshot,
@@ -602,7 +553,6 @@ final class DesktopPlaybackSyncCoordinator {
         let phoneState = appModel.playback.state
         let alreadyLoaded = phoneTrack?.matches(desktopTrack) == true
         if alreadyLoaded {
-            // Same song is already on the deck: just mirror play/pause and position.
             if snapshot.isPlaying {
                 if !phoneState.isPlaying, !phoneState.isBuffering {
                     await appModel.playback.togglePlayPause()
@@ -618,7 +568,6 @@ final class DesktopPlaybackSyncCoordinator {
             return nil
         }
 
-        // Stop the old iPhone audio while the desktop stream resolves (it keeps playing otherwise).
         if phoneState.isPlaying {
             await appModel.playback.togglePlayPause()
         }
@@ -646,7 +595,6 @@ final class DesktopPlaybackSyncCoordinator {
             return "The desktop song couldn't be loaded"
         }
         if !snapshot.isPlaying {
-            // Mirror the desktop's paused state and keep the exact handoff position.
             if appModel.playback.state.isPlaying {
                 await appModel.playback.togglePlayPause()
             }
@@ -717,8 +665,6 @@ final class DesktopPlaybackSyncCoordinator {
         return PhoneHandoffPlan(tracks: tracks, index: currentIndex)
     }
 
-    /// Resolves the desktop's metadata to a real YouTube video ID on this iPhone so playback
-    /// starts immediately instead of relying on the bare title/artist fallback.
     private func resolvePhoneTrack(
         for desktopTrack: DesktopSyncTrack,
         appModel: LastWaveAppModel,
@@ -753,7 +699,6 @@ final class DesktopPlaybackSyncCoordinator {
                 )
             }
         }
-        // Last resort: PlaybackController searches InnerTube by title/artist when it starts.
         return PlayableTrack(
             title: desktopTrack.title,
             artist: desktopTrack.artist,
@@ -789,8 +734,6 @@ final class DesktopPlaybackSyncCoordinator {
         return matches.first
     }
 
-    /// Keeps the desktop's canonical title/artist (so follow matching stays stable) while borrowing
-    /// the playable identifiers from a library/queue copy.
     private static func mergedDesktopTrack(summary: DesktopSyncTrack, source: PlayableTrack) -> PlayableTrack {
         PlayableTrack(
             title: summary.title.isEmpty ? source.title : summary.title,
@@ -854,7 +797,6 @@ final class DesktopPlaybackSyncCoordinator {
         return min(position, durationMs - 1_000)
     }
 
-    // MARK: Prompt Actions
 
     func dismissPrompt() {
         if let prompt {
@@ -864,8 +806,6 @@ final class DesktopPlaybackSyncCoordinator {
         lastPromptID = nil
     }
 
-    /// Called by the presenting sheet's `onDismiss` so an interactive swipe-down also counts
-    /// as "Not now" for the current song pair instead of re-presenting the sheet immediately.
     func handleSheetDismissed() {
         if let id = lastPromptID ?? prompt?.id {
             dismissedPromptKeys.insert(id)
@@ -876,7 +816,6 @@ final class DesktopPlaybackSyncCoordinator {
         lastPromptID = nil
     }
 
-    /// Chooses which output should play when both devices share the same song.
     func chooseOutput(for track: DesktopSyncTrack, output: DesktopPlaybackOutput) {
         let key = "output|\(track.matchKey)"
         dismissedPromptKeys.insert(key)
@@ -946,7 +885,6 @@ final class DesktopPlaybackSyncCoordinator {
         }
     }
 
-    /// Loads the desktop's current song (and queue) on the iPhone and keeps both transports mirrored.
     func syncWithDesktopFromPrompt() {
         guard let prompt else { return }
         dismissedPromptKeys.insert(prompt.id)
@@ -1004,8 +942,6 @@ final class DesktopPlaybackSyncCoordinator {
         }
     }
 
-    /// Manual "Continue on iPhone" from the Remote Desktop screen: brings the desktop's current
-    /// song and queue over at the exact position, mirroring the desktop's play/pause state.
     func continueOnPhoneNow() {
         guard let appModel else { return }
         let remote = RemoteDesktopManager.shared
@@ -1052,14 +988,12 @@ final class DesktopPlaybackSyncCoordinator {
         }
     }
 
-    /// Handoff from a Continuity prompt: move the iPhone's playback to LastWave Desktop.
     func continueOnDesktopFromPrompt() {
         prompt = nil
         lastPromptID = nil
         continueOnDesktop()
     }
 
-    /// Keeps playback on the iPhone for the `.desktopIdle` Continuity prompt.
     func keepOnPhoneFromPrompt() {
         if let prompt {
             dismissedPromptKeys.insert(prompt.id)
@@ -1069,9 +1003,6 @@ final class DesktopPlaybackSyncCoordinator {
         appModel?.showToast("Keeping playback on this iPhone")
     }
 
-    /// Manual "Continue on Desktop" from the Remote Desktop screen or a prompt: transfers the
-    /// iPhone's current song, position and play/pause state to LastWave Desktop and moves playback
-    /// there (the iPhone pauses once the desktop takes over).
     func continueOnDesktop() {
         guard let appModel else { return }
         let remote = RemoteDesktopManager.shared
@@ -1086,7 +1017,6 @@ final class DesktopPlaybackSyncCoordinator {
         let positionMs = appModel.playback.state.positionMs
         let wasPlaying = appModel.playback.state.isPlaying
         if mode == .followDesktop {
-            // Following the desktop would immediately pull playback back to the iPhone.
             mode = .ask
         }
         followDesktopActive = false
@@ -1134,7 +1064,6 @@ final class DesktopPlaybackSyncCoordinator {
         }
     }
 
-    /// Leaves the iPhone playing exactly as it is; the prompt won't reappear for these songs.
     func keepIndependentFromPrompt() {
         guard let prompt else { return }
         dismissedPromptKeys.insert(prompt.id)
@@ -1145,7 +1074,6 @@ final class DesktopPlaybackSyncCoordinator {
         appModel?.showToast("Keeping this iPhone independent")
     }
 
-    /// Stops the desktop's playback and leaves the iPhone independent for these songs.
     func pauseDesktopFromPrompt() {
         guard let prompt else { return }
         dismissedPromptKeys.insert(prompt.id)
@@ -1158,9 +1086,7 @@ final class DesktopPlaybackSyncCoordinator {
     }
 }
 
-// MARK: - Prompt Sheet
 
-/// Global sheet that asks the listener how to handle playback shared with LastWave Desktop.
 struct DesktopPlaybackSyncSheet: View {
     let prompt: DesktopSyncPrompt
     let coordinator: DesktopPlaybackSyncCoordinator
@@ -1225,9 +1151,7 @@ struct DesktopPlaybackSyncSheet: View {
         }
     }
 
-    // MARK: Same Track
 
-    /// Suggests the output that isn't already playing the shared song, or both when both are active.
     static func recommendedOutput(desktopIsPlaying: Bool, phoneIsPlaying: Bool) -> DesktopPlaybackOutput {
         if phoneIsPlaying && !desktopIsPlaying { return .phone }
         if desktopIsPlaying && !phoneIsPlaying { return .desktop }
@@ -1327,7 +1251,6 @@ struct DesktopPlaybackSyncSheet: View {
         }
     }
 
-    // MARK: Different Tracks
 
     private func differentContent(
         phone: DesktopSyncTrack?,
@@ -1444,7 +1367,6 @@ struct DesktopPlaybackSyncSheet: View {
         }
     }
 
-    // MARK: iPhone → Desktop Handoff
 
     private func desktopIdleContent(phone: DesktopSyncTrack, phoneIsPlaying: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1507,7 +1429,6 @@ struct DesktopPlaybackSyncSheet: View {
         }
     }
 
-    // MARK: Shared Rows
 
     private func trackRow(_ track: DesktopSyncTrack) -> some View {
         HStack(spacing: 12) {

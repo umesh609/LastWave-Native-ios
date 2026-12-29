@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Listen Together (Jam)
 
 struct ListenTogetherView: View {
     @Environment(ThemeController.self) private var theme
@@ -65,7 +64,6 @@ struct ListenTogetherView: View {
         }
     }
 
-    // MARK: Active Room
 
     private func activeRoom(_ code: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -165,7 +163,6 @@ struct ListenTogetherView: View {
         }
     }
 
-    // MARK: Lobby
 
     private var lobby: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -241,7 +238,6 @@ struct ListenTogetherView: View {
         }
     }
 
-    // MARK: Info
 
     private var howItWorks: some View {
         SurfaceCard(cornerRadius: 26, padding: 16) {

@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - LastWave Metrics & Colors (Clash-Projects/LastWave-iOS)
 
 enum WavesMetrics {
     static let margin: CGFloat = 20
@@ -26,8 +25,6 @@ enum WavesMetrics {
     }
 }
 
-/// Neutral surface tokens faithful to `Clash-Projects/LastWave-iOS`:
-/// the only color on screen comes from covers and quiet mood fields, while respecting Light / Dark / AMOLED.
 @MainActor
 struct WavesColors {
     let theme: ThemeController
@@ -73,7 +70,6 @@ struct WavesColors {
     var hairline: Color { theme.hairlineBorder }
 }
 
-// MARK: - Typography Scale
 
 enum WavesTextStyle: Sendable {
     case hero, display, title, section, number, button, label
@@ -97,7 +93,6 @@ extension View {
     }
 }
 
-// MARK: - Surfaces & Real Liquid Glass (from LastWave-iOS DesignSystem)
 
 struct WavesConnectedShape: InsettableShape {
     let isFirst: Bool
@@ -139,7 +134,6 @@ extension View {
         modifier(WavesConnectedRowModifier(index: index, count: count, isCurrent: isCurrent))
     }
 
-    /// Real iOS 26 Liquid Glass for floating surfaces (`Glass.swift`), falling back cleanly before iOS 26.
     @ViewBuilder
     func wavesLiquidGlass(or fallback: Color, variant: GlassStyleVariant = .regular) -> some View {
         realLiquidGlass(in: Capsule(style: .continuous), variant: variant, tint: nil, interactive: true, fallbackColor: fallback)
@@ -177,7 +171,6 @@ private struct WavesConnectedRowModifier: ViewModifier {
     }
 }
 
-// MARK: - Section Title & Quiet Field
 
 struct WavesSectionTitle: View {
     let title: String
@@ -214,7 +207,6 @@ struct WavesQuietField: View {
     }
 }
 
-// MARK: - Button Styles (Waves Design System)
 
 struct WavesPillStyle: ButtonStyle {
     var isProminent = true
@@ -336,7 +328,6 @@ struct WavesSegments<Option: Hashable & Identifiable>: View {
     }
 }
 
-// MARK: - Artwork Luminance Palette (Waves Player & Poster)
 
 enum WavesCoverFrost {
     static let veil: Double = 0.65
@@ -426,7 +417,6 @@ private extension Color.Resolved {
     }
 }
 
-// MARK: - Waves Ripple SeekBar
 
 struct WavesRippleSeekBar: View {
     let positionMs: Int64

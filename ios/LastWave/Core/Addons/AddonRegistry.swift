@@ -1,10 +1,5 @@
 import Foundation
 
-/// Modular Addon Registry supporting:
-/// - Lossless Hi-Res FLAC addons (up to 24-bit / 192 kHz) with Race/Order resolution
-/// - SponsorBlock skip segments (`sponsor.ajay.app/api/skipSegments`)
-/// - Metadata & Cover Art providers (iTunes Search + MusicBrainz + Cover Art Archive)
-/// - External Lyric provider URLs registered by addons
 public actor AddonRegistry: AddonRegistryProtocol {
     public static let shared = AddonRegistry()
 
@@ -73,7 +68,6 @@ public actor AddonRegistry: AddonRegistryProtocol {
         persistAddons()
     }
 
-    /// Merges addons restored from a backup without dropping already-installed addons.
     public func importAddons(_ incoming: [InstalledAddon]) async {
         guard !incoming.isEmpty else { return }
         for addon in incoming {
@@ -113,7 +107,6 @@ public actor AddonRegistry: AddonRegistryProtocol {
         }
     }
 
-    // MARK: - Lossless Hi-Res FLAC Resolution (up to 24-bit/192kHz)
 
     public func resolveLosslessStream(
         for track: PlayableTrack,
@@ -264,7 +257,6 @@ public actor AddonRegistry: AddonRegistryProtocol {
         return nil
     }
 
-    // MARK: - SponsorBlock
 
     public func fetchSponsorBlockSegments(videoId: String) async -> [SponsorBlockSegment] {
         guard !videoId.isEmpty else { return [] }
@@ -296,7 +288,6 @@ public actor AddonRegistry: AddonRegistryProtocol {
         return segments
     }
 
-    // MARK: - Metadata & Cover Art Registry (iTunes + MusicBrainz + Cover Art Archive)
 
     public func fetchMetadataAndCoverArt(title: String, artist: String, album: String?) async -> [AddonMetadataMatch] {
         var matches: [AddonMetadataMatch] = []
@@ -379,13 +370,11 @@ public actor AddonRegistry: AddonRegistryProtocol {
         }
     }
 
-    // MARK: - Lyric Addon Endpoints
 
     public func enabledLyricAddonURLs() -> [URL] {
         addons.filter { $0.isEnabled && $0.kinds.contains(.lyrics) }.sorted { $0.priority < $1.priority }.map(\.baseURL)
     }
 
-    // MARK: - Helpers
 
     private func selectBestTrack(_ tracks: [[String: Any]], target: PlayableTrack) -> [String: Any]? {
         let wantDurSec = target.durationMs.map { Double($0) / 1000.0 }

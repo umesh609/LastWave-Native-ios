@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Studio EQ & DSP Sheet
 
 enum StudioPanel: String, CaseIterable, Identifiable {
     case equalizer
@@ -65,7 +64,6 @@ struct EqualizerView: View {
         }
     }
 
-    // MARK: Top Bar
 
     private var topBar: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -109,7 +107,6 @@ struct EqualizerView: View {
         .scrollIndicators(.hidden)
     }
 
-    // MARK: - EQ Panel
 
     private var eqPanel: some View {
         let engine = appModel.playback.audioEngine
@@ -152,7 +149,6 @@ struct EqualizerView: View {
                 }
             }
 
-            // Interactive EQ curve + bands
             SurfaceCard(cornerRadius: 28, padding: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -322,14 +318,12 @@ struct EqualizerView: View {
         }
     }
 
-    // MARK: - DSP Panel
 
     private var dspPanel: some View {
         let engine = appModel.playback.audioEngine
         let effects = engine.effects
         let state = appModel.playback.state
         return VStack(alignment: .leading, spacing: 16) {
-            // Signal path
             SurfaceCard(cornerRadius: 28, padding: 16, tint: theme.accent, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -373,7 +367,6 @@ struct EqualizerView: View {
                 }
             }
 
-            // Tempo & Pitch
             SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Tempo & Pitch", systemImage: "metronome.fill")
@@ -408,7 +401,6 @@ struct EqualizerView: View {
                 }
             }
 
-            // Transitions & Loudness
             SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("Transitions & Loudness", systemImage: "waveform.path")
@@ -509,7 +501,6 @@ struct EqualizerView: View {
                 }
             }
 
-            // Live telemetry
             SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -531,7 +522,6 @@ struct EqualizerView: View {
                 }
             }
 
-            // Canvas
             SurfaceCard(cornerRadius: 26, padding: 16) {
                 VStack(alignment: .leading, spacing: 10) {
                     ToggleRow(
@@ -622,7 +612,6 @@ struct EqualizerView: View {
         .accessibilityLabel("\(title), \(valueText)")
     }
 
-    // MARK: - Haptics Panel
 
     private var hapticsPanel: some View {
         let haptics = appModel.playback.hapticsEngine
@@ -789,7 +778,6 @@ struct EqualizerView: View {
         }
     }
 
-    // MARK: Local State
 
     @State private var autoEQText = ""
     @State private var autoEQNameInput = ""
@@ -797,14 +785,13 @@ struct EqualizerView: View {
     @State private var autoEQSample: AutoEQProfile?
 }
 
-// MARK: - EQ Preset Library
 
 struct EQPresetLibrary {
     struct Preset: Identifiable {
         let name: String
         let symbol: String
         let preampDb: Float
-        let gains: [Float] // 15 ISO bands: 25, 40, 63, 100, 160, 250, 400, 630, 1k, 1.6k, 2.5k, 4k, 6.3k, 10k, 16k
+        let gains: [Float]
         var id: String { name }
     }
 
@@ -821,7 +808,6 @@ struct EQPresetLibrary {
     ]
 }
 
-// MARK: - EQ Curve Shape
 
 struct EQResponseShape: Shape {
     let bands: [EQBand]
@@ -870,7 +856,6 @@ struct EQCurveView: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(theme.surfaceElevated)
 
-                // Grid lines
                 Path { path in
                     for row in 1...3 {
                         let y = size.height * CGFloat(row) / 4
@@ -910,7 +895,6 @@ struct EQCurveView: View {
     }
 }
 
-// MARK: - Interactive Band Column
 
 struct EQBandColumn: View {
     let band: EQBand
@@ -1013,7 +997,6 @@ struct EQBandColumn: View {
     }
 }
 
-// MARK: - Live Spectrum Bars
 
 struct SpectrumBarsView: View {
     let levels: [Float]

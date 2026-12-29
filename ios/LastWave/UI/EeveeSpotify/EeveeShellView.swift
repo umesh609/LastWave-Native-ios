@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - EeveeSpotify Shell (GlassTabBar.x.swift + GlassNowPlayingBar.x.swift)
 
 struct EeveeShellView: View {
     let namespace: Namespace.ID
@@ -47,7 +46,6 @@ struct EeveeShellView: View {
         }
     }
 
-    // MARK: iOS 26.1+ Real Tinted Liquid Glass Tab Bar & Bottom Accessory
 
     @available(iOS 26.1, *)
     private var systemBarShell: some View {
@@ -84,7 +82,6 @@ struct EeveeShellView: View {
         .tag(tab)
     }
 
-    // MARK: Floating Capsule Now Playing Bar & Tab Dock (< iOS 26.1 or iPad)
 
     private var floatingGlassShell: some View {
         ZStack(alignment: .bottom) {

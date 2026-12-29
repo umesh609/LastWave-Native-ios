@@ -2,9 +2,7 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Backup Document
 
-/// `FileDocument` wrapper used by the Settings backup exporter.
 struct BackupFileDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
 
@@ -23,10 +21,7 @@ struct BackupFileDocument: FileDocument {
     }
 }
 
-// MARK: - Settings View
 
-/// iOS Settings-style grouped preferences: neutral grouped canvas, inset rounded cells,
-/// coloured glyph tiles and a prominent Remote Desktop + playback-sync entry point.
 struct SettingsView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
@@ -178,7 +173,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Grouped Section Chrome
 
     private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -246,11 +240,9 @@ struct SettingsView: View {
         Divider().overlay(theme.hairlineBorder)
     }
 
-    // MARK: Appearance
 
     private var appearanceSection: some View {
         settingsSection("Appearance") {
-            // Interface Style Switcher (Apple Music · Kavsoft Glass · Waves · EeveeSpotify)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Interface Style · \(theme.uiStyle.title)")
                     .font(.caption.weight(.semibold))
@@ -315,7 +307,6 @@ struct SettingsView: View {
 
             rowDivider()
 
-            // Theme Mode Selector
             HStack(spacing: 10) {
                 ForEach(ThemeMode.allCases) { mode in
                     Button {
@@ -347,7 +338,6 @@ struct SettingsView: View {
 
             rowDivider()
 
-            // 19 Palettes Swatch Grid
             VStack(alignment: .leading, spacing: 8) {
                 Text("Color Palette · \(theme.palette.name)")
                     .font(.caption.weight(.semibold))
@@ -397,7 +387,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Display & Onboarding
 
     private var displaySection: some View {
         settingsSection("Display & Device Geometry") {
@@ -445,7 +434,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Remote Desktop & Playback Sync
 
     private var remoteDesktopState: (label: String, tint: Color) {
         let remote = RemoteDesktopManager.shared
@@ -563,7 +551,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Connections
 
     private var connectionsSection: some View {
         settingsSection("Connections") {
@@ -596,7 +583,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Audio Studio
 
     private var audioStudioSection: some View {
         settingsSection("Audio Studio & Addons") {
@@ -684,7 +670,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Storage
 
     private var storageSection: some View {
         settingsSection("Storage") {
@@ -765,7 +750,6 @@ struct SettingsView: View {
         return formatter.string(fromByteCount: bytes)
     }
 
-    // MARK: Backup & Restore
 
     private var backupSection: some View {
         settingsSection("Backup & Restore") {
@@ -802,7 +786,6 @@ struct SettingsView: View {
         showBackupExporter = true
     }
 
-    // MARK: About
 
     private var aboutSection: some View {
         SurfaceCard(cornerRadius: 24, padding: 18) {
