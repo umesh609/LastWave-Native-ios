@@ -1,6 +1,651 @@
 import SwiftUI
 
 
+enum HomeCategoryFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "All"
+    case music = "Music"
+    case podcasts = "Podcasts"
+    case workout = "Workout"
+    case relax = "Relax"
+
+    var id: String { rawValue }
+}
+
+struct QuickAccessTileItem: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let tint: Color
+    let kind: QuickKind
+
+    enum QuickKind: Sendable {
+        case likedSongs
+        case likedYT
+        case discover
+        case downloads
+        case recent
+    }
+}
+
+@MainActor
+enum HomeFeedLogic {
+    static func filteredPicks(_ base: [BrowseSection], filter: HomeCategoryFilter) -> [BrowseSection] {
+        switch filter {
+        case .all, .music:
+            return base
+        case .podcasts:
+            return base.filter {
+                $0.title.localizedCaseInsensitiveContains("podcast")
+                    || $0.title.localizedCaseInsensitiveContains("talk")
+                    || $0.title.localizedCaseInsensitiveContains("episode")
+            }
+        case .workout:
+            let hits = base.filter {
+                $0.title.localizedCaseInsensitiveContains("workout")
+                    || $0.title.localizedCaseInsensitiveContains("energy")
+                    || $0.title.localizedCaseInsensitiveContains("gym")
+                    || $0.title.localizedCaseInsensitiveContains("party")
+                    || $0.title.localizedCaseInsensitiveContains("upbeat")
+            }
+            return hits.isEmpty ? base : hits
+        case .relax:
+            let hits = base.filter {
+                $0.title.localizedCaseInsensitiveContains("relax")
+                    || $0.title.localizedCaseInsensitiveContains("chill")
+                    || $0.title.localizedCaseInsensitiveContains("focus")
+                    || $0.title.localizedCaseInsensitiveContains("sleep")
+                    || $0.title.localizedCaseInsensitiveContains("acoustic")
+            }
+            return hits.isEmpty ? base : hits
+        }
+    }
+
+    static func filteredMoods(_ base: [BrowseSection], filter: HomeCategoryFilter) -> [BrowseSection] {
+        switch filter {
+        case .workout:
+            let hits = base.filter {
+                $0.title.localizedCaseInsensitiveContains("workout")
+                    || $0.title.localizedCaseInsensitiveContains("energy")
+                    || $0.title.localizedCaseInsensitiveContains("party")
+                    || $0.title.localizedCaseInsensitiveContains("dance")
+            }
+            return hits.isEmpty ? base : hits
+        case .relax:
+            let hits = base.filter {
+                $0.title.localizedCaseInsensitiveContains("relax")
+                    || $0.title.localizedCaseInsensitiveContains("chill")
+                    || $0.title.localizedCaseInsensitiveContains("focus")
+                    || $0.title.localizedCaseInsensitiveContains("sleep")
+            }
+            return hits.isEmpty ? base : hits
+        default:
+            return base
+        }
+    }
+
+    static func quickAccessItems(theme: ThemeController, appModel: LastWaveAppModel) -> [QuickAccessTileItem] {
+        var list: [QuickAccessTileItem] = [
+            QuickAccessTileItem(
+                id: "liked-songs",
+                title: "Liked Songs",
+                subtitle: appModel.favorites.isEmpty ? "Your collection" : "Your collection · \(appModel.favorites.count)",
+                symbol: "heart.fill",
+                tint: theme.accent,
+                kind: .likedSongs
+            ),
+            QuickAccessTileItem(
+                id: "liked-yt",
+                title: "Liked on YT",
+                subtitle: appModel.playback.authState.youtubeAccount == nil ? "Sync YouTube" : "Your collection",
+                symbol: "hand.thumbsup.fill",
+                tint: theme.accent.mixed(with: theme.accentSecondary, fraction: 0.45),
+                kind: .likedYT
+            ),
+            QuickAccessTileItem(
+                id: "discover",
+                title: "Discover",
+                subtitle: "Made for you",
+                symbol: "safari.fill",
+                tint: theme.palette.tertiary.mixed(with: theme.accentSecondary, fraction: 0.35),
+                kind: .discover
+            )
+        ]
+        if !appModel.downloads.isEmpty {
+            list.append(
+                QuickAccessTileItem(
+                    id: "downloads",
+                    title: "Downloads",
+                    subtitle: "Offline · \(appModel.downloads.count)",
+                    symbol: "arrow.down.circle.fill",
+                    tint: theme.accentSecondary,
+                    kind: .downloads
+                )
+            )
+        }
+        if !appModel.history.isEmpty {
+            list.append(
+                QuickAccessTileItem(
+                    id: "recent",
+                    title: "Recently Played",
+                    subtitle: "Jump back in",
+                    symbol: "clock.arrow.circlepath",
+                    tint: theme.palette.colors.last ?? theme.accent,
+                    kind: .recent
+                )
+            )
+        }
+        return list
+    }
+
+    static func startInfiniteRadio(appModel: LastWaveAppModel) async {
+        var pool: [PlayableTrack] = []
+        if let current = appModel.playback.state.currentTrack { pool.append(current) }
+        for section in appModel.quickPicks { pool.append(contentsOf: section.items) }
+        if pool.isEmpty {
+            pool.append(contentsOf: appModel.favorites)
+            pool.append(contentsOf: appModel.history)
+        }
+        var seen = Set<String>()
+        var unique: [PlayableTrack] = []
+        for track in pool where seen.insert(track.id).inserted {
+            unique.append(track)
+        }
+        guard !unique.isEmpty else {
+            appModel.selectedTab = .search
+            appModel.showToast("Search for a song to start Infinite Radio")
+            return
+        }
+        await appModel.play(tracks: unique.shuffled(), startIndex: 0, source: "Infinite Radio")
+    }
+
+    static func handleQuickAccess(_ kind: QuickAccessTileItem.QuickKind, appModel: LastWaveAppModel) async {
+        switch kind {
+        case .likedSongs:
+            if appModel.favorites.isEmpty {
+                appModel.selectedTab = .library
+                appModel.showToast("Tap the heart on songs to build Liked Songs")
+            } else {
+                await appModel.playFavorites(startIndex: 0)
+            }
+        case .likedYT:
+            if let playlist = appModel.syncedPlaylists.first(where: { $0.provider == .youtubeMusic && !$0.tracks.isEmpty }) ?? appModel.syncedPlaylists.first(where: { !$0.tracks.isEmpty }) {
+                await appModel.playPlaylist(playlist, startIndex: 0)
+            } else if let pick = appModel.quickPicks.first {
+                await appModel.playSection(pick)
+            } else {
+                appModel.selectedTab = .settings
+                appModel.showToast("Sign in to YouTube Music to sync likes")
+            }
+        case .discover:
+            let pool = (appModel.quickPicks + appModel.moodRadios).flatMap(\.items)
+            if let first = pool.first {
+                let shuffled = pool.shuffled()
+                await appModel.play(track: shuffled.first ?? first, in: shuffled, source: "Discover")
+            } else {
+                appModel.selectedTab = .search
+            }
+        case .downloads:
+            if let first = appModel.downloads.first {
+                await appModel.play(track: first, in: appModel.downloads, source: "Downloads")
+            }
+        case .recent:
+            if let first = appModel.history.first {
+                await appModel.play(track: first, in: appModel.history, source: "Recently Played")
+            }
+        }
+    }
+
+    static var greeting: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<12: return "Good morning"
+        case 12..<17: return "Good afternoon"
+        case 17..<22: return "Good evening"
+        default: return "Good night"
+        }
+    }
+
+    static var formattedDateLine: String {
+        Date().formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased()
+    }
+
+    static func moodSymbol(_ index: Int) -> String {
+        let symbols = ["music.note", "guitars.fill", "headphones", "waveform", "figure.run", "moon.stars.fill"]
+        return symbols[index % symbols.count]
+    }
+}
+
+struct LastWaveHomeHeader: View {
+    var usesGlass: Bool = false
+
+    @Environment(ThemeController.self) private var theme
+    @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                waveformMark
+                Text("LastWave")
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundStyle(theme.primaryText)
+            }
+
+            Spacer(minLength: 8)
+
+            headerButtons
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var headerButtons: some View {
+        if usesGlass {
+            RealGlassContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    searchButton
+                    accountButton
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                searchButton
+                accountButton
+            }
+        }
+    }
+
+    private var searchButton: some View {
+        Button {
+            appModel.selectedTab = .search
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(theme.primaryText)
+                .frame(width: 40, height: 40)
+                .modifier(HomeCircleChromeModifier(usesGlass: usesGlass, tint: nil))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
+        }
+        .pressScaleFeedback(scale: 0.92)
+        .accessibilityLabel("Search")
+    }
+
+    private var accountButton: some View {
+        Button {
+            appModel.selectedTab = .settings
+        } label: {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(theme.accentOnSurface)
+                .frame(width: 40, height: 40)
+                .modifier(HomeCircleChromeModifier(usesGlass: usesGlass, tint: theme.accent))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
+        }
+        .pressScaleFeedback(scale: 0.92)
+        .accessibilityLabel("Account and Settings")
+        .contextMenu {
+            Button {
+                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                    theme.cyclePalette()
+                }
+                appModel.showToast("Theme · \(theme.palette.name)")
+            } label: {
+                Label("Cycle Theme Palette", systemImage: "paintpalette")
+            }
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                    theme.autoAlbumArtColor.toggle()
+                }
+            } label: {
+                Label(theme.autoAlbumArtColor ? "Disable Album Art Color" : "Match Album Art Color", systemImage: "paintpalette.fill")
+            }
+        }
+    }
+
+    private var waveformMark: some View {
+        let heights: [CGFloat] = [10, 18, 13, 21]
+        return HStack(spacing: 2.5) {
+            ForEach(Array(heights.enumerated()), id: \.offset) { _, h in
+                Capsule(style: .continuous)
+                    .fill(theme.primaryText)
+                    .frame(width: 3.5, height: h)
+            }
+        }
+        .frame(height: 22)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct HomeCircleChromeModifier: ViewModifier {
+    let usesGlass: Bool
+    let tint: Color?
+    @Environment(ThemeController.self) private var theme
+
+    func body(content: Content) -> some View {
+        if usesGlass {
+            content.realLiquidGlass(in: Circle(), tint: tint, tintOpacity: tint == nil ? 0.0 : 0.16, interactive: true, fallbackColor: theme.surface)
+        } else {
+            content
+                .background(Circle().fill(theme.subtleFill))
+                .overlay(Circle().strokeBorder(theme.hairlineBorder, lineWidth: 0.5))
+        }
+    }
+}
+
+struct HomeFilterPillsRow: View {
+    @Binding var selection: HomeCategoryFilter
+    @Environment(ThemeController.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(HomeCategoryFilter.allCases) { item in
+                    let isSelected = selection == item
+                    Button {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                            selection = item
+                        }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(.subheadline, weight: isSelected ? .bold : .semibold))
+                            .foregroundStyle(isSelected ? theme.accent.contrastingForeground : theme.primaryText)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? theme.accent : theme.subtleFill)
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(isSelected ? Color.clear : theme.hairlineBorder, lineWidth: 0.6)
+                            )
+                            .frame(minHeight: 44)
+                            .contentShape(Capsule(style: .continuous))
+                    }
+                    .pressScaleFeedback(scale: 0.95)
+                    .accessibilityLabel(item.rawValue)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+struct HomeEditorialGreeting: View {
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(HomeFeedLogic.greeting)
+                .font(.system(size: 31, weight: .bold))
+                .foregroundStyle(theme.primaryText)
+            Text(HomeFeedLogic.formattedDateLine)
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.9)
+                .foregroundStyle(theme.secondaryText)
+        }
+    }
+}
+
+struct HomeInfiniteRadioCard: View {
+    @Binding var playPulse: Int
+
+    @Environment(ThemeController.self) private var theme
+    @Environment(LastWaveAppModel.self) private var appModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let seedTrack = appModel.playback.state.currentTrack
+            ?? appModel.quickPicks.first?.items.first
+            ?? appModel.favorites.first
+            ?? appModel.history.first
+
+        ZStack(alignment: .trailing) {
+            heroGradient
+
+            if let artwork = seedTrack?.artworkUrl {
+                ArtworkImage(url: artwork, cornerRadius: 0, symbol: "waveform", size: 190)
+                    .frame(width: 190, height: 190)
+                    .blur(radius: 6)
+                    .opacity(theme.isDark ? 0.24 : 0.16)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .white.opacity(0.6), location: 0.55),
+                                .init(color: .white, location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .allowsHitTesting(false)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "infinity")
+                            .font(.system(size: 10, weight: .heavy))
+                        Text("MADE FOR YOU")
+                            .font(.system(size: 10, weight: .heavy))
+                            .tracking(0.8)
+                    }
+                    .foregroundStyle(theme.accentOnSurface)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule(style: .continuous).fill(theme.accent.opacity(theme.isDark ? 0.22 : 0.16)))
+
+                    Spacer(minLength: 4)
+
+                    if let active = appModel.playback.state.currentTrack {
+                        Button {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                                appModel.isNowPlayingPresented = true
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                PlayingBarsView(isAnimating: appModel.playback.state.isPlaying, color: theme.accentOnSurface, barCount: 3)
+                                Text(active.title)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.primaryText)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule(style: .continuous).fill(theme.surface.opacity(0.82)))
+                            .frame(maxWidth: 150)
+                        }
+                        .pressScaleFeedback(scale: 0.95)
+                        .accessibilityLabel("Open Now Playing: \(active.title)")
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Infinite Radio")
+                        .font(.system(.title2, weight: .heavy))
+                        .foregroundStyle(theme.primaryText)
+                    Text("An endless station shaped by your listening")
+                        .font(.system(.subheadline, weight: .medium))
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button {
+                    playPulse += 1
+                    Task { @MainActor in await HomeFeedLogic.startInfiniteRadio(appModel: appModel) }
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .font(.system(.subheadline, weight: .bold))
+                        .foregroundStyle(theme.accent.contrastingForeground)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 11)
+                        .background(Capsule(style: .continuous).fill(theme.accent))
+                        .frame(minHeight: 44)
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .pressScaleFeedback(scale: 0.94)
+                .accessibilityLabel("Play Infinite Radio")
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(theme.accent.opacity(theme.isDark ? 0.24 : 0.18), lineWidth: 0.8)
+        )
+    }
+
+    private var heroGradient: LinearGradient {
+        if theme.isDark {
+            let top = theme.accent.mixed(with: theme.surface, fraction: 0.44)
+            let mid = theme.accentSecondary.mixed(with: theme.surface, fraction: 0.62)
+            return LinearGradient(colors: [top, mid, theme.surface], startPoint: .topLeading, endPoint: .bottomTrailing)
+        } else {
+            let top = theme.accent.mixed(with: .white, fraction: 0.68)
+            let mid = theme.accentSecondary.mixed(with: .white, fraction: 0.80)
+            return LinearGradient(colors: [top, mid, theme.surface], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+}
+
+struct HomeQuickAccessSection: View {
+    @Binding var playPulse: Int
+    @Environment(ThemeController.self) private var theme
+    @Environment(LayoutPreferences.self) private var layout
+    @Environment(LastWaveAppModel.self) private var appModel
+
+    var body: some View {
+        let items = HomeFeedLogic.quickAccessItems(theme: theme, appModel: appModel)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Quick access")
+                .font(.system(.title3, weight: .bold))
+                .foregroundStyle(theme.primaryText)
+
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 12) {
+                    ForEach(items) { item in
+                        tileView(item)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func tileView(_ item: QuickAccessTileItem) -> some View {
+        let side: CGFloat = layout.metrics.isTablet ? 162 : 144
+        let topColor = item.tint.mixed(with: .white, fraction: 0.22)
+        let bottomColor = item.tint.mixed(with: .black, fraction: 0.34)
+        return Button {
+            playPulse += 1
+            Task { @MainActor in await HomeFeedLogic.handleQuickAccess(item.kind, appModel: appModel) }
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: [topColor, item.tint, bottomColor], startPoint: .topLeading, endPoint: .bottomTrailing)
+
+                VStack {
+                    Spacer(minLength: 10)
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 38, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.20), radius: 8, y: 4)
+                    Spacer(minLength: 38)
+                }
+                .frame(maxWidth: .infinity)
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.45),
+                        .init(color: .black.opacity(0.45), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.system(.subheadline, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(item.subtitle)
+                        .font(.system(.caption2, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(1)
+                }
+                .padding(12)
+            }
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(.white.opacity(0.18), lineWidth: 0.7)
+            )
+        }
+        .pressScaleFeedback(scale: 0.95)
+        .accessibilityLabel("\(item.title), \(item.subtitle)")
+    }
+}
+
+struct HomeMoodQuickChipsRow: View {
+    @Environment(ThemeController.self) private var theme
+    @Environment(LastWaveAppModel.self) private var appModel
+
+    var body: some View {
+        let fallbackChips = ["Rock", "Indie", "Pop", "Electronic", "Lo-fi"]
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                if !appModel.moodRadios.isEmpty {
+                    ForEach(Array(appModel.moodRadios.prefix(8).enumerated()), id: \.element.id) { idx, mood in
+                        chipButton(title: mood.title, index: idx) {
+                            Task { @MainActor in await appModel.playSection(mood) }
+                        }
+                    }
+                } else {
+                    ForEach(Array(fallbackChips.enumerated()), id: \.offset) { idx, chip in
+                        chipButton(title: chip, index: idx) {
+                            Task { @MainActor in
+                                appModel.selectedTab = .search
+                                await appModel.search(suggestion: chip)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func chipButton(title: String, index: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: HomeFeedLogic.moodSymbol(index))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(.caption, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(theme.primaryText)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(Capsule(style: .continuous).fill(theme.subtleFill))
+            .overlay(Capsule(style: .continuous).strokeBorder(theme.hairlineBorder, lineWidth: 0.5))
+            .frame(minHeight: 44)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .pressScaleFeedback(scale: 0.95)
+    }
+}
 struct HomeView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
@@ -8,17 +653,20 @@ struct HomeView: View {
     @Environment(\.lastWaveBottomClearance) private var bottomClearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var selectedFilter: HomeCategoryFilter = .all
     @State private var playPulse = 0
-    @State private var skipPulse = 0
-    @State private var canvasPulse = 0
 
     var body: some View {
         let metrics = layout.metrics
+        let picks = HomeFeedLogic.filteredPicks(appModel.quickPicks, filter: selectedFilter)
+        let moods = HomeFeedLogic.filteredMoods(appModel.moodRadios, filter: selectedFilter)
+
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
-                header
-                heroCard
-                pillsRow
+                LastWaveHomeHeader(usesGlass: false)
+                HomeFilterPillsRow(selection: $selectedFilter)
+                HomeEditorialGreeting()
+                HomeInfiniteRadioCard(playPulse: $playPulse)
 
                 if let error = appModel.homeError, appModel.quickPicks.isEmpty, appModel.moodRadios.isEmpty {
                     ErrorBanner(
@@ -35,43 +683,32 @@ struct HomeView: View {
                     VStack(spacing: 14) {
                         LoadingShimmerCard(height: 150)
                         HStack(spacing: 14) {
-                            LoadingShimmerCard(height: 172)
-                            LoadingShimmerCard(height: 172)
+                            LoadingShimmerCard(height: 146)
+                            LoadingShimmerCard(height: 146)
                         }
                     }
                 }
 
-                if !appModel.quickPicks.isEmpty {
-                    quickPicksSection
+                HomeQuickAccessSection(playPulse: $playPulse)
+                HomeMoodQuickChipsRow()
+                discoverSection(picks: picks)
+
+                if !moods.isEmpty && selectedFilter != .podcasts {
+                    moodStationsSection(moods: moods)
                 }
 
-                if !appModel.moodRadios.isEmpty {
-                    moodSection
-                }
-
-                if !appModel.history.isEmpty {
+                if !appModel.history.isEmpty && (selectedFilter == .all || selectedFilter == .music) {
                     recentSection
-                }
-
-                if appModel.quickPicks.isEmpty, appModel.moodRadios.isEmpty, !appModel.isHomeLoading, appModel.homeError == nil {
-                    EmptyStateCard(
-                        symbol: "music.note.list",
-                        title: "Nothing here yet",
-                        message: "Search for a song or connect YouTube Music to load mixes and recent listening.",
-                        actionTitle: "Search"
-                    ) {
-                        appModel.selectedTab = .search
-                    }
                 }
             }
             .padding(.horizontal, metrics.screenPadding)
-            .padding(.top, 6)
-            .padding(.bottom, bottomClearance + 12)
+            .padding(.top, 8)
+            .padding(.bottom, bottomClearance + 20)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(.bottom)
         .refreshable {
             await appModel.loadHome(force: true)
             await appModel.refreshLibrary()
@@ -79,307 +716,134 @@ struct HomeView: View {
         .task(id: "home-initial") {
             await appModel.refreshLibrary()
             await appModel.loadHome()
-            await refreshBackdrop()
+            await appModel.refreshArtworkColors(for: appModel.playback.state.currentTrack, fallback: theme.meshColors(alpha: 0.9))
         }
         .onChange(of: appModel.playback.state.currentTrack?.id) { _, _ in
-            Task { @MainActor in await refreshBackdrop() }
+            Task { @MainActor in
+                await appModel.refreshArtworkColors(for: appModel.playback.state.currentTrack, fallback: theme.meshColors(alpha: 0.9))
+            }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: playPulse)
-        .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
-        .sensoryFeedback(.selection, trigger: canvasPulse)
     }
 
-    private func refreshBackdrop() async {
-        let fallback = theme.meshColors(alpha: 0.9)
-        await appModel.refreshArtworkColors(for: appModel.playback.state.currentTrack, fallback: fallback)
-    }
+    private func discoverSection(picks: [BrowseSection]) -> some View {
+        let handpickedTracks = Array(picks.flatMap(\.items).prefix(8))
 
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(greeting)
-                    .font(.system(.footnote, weight: .medium))
-                    .foregroundStyle(theme.secondaryText)
-                Text("LastWave")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-            }
-            Spacer(minLength: 8)
-            Button {
-                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                    theme.cyclePalette()
-                }
-                appModel.showToast("Theme · \(theme.palette.name)")
-            } label: {
-                Image(systemName: "paintpalette")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(theme.primaryText)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(theme.subtleFill))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .pressScaleFeedback(scale: 0.92)
-            .accessibilityLabel("Cycle color palette, current \(theme.palette.name)")
-
-            Button {
-                appModel.selectedTab = .settings
-            } label: {
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(theme.primaryText)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(theme.subtleFill))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .pressScaleFeedback(scale: 0.92)
-            .accessibilityLabel("Open settings and accounts")
-        }
-        .padding(.top, 4)
-    }
-
-    private var greeting: String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<12: return "Good morning"
-        case 12..<17: return "Good afternoon"
-        case 17..<22: return "Good evening"
-        default: return "Listening late"
-        }
-    }
-
-
-    @ViewBuilder
-    private var heroCard: some View {
-        if let track = appModel.playback.state.currentTrack {
-            nowPlayingHero(track)
-        }
-    }
-
-    private func nowPlayingHero(_ track: PlayableTrack) -> some View {
-        let state = appModel.playback.state
-        let artSize = min(layout.metrics.heroArtworkSize, 132)
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                ZStack(alignment: .bottomTrailing) {
-                    ArtworkImage(url: track.artworkUrl, cornerRadius: 20, symbol: "music.note", size: artSize)
-                    if state.isPlaying {
-                        PlayingBarsView(isAnimating: true, color: .white, barCount: 4)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.black.opacity(0.45)))
-                            .padding(6)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text(state.isPlaying ? "NOW PLAYING" : (state.isBuffering ? "BUFFERING" : "PAUSED"))
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(theme.accentOnSurface)
-                        if let badge = state.playingQualityTier?.displayName {
-                            Text("· \(shortQuality(badge))")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(theme.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-                    Text(track.title)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(selectedFilter == .podcasts ? "Podcasts" : "Discover")
                         .font(.system(.title3, weight: .bold))
                         .foregroundStyle(theme.primaryText)
-                        .lineLimit(2)
-                    Text(track.artist)
-                        .font(.system(.subheadline, weight: .medium))
+                    Text(selectedFilter == .podcasts ? "Spoken shows & audio episodes" : "Handpicked tracks matched to your taste")
+                        .font(.system(.caption, weight: .medium))
                         .foregroundStyle(theme.secondaryText)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    HStack(spacing: 10) {
-                        Button {
-                            playPulse += 1
-                            Task { @MainActor in await appModel.playback.togglePlayPause() }
-                        } label: {
-                            ZStack {
-                                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(theme.accent.contrastingForeground)
-                                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                                    .opacity(state.isBuffering ? 0.22 : 1.0)
-                                if state.isBuffering {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .tint(theme.accent.contrastingForeground)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    if selectedFilter == .podcasts {
+                        appModel.selectedTab = .search
+                        Task { @MainActor in await appModel.search(suggestion: "Podcasts") }
+                    } else if let random = picks.randomElement() {
+                        Task { @MainActor in await appModel.playSection(random) }
+                    } else {
+                        appModel.selectedTab = .search
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(theme.subtleFill))
+                        .overlay(Circle().strokeBorder(theme.hairlineBorder, lineWidth: 0.5))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Circle())
+                }
+                .pressScaleFeedback(scale: 0.92)
+                .accessibilityLabel("Explore Discover")
+            }
+
+            if selectedFilter == .podcasts && picks.isEmpty {
+                EmptyStateCard(
+                    symbol: "mic.fill",
+                    title: "Browse Podcasts",
+                    message: "Search shows, tech talks, and long-form episodes on YouTube Music.",
+                    actionTitle: "Search Podcasts"
+                ) {
+                    appModel.selectedTab = .search
+                    Task { @MainActor in await appModel.search(suggestion: "Podcasts") }
+                }
+            } else if !picks.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(picks) { section in
+                            discoverMixCard(section)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+
+                if !handpickedTracks.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(handpickedTracks.enumerated()), id: \.element.id) { index, track in
+                            TrackRow(
+                                track: track,
+                                index: index + 1,
+                                isCurrent: appModel.playback.state.currentTrack?.id == track.id,
+                                isPlaying: appModel.playback.state.isPlaying && appModel.playback.state.currentTrack?.id == track.id,
+                                isFavorite: appModel.isFavorite(trackId: track.id),
+                                onPlay: {
+                                    Task { @MainActor in await appModel.play(track: track, in: handpickedTracks, source: "Discover") }
+                                },
+                                onFavorite: {
+                                    Task { @MainActor in await appModel.toggleFavorite(for: track) }
                                 }
+                            )
+                            if index < handpickedTracks.count - 1 {
+                                Divider().padding(.leading, 62)
                             }
-                            .frame(width: 42, height: 42)
-                            .background(Circle().fill(theme.accent))
                         }
-                        .pressScaleFeedback(scale: 0.90)
-                        .accessibilityLabel(state.isPlaying ? "Pause" : "Play")
-
-                        Button {
-                            skipPulse += 1
-                            Task { @MainActor in await appModel.playback.skipNext() }
-                        } label: {
-                            Image(systemName: "forward.fill")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(theme.primaryText)
-                                .frame(width: 44, height: 44)
-                                .background(Circle().fill(theme.surfaceTint))
-                        }
-                        .pressScaleFeedback(scale: 0.90)
-                        .accessibilityLabel("Next track")
-
-                        Spacer(minLength: 0)
-
-                        Button {
-                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                                appModel.isNowPlayingPresented = true
-                            }
-                        } label: {
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(theme.primaryText)
-                                .frame(width: 44, height: 44)
-                                .background(Circle().fill(theme.surfaceTint))
-                        }
-                        .pressScaleFeedback(scale: 0.90)
-                        .accessibilityLabel("Expand now playing")
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minHeight: max(artSize, 118))
-
-            VStack(spacing: 6) {
-                GeometryReader { proxy in
-                    let total = max(state.durationMs, 1)
-                    let fraction = min(max(CGFloat(state.positionMs) / CGFloat(total), 0), 1)
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(theme.hairline).frame(height: 4)
-                        Capsule()
-                            .fill(theme.accent)
-                            .frame(width: max(3, proxy.size.width * fraction), height: 3)
-                    }
-                    .frame(maxHeight: .infinity, alignment: .center)
-                }
-                .frame(height: 6)
-                HStack {
-                    Text(formatTime(state.positionMs))
-                    Spacer()
-                    Text(state.durationMs > 0 ? formatTime(state.durationMs) : "--:--")
-                }
-                .font(.system(.caption2, weight: .semibold).monospacedDigit())
-                .foregroundStyle(theme.secondaryText)
-            }
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(theme.surface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(theme.hairlineBorder, lineWidth: 0.5)
-                )
-        )
-        .onTapGesture {
-            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                appModel.isNowPlayingPresented = true
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-
-    private var pillsRow: some View {
-        let haptics = appModel.playback.hapticsEngine.state.config.enabled
-        let lossless = appModel.playback.addonsState.raceModeEnabled
-        let canvas = appModel.playback.canvasState.isEnabled
-        let skipIntros = appModel.playback.addonsState.sponsorBlockEnabled
-        return ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ChoiceChip(
-                    title: "Lossless",
-                    systemImage: "waveform",
-                    isSelected: lossless,
-                    tint: theme.accent
+            } else if !appModel.isHomeLoading && appModel.homeError == nil {
+                EmptyStateCard(
+                    symbol: "music.note.list",
+                    title: "Nothing here yet",
+                    message: "Search for a song or connect an account to shape your Discover mixes.",
+                    actionTitle: "Search"
                 ) {
-                    appModel.selectedTab = .settings
-                }
-                ChoiceChip(
-                    title: "Haptics",
-                    systemImage: "iphone.radiowaves.left.and.right",
-                    isSelected: haptics,
-                    tint: theme.accent
-                ) {
-                    Task { @MainActor in appModel.playback.hapticsEngine.toggle() }
-                    appModel.showToast(haptics ? "Music Haptics off" : "Music Haptics on")
-                }
-                ChoiceChip(
-                    title: "Canvas",
-                    systemImage: "play.rectangle.on.rectangle",
-                    isSelected: canvas,
-                    tint: theme.accent
-                ) {
-                    canvasPulse += 1
-                    appModel.toggleCanvas()
-                }
-                ChoiceChip(
-                    title: "Skip intros",
-                    systemImage: "forward.end",
-                    isSelected: skipIntros,
-                    tint: theme.accent
-                ) {
-                    appModel.playback.addonsState.sponsorBlockEnabled.toggle()
+                    appModel.selectedTab = .search
                 }
             }
-            .padding(.vertical, 2)
-        }
-        .scrollIndicators(.hidden)
-    }
-
-
-    private var quickPicksSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Quick Picks", subtitle: "Fresh mixes picked for you", actionTitle: "Shuffle") {
-                guard let random = appModel.quickPicks.randomElement() else { return }
-                if !appModel.playback.state.queue.shuffleEnabled {
-                    appModel.playback.toggleShuffle()
-                }
-                Task { @MainActor in await appModel.playSection(random) }
-            }
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(appModel.quickPicks) { section in
-                        quickPickCard(section)
-                    }
-                }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 2)
-            }
-            .scrollIndicators(.hidden)
         }
     }
 
-    private func quickPickCard(_ section: BrowseSection) -> some View {
-        let columns = 2
-        let side: CGFloat = layout.metrics.isTablet ? 124 : 108
+    private func discoverMixCard(_ section: BrowseSection) -> some View {
+        let side: CGFloat = layout.metrics.isTablet ? 136 : 118
         return Button {
             Task { @MainActor in await appModel.playSection(section) }
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(side / 2 - 2), spacing: 3), count: columns), spacing: 3) {
-                    ForEach(Array(section.items.prefix(4).enumerated()), id: \.offset) { _, track in
-                        ArtworkImage(url: track.artworkUrl, cornerRadius: 2, symbol: "music.note")
-                            .frame(width: side / 2 - 2, height: side / 2 - 2)
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .bottomTrailing) {
+                    ArtworkImage(
+                        url: section.items.first?.artworkUrl,
+                        cornerRadius: 16,
+                        symbol: "music.note.list",
+                        size: side
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(theme.hairlineBorder, lineWidth: 0.5)
+                    )
+
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.black.opacity(0.62)))
+                        .padding(8)
                 }
-                .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(theme.hairlineBorder, lineWidth: 0.5)
-                )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(section.title)
@@ -395,22 +859,20 @@ struct HomeView: View {
             }
             .frame(width: side, alignment: .leading)
         }
-        .pressScaleFeedback(scale: 0.97)
-        .accessibilityLabel("\(section.title), \(section.items.count) tracks. Tap to play.")
+        .pressScaleFeedback(scale: 0.96)
+        .accessibilityLabel("\(section.title), \(section.items.count) tracks")
     }
 
-
-    private var moodSection: some View {
+    private func moodStationsSection(moods: [BrowseSection]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Moods & Genres", subtitle: "Pick a feeling")
+            SectionHeader(title: "Moods & Genres", subtitle: "Stations tuned for the moment")
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
-                    ForEach(Array(appModel.moodRadios.enumerated()), id: \.element.id) { index, mood in
+                    ForEach(Array(moods.enumerated()), id: \.element.id) { index, mood in
                         moodCard(mood, index: index)
                     }
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
         }
@@ -418,21 +880,17 @@ struct HomeView: View {
 
     private func moodCard(_ mood: BrowseSection, index: Int) -> some View {
         let swatches: [Color] = [
-            Color(hex: 0x2F4858),
-            Color(hex: 0x4A3F55),
-            Color(hex: 0x2E5339),
-            Color(hex: 0x6B4423),
-            Color(hex: 0x5C3141),
-            Color(hex: 0x354F52)
+            Color(hex: 0x2F4858), Color(hex: 0x4A3F55), Color(hex: 0x2E5339),
+            Color(hex: 0x6B4423), Color(hex: 0x5C3141), Color(hex: 0x354F52)
         ]
         let bg = swatches[index % swatches.count]
         return Button {
             Task { @MainActor in await appModel.playSection(mood) }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Image(systemName: moodSymbol(index))
+                Image(systemName: HomeFeedLogic.moodSymbol(index))
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(.white.opacity(0.84))
                 Spacer(minLength: 0)
                 Text(mood.title)
                     .font(.system(.headline, weight: .bold))
@@ -442,25 +900,16 @@ struct HomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text("\(mood.items.count) songs")
                     .font(.system(.caption))
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(.white.opacity(0.74))
             }
             .padding(14)
-            .frame(width: 148, height: 112, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(bg)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(width: 150, height: 112, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .pressScaleFeedback(scale: 0.97)
-        .accessibilityLabel("\(mood.title) radio, \(mood.items.count) songs")
+        .pressScaleFeedback(scale: 0.96)
+        .accessibilityLabel("\(mood.title) station, \(mood.items.count) songs")
     }
-
-    private func moodSymbol(_ index: Int) -> String {
-        let symbols = ["moon.stars", "headphones", "figure.run", "sun.max", "music.note", "bed.double"]
-        return symbols[index % symbols.count]
-    }
-
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -484,15 +933,13 @@ struct HomeView: View {
                         }
                     )
                     if index < recent.count - 1 {
-                        Divider()
-                            .padding(.leading, 62)
+                        Divider().padding(.leading, 62)
                     }
                 }
             }
         }
     }
 }
-
 
 func formatTime(_ ms: Int64) -> String {
     let total = max(0, Int(ms / 1000))

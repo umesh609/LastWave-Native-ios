@@ -93,12 +93,12 @@ struct KavsoftShellView: View {
 
 
     private var mainDockPill: some View {
+        let lensTint = theme.glassSelectedLensTint
         let lensFallback = reduceTransparency
             ? theme.accent
-            : theme.accent.opacity(theme.isDark ? 0.24 : 0.16)
-        let selectedFg: Color = reduceTransparency
-            ? theme.accent.contrastingForeground
-            : theme.accentOnSurface
+            : lensTint.opacity(theme.isDark ? 0.30 : 0.22)
+        let selectedFg = theme.glassAdjustedForeground(for: theme.accent, reduceTransparency: reduceTransparency)
+        let unselectedFg = theme.glassUnselectedForeground
 
         return HStack(spacing: 4) {
             ForEach(dockTabs) { tab in
@@ -121,7 +121,7 @@ struct KavsoftShellView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
                         }
                     }
-                    .foregroundStyle(isSelected ? selectedFg : theme.primaryText.opacity(0.72))
+                    .foregroundStyle(isSelected ? selectedFg : unselectedFg)
                     .padding(.horizontal, isSelected ? 14 : 12)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Capsule(style: .continuous))
@@ -155,8 +155,8 @@ struct KavsoftShellView: View {
                         .frame(width: lensWidth, height: max(frame.height, 42))
                         .realLiquidGlass(
                             in: Capsule(style: .continuous),
-                            tint: theme.accent,
-                            tintOpacity: 0.24,
+                            tint: lensTint,
+                            tintOpacity: theme.isDark ? 0.32 : 0.24,
                             interactive: true,
                             fallbackColor: lensFallback
                         )
@@ -211,15 +211,16 @@ struct KavsoftShellView: View {
 
     private var detachedSearchOrb: some View {
         let isSearch = appModel.selectedTab == .search
+        let lensTint = theme.glassSelectedLensTint
         let usesOpaqueAccent: Bool = {
             if reduceTransparency { return true }
             if #available(iOS 26, *) { return false }
             return true
         }()
-        let fallback = isSearch ? theme.accent : theme.surface
+        let fallback = isSearch ? (reduceTransparency ? theme.accent : lensTint.opacity(theme.isDark ? 0.30 : 0.22)) : theme.surface
         let fgColor: Color = isSearch
-            ? (usesOpaqueAccent ? theme.accent.contrastingForeground : theme.accentOnSurface)
-            : theme.primaryText
+            ? theme.glassAdjustedForeground(for: theme.accent, reduceTransparency: usesOpaqueAccent)
+            : theme.glassUnselectedForeground
 
         return Button {
             withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
@@ -233,8 +234,8 @@ struct KavsoftShellView: View {
                 .frame(width: 56, height: 56)
                 .realLiquidGlass(
                     in: Circle(),
-                    tint: isSearch ? theme.accent : nil,
-                    tintOpacity: 0.24,
+                    tint: isSearch ? lensTint : nil,
+                    tintOpacity: theme.isDark ? 0.32 : 0.24,
                     interactive: true,
                     fallbackColor: fallback
                 )

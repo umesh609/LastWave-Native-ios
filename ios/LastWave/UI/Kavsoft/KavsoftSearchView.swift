@@ -71,7 +71,7 @@ struct KavsoftSearchView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .confirmationDialog(
             "Remove download?",

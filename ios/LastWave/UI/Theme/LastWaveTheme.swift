@@ -268,6 +268,7 @@ public final class ThemeController {
     private static let paletteKey = "lastwave.theme.palette.v1"
     private static let backdropKey = "lastwave.theme.backdrop.v1"
     private static let uiStyleKey = "lastwave.theme.ui_style.v1"
+    private static let autoAlbumColorKey = "lastwave.theme.auto_album_color.v1"
 
     private let defaults: UserDefaults
 
@@ -287,20 +288,72 @@ public final class ThemeController {
         didSet { defaults.set(uiStyle.rawValue, forKey: Self.uiStyleKey) }
     }
 
+    public var autoAlbumArtColor: Bool {
+        didSet { defaults.set(autoAlbumArtColor, forKey: Self.autoAlbumColorKey) }
+    }
+
+    public var dynamicArtworkAccent: Color?
+    public var dynamicArtworkSecondary: Color?
+
     public init(defaults: UserDefaults = AppGroupSync.shared.defaults) {
         self.defaults = defaults
         self.mode = ThemeMode(rawValue: defaults.string(forKey: Self.modeKey) ?? "") ?? .dark
         self.palette = LastWavePalette(rawValue: defaults.integer(forKey: Self.paletteKey)) ?? .cobalt
         self.animatedBackdrop = defaults.object(forKey: Self.backdropKey) as? Bool ?? true
         self.uiStyle = UIExperienceStyle.fromStored(defaults.string(forKey: Self.uiStyleKey))
+        self.autoAlbumArtColor = defaults.object(forKey: Self.autoAlbumColorKey) as? Bool ?? false
     }
 
     public var colorScheme: ColorScheme { mode.colorScheme }
     public var isPureBlack: Bool { mode.isPureBlack }
     public var isDark: Bool { mode != .light }
-    public var accent: Color { palette.accent }
-    public var accentSecondary: Color { palette.secondary }
-    public var accentHex: String { palette.accentHex }
+
+    public var accent: Color {
+        if autoAlbumArtColor, let dynamicArtworkAccent { return dynamicArtworkAccent }
+        return palette.accent
+    }
+
+    public var accentSecondary: Color {
+        if autoAlbumArtColor, let dynamicArtworkSecondary { return dynamicArtworkSecondary }
+        return palette.secondary
+    }
+
+    public var accentHex: String {
+        if autoAlbumArtColor, dynamicArtworkAccent != nil {
+            let rgb = accent.resolvedRGB(in: colorScheme)
+            let r = Int(min(255, max(0, (rgb.x * 255).rounded())))
+            let g = Int(min(255, max(0, (rgb.y * 255).rounded())))
+            let b = Int(min(255, max(0, (rgb.z * 255).rounded())))
+            return String(format: "#%02X%02X%02X", r, g, b)
+        }
+        return palette.accentHex
+    }
+
+    public func updateArtworkAccent(from meshColors: [Color], hasTrack: Bool) {
+        guard hasTrack, meshColors.count >= 6 else {
+            dynamicArtworkAccent = nil
+            dynamicArtworkSecondary = nil
+            return
+        }
+        let primary = tunedArtworkColor(meshColors[4], fallback: palette.accent)
+        let secondary = tunedArtworkColor(meshColors[5], fallback: palette.secondary)
+        dynamicArtworkAccent = primary
+        dynamicArtworkSecondary = secondary
+    }
+
+    private func tunedArtworkColor(_ raw: Color, fallback: Color) -> Color {
+        let ui = UIColor(raw)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else {
+            return fallback
+        }
+        if s < 0.08 && b < 0.20 {
+            return fallback
+        }
+        let tunedS = s > 0.08 ? min(max(s, 0.42), 0.92) : 0.14
+        let tunedB = min(max(b, 0.56), 0.92)
+        return Color(uiColor: UIColor(hue: h, saturation: tunedS, brightness: tunedB, alpha: 1.0))
+    }
 
 
     public var background: Color {
@@ -415,18 +468,69 @@ public final class ThemeController {
         }
     }
 
+    public var glassSelectedForeground: Color {
+        glassAdjustedForeground(for: accent)
+    }
+
+    public var glassSelectedLensTint: Color {
+        glassAdjustedLensTint(for: accent)
+    }
+
+    public var glassUnselectedForeground: Color {
+        mode == .light ? Color.black.opacity(0.45) : Color.white.opacity(0.54)
+    }
+
+    public func glassAdjustedForeground(for baseColor: Color, reduceTransparency: Bool = false) -> Color {
+        if reduceTransparency {
+            return baseColor.contrastingForeground
+        }
+        let ui = UIColor(baseColor)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else {
+            return mode == .light ? Color(hex: 0x111114) : Color(hex: 0xFFFFFF)
+        }
+        if mode == .light {
+            let richS = s > 0.06 ? min(1.0, max(s, 0.80)) : 0.0
+            let deepB = min(b, 0.44)
+            return Color(uiColor: UIColor(hue: h, saturation: richS, brightness: deepB, alpha: 1.0))
+        } else {
+            let crispS = s > 0.06 ? min(max(s * 0.82, 0.28), 0.72) : 0.0
+            let brightB = max(b, 0.96)
+            return Color(uiColor: UIColor(hue: h, saturation: crispS, brightness: brightB, alpha: 1.0))
+        }
+    }
+
+    public func glassAdjustedLensTint(for baseColor: Color) -> Color {
+        let ui = UIColor(baseColor)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else {
+            return baseColor
+        }
+        if mode == .light {
+            let richS = s > 0.06 ? min(1.0, max(s, 0.78)) : 0.0
+            let deepB = min(b, 0.56)
+            return Color(uiColor: UIColor(hue: h, saturation: richS, brightness: deepB, alpha: 1.0))
+        } else {
+            let crispS = s > 0.06 ? min(max(s, 0.36), 0.82) : 0.0
+            let brightB = max(b, 0.90)
+            return Color(uiColor: UIColor(hue: h, saturation: crispS, brightness: brightB, alpha: 1.0))
+        }
+    }
+
     public func meshColors(alpha: Double = 1.0) -> [Color] {
         let c = palette.colors
+        let p0 = accent
+        let p1 = accentSecondary
         let base: Color = mode == .light ? Color(hex: 0xF2F2F7) : (mode == .amoled ? .black : Color(hex: 0x111113))
         return [
             base,
-            c[0].opacity(0.82 * alpha),
+            p0.opacity(0.82 * alpha),
             base,
-            c[1].opacity(0.78 * alpha),
+            p1.opacity(0.78 * alpha),
             c[2].opacity(0.48 * alpha),
             c[3].opacity(0.70 * alpha),
             base,
-            c[0].opacity(0.66 * alpha),
+            p0.opacity(0.66 * alpha),
             base
         ]
     }

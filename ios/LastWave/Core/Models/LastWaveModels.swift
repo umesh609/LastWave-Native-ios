@@ -589,19 +589,41 @@ public struct MusicHapticsConfig: Codable, Sendable, Equatable {
     public var preset: MusicHapticsPreset
     public var engineMode: MusicHapticsEngineMode
     public var pauseInLowPowerMode: Bool
+    public var disableOnBluetoothHeadphones: Bool
 
     public init(
         enabled: Bool = false,
         mode: MusicHapticsMode = .wholeSong,
         preset: MusicHapticsPreset = .balanced,
         engineMode: MusicHapticsEngineMode = .auto,
-        pauseInLowPowerMode: Bool = true
+        pauseInLowPowerMode: Bool = true,
+        disableOnBluetoothHeadphones: Bool = false
     ) {
         self.enabled = enabled
         self.mode = mode
         self.preset = preset
         self.engineMode = engineMode
         self.pauseInLowPowerMode = pauseInLowPowerMode
+        self.disableOnBluetoothHeadphones = disableOnBluetoothHeadphones
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case mode
+        case preset
+        case engineMode
+        case pauseInLowPowerMode
+        case disableOnBluetoothHeadphones
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.mode = try c.decodeIfPresent(MusicHapticsMode.self, forKey: .mode) ?? .wholeSong
+        self.preset = try c.decodeIfPresent(MusicHapticsPreset.self, forKey: .preset) ?? .balanced
+        self.engineMode = try c.decodeIfPresent(MusicHapticsEngineMode.self, forKey: .engineMode) ?? .auto
+        self.pauseInLowPowerMode = try c.decodeIfPresent(Bool.self, forKey: .pauseInLowPowerMode) ?? true
+        self.disableOnBluetoothHeadphones = try c.decodeIfPresent(Bool.self, forKey: .disableOnBluetoothHeadphones) ?? false
     }
 }
 

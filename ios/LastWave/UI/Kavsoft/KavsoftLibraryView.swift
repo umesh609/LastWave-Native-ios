@@ -46,7 +46,7 @@ struct KavsoftLibraryView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(.bottom)
         .refreshable { await appModel.refreshLibrary() }
         .task(id: "kav-lib-init") {
             if appModel.favorites.isEmpty && appModel.history.isEmpty && appModel.syncedPlaylists.isEmpty {

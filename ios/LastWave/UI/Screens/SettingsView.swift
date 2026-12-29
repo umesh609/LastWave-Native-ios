@@ -338,8 +338,25 @@ struct SettingsView: View {
 
             rowDivider()
 
+            ToggleRow(
+                title: "Match Album Art Color",
+                subtitle: "Automatically adapt UI accents from the current track's artwork",
+                systemImage: "paintpalette.fill",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { theme.autoAlbumArtColor },
+                    set: { enabled in
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            theme.autoAlbumArtColor = enabled
+                        }
+                    }
+                )
+            )
+
+            rowDivider()
+
             VStack(alignment: .leading, spacing: 8) {
-                Text("Color Palette · \(theme.palette.name)")
+                Text(theme.autoAlbumArtColor ? "Color Palette · \(theme.palette.name) (Fallback)" : "Color Palette · \(theme.palette.name)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.secondaryText)
 
@@ -370,6 +387,7 @@ struct SettingsView: View {
                     .padding(.vertical, 4)
                 }
                 .scrollIndicators(.hidden)
+                .opacity(theme.autoAlbumArtColor ? 0.62 : 1.0)
             }
 
             rowDivider()
@@ -665,6 +683,21 @@ struct SettingsView: View {
                     set: { enabled in
                         var config = appModel.playback.hapticsEngine.state.config
                         config.enabled = enabled
+                        appModel.playback.hapticsEngine.updateConfig(config)
+                    }
+                )
+            )
+
+            ToggleRow(
+                title: "Disable on Bluetooth Headphones",
+                subtitle: "Pause beat haptics automatically when audio routes over Bluetooth",
+                systemImage: "headphones",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { appModel.playback.hapticsEngine.state.config.disableOnBluetoothHeadphones },
+                    set: { disabled in
+                        var config = appModel.playback.hapticsEngine.state.config
+                        config.disableOnBluetoothHeadphones = disabled
                         appModel.playback.hapticsEngine.updateConfig(config)
                     }
                 )

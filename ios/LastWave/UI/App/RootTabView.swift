@@ -147,8 +147,20 @@ struct RootTabView: View {
             }
         }
         .task(id: currentTrack?.id) {
-            guard currentTrack != nil else { return }
-            await appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
+            if let track = currentTrack {
+                await appModel.refreshArtworkColors(for: track, fallback: theme.meshColors(alpha: 0.92))
+                theme.updateArtworkAccent(from: appModel.artworkMeshColors, hasTrack: true)
+                await appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
+            } else {
+                appModel.artworkMeshColors = theme.meshColors(alpha: 0.92)
+                theme.updateArtworkAccent(from: [], hasTrack: false)
+            }
+        }
+        .onChange(of: appModel.artworkMeshColors) { _, newColors in
+            theme.updateArtworkAccent(from: newColors, hasTrack: currentTrack != nil)
+        }
+        .onChange(of: theme.autoAlbumArtColor) { _, _ in
+            theme.updateArtworkAccent(from: appModel.artworkMeshColors, hasTrack: currentTrack != nil)
         }
     }
 
@@ -176,7 +188,7 @@ struct RootTabView: View {
             appleMusicTabPage(for: .library)
             appleMusicTabPage(for: .settings)
         }
-        .tint(theme.accent)
+        .tint(theme.glassSelectedForeground)
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
             AppleMusicAccessoryMiniPlayer(
@@ -471,12 +483,12 @@ struct RootTabView: View {
 
 
     private var bottomTabBar: some View {
+        let lensTint = theme.glassSelectedLensTint
         let lensFallback = reduceTransparency
             ? theme.accent
-            : theme.accent.opacity(theme.isDark ? 0.22 : 0.16)
-        let activeForeground: Color = reduceTransparency
-            ? theme.accent.contrastingForeground
-            : theme.accentOnSurface
+            : lensTint.opacity(theme.isDark ? 0.28 : 0.22)
+        let activeForeground = theme.glassAdjustedForeground(for: theme.accent, reduceTransparency: reduceTransparency)
+        let inactiveForeground = theme.glassUnselectedForeground
 
         return HStack(spacing: 4) {
             ForEach(AppTab.allCases) { tab in
@@ -499,7 +511,7 @@ struct RootTabView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.86, anchor: .leading)))
                         }
                     }
-                    .foregroundStyle(isSelected ? activeForeground : theme.primaryText.opacity(0.68))
+                    .foregroundStyle(isSelected ? activeForeground : inactiveForeground)
                     .padding(.horizontal, isSelected ? 16 : 12)
                     .frame(minWidth: 46, minHeight: 48)
                     .contentShape(Capsule(style: .continuous))
@@ -534,8 +546,8 @@ struct RootTabView: View {
                         .frame(width: lensWidth, height: max(frame.height, 44))
                         .realLiquidGlass(
                             in: Capsule(style: .continuous),
-                            tint: theme.accent,
-                            tintOpacity: 0.24,
+                            tint: lensTint,
+                            tintOpacity: theme.isDark ? 0.32 : 0.24,
                             interactive: true,
                             fallbackColor: lensFallback
                         )

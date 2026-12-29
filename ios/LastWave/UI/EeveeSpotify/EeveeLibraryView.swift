@@ -48,7 +48,7 @@ struct EeveeLibraryView: View {
                             } label: {
                                 Text(seg.title)
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(on ? .black : colors.primary)
+                                    .foregroundStyle(on ? colors.onSpotifyGreen : colors.primary)
                                     .padding(.horizontal, 14)
                                     .frame(minHeight: 34)
                                     .background(on ? colors.spotifyGreen : colors.chip, in: Capsule())

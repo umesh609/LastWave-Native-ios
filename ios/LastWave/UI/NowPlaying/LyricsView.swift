@@ -37,40 +37,66 @@ struct LyricsView: View {
 
 
     private var headerBar: some View {
-        HStack(spacing: 10) {
+        let syncType = lyricsState.current?.syncType
+        let syncIcon: String = {
+            switch syncType {
+            case .wordSynced: return "waveform"
+            case .lineSynced: return "quote.bubble.fill"
+            case .plain: return "text.alignleft"
+            case nil: return "quote.bubble.fill"
+            }
+        }()
+        let syncLabel: String = {
+            switch syncType {
+            case .wordSynced: return "Word-Synced"
+            case .lineSynced: return "Line-Synced"
+            case .plain: return "Plain Lyrics"
+            case nil: return "Synced Lyrics"
+            }
+        }()
+        let isTranslated = lyricsState.translationLanguage != nil
+
+        return HStack(spacing: 6) {
             Label(
                 lyricsState.current?.providerName ?? "Synced Lyrics",
-                systemImage: "quote.bubble.fill"
+                systemImage: syncIcon
             )
-            .font(.system(.footnote, weight: .bold))
+            .font(.system(.subheadline, weight: .bold))
             .foregroundStyle(theme.primaryText)
+            .lineLimit(1)
 
-            if let syncType = lyricsState.current?.syncType {
-                StatusBadge(
-                    text: syncType == .wordSynced ? "Word-Synced" : (syncType == .lineSynced ? "Line-Synced" : "Plain"),
-                    symbol: syncType == .wordSynced ? "waveform" : "lines.measurement.horizontal",
-                    tint: theme.accent
-                )
-            }
-
-            Spacer()
+            Spacer(minLength: 8)
 
             Button {
                 withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
                     lyricsState.showRomanization.toggle()
                 }
             } label: {
-                Text("Romaji")
-                    .font(.system(size: 11, weight: .bold))
-                    .lineLimit(1)
+                Image(systemName: lyricsState.showRomanization ? "character.book.closed.fill" : "character.book.closed")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(lyricsState.showRomanization ? theme.accent.contrastingForeground : theme.primaryText)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        Circle()
+                            .fill(lyricsState.showRomanization ? theme.accent : theme.subtleFill)
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(lyricsState.showRomanization ? Color.clear : theme.hairlineBorder, lineWidth: 0.7)
+                    )
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Circle())
             }
-            .buttonStyle(SurfaceCapsuleButtonStyle(tint: lyricsState.showRomanization ? theme.accent : nil, prominent: lyricsState.showRomanization))
+            .pressScaleFeedback(scale: 0.92)
             .accessibilityLabel("Romanized Lyrics")
             .accessibilityValue(lyricsState.showRomanization ? "On" : "Off")
+            .accessibilityAddTraits(lyricsState.showRomanization ? .isSelected : [])
 
             Menu {
-                Button("Original (Off)") {
-                    Task { await appModel.translateLyrics(to: nil) }
+                Section(syncLabel) {
+                    Button("Original (Off)") {
+                        Task { await appModel.translateLyrics(to: nil) }
+                    }
                 }
                 Divider()
                 Button("English (en)") { Task { await appModel.translateLyrics(to: "en") } }
@@ -82,41 +108,44 @@ struct LyricsView: View {
                 Button("Tamil (ta)") { Task { await appModel.translateLyrics(to: "ta") } }
                 Button("Telugu (te)") { Task { await appModel.translateLyrics(to: "te") } }
             } label: {
-                let isTranslated = lyricsState.translationLanguage != nil
-                HStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
                     Image(systemName: "translate")
-                        .font(.system(size: 11, weight: .bold))
-                    Text(lyricsState.translationLanguage?.uppercased() ?? "Translate")
-                        .font(.system(size: 11, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(isTranslated ? theme.accent.contrastingForeground : theme.primaryText)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            Circle()
+                                .fill(isTranslated ? theme.accent : theme.subtleFill)
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(isTranslated ? Color.clear : theme.hairlineBorder, lineWidth: 0.7)
+                        )
+
+                    if isTranslated {
+                        Circle()
+                            .fill(theme.accentSecondary)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(theme.surface, lineWidth: 1.5))
+                            .offset(x: -1, y: 1)
+                    }
                 }
-                .foregroundStyle(isTranslated ? theme.accent.contrastingForeground : theme.primaryText)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(isTranslated ? theme.accent : theme.subtleFill)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(isTranslated ? Color.clear : theme.hairlineBorder, lineWidth: 0.7)
-                )
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel("Translate Lyrics")
+            .accessibilityValue(lyricsState.translationLanguage?.uppercased() ?? "Original")
 
             if let onToggleExpand {
                 Button {
                     onToggleExpand()
                 } label: {
                     Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                 }
-                .buttonStyle(SurfaceIconButtonStyle(size: 38, tint: theme.accent))
+                .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
                 .accessibilityLabel(isExpanded ? "Close Lyrics" : "Expand Lyrics")
             }
         }

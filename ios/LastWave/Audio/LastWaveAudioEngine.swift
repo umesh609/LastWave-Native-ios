@@ -653,24 +653,37 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         haptics.setSpectrumHandler { [weak self] bars in
             self?.spectrumLevels = bars
         }
+        haptics.setBluetoothHeadphonesConnected(Self.isBluetoothOutputActive())
     }
 
+    private static func isBluetoothOutputActive() -> Bool {
+        let outputType = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType
+        return outputType == .bluetoothA2DP || outputType == .bluetoothLE || outputType == .bluetoothHFP
+    }
 
     private func setupAudioSession(preferredSampleRate: Double?) {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [.allowAirPlay])
-            let outputPort = session.currentRoute.outputs.first?.portType
-            let supportsHiResRate = (outputPort == .usbAudio || outputPort == .lineOut)
-            if let rate = preferredSampleRate, effects.hiResDacEnabled, supportsHiResRate {
-                let capped = min(max(rate, 44_100), 192_000)
-                try? session.setPreferredSampleRate(capped)
-            } else {
-                try? session.setPreferredSampleRate(0)
-            }
-            try session.setActive(true)
         } catch {
+            do {
+                try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
+            } catch {
+                try? session.setCategory(.playback)
+            }
         }
+        let outputPort = session.currentRoute.outputs.first?.portType
+        let supportsHiResRate = (outputPort == .usbAudio || outputPort == .lineOut)
+        let targetRate: Double
+        if let rate = preferredSampleRate, effects.hiResDacEnabled, supportsHiResRate {
+            targetRate = min(max(rate, 44_100), 192_000)
+        } else {
+            targetRate = 0
+        }
+        if abs(session.preferredSampleRate - targetRate) > 1 {
+            try? session.setPreferredSampleRate(targetRate)
+        }
+        try? session.setActive(true)
     }
 
     private static func makeCanonicalFormat() -> AVAudioFormat {
@@ -858,6 +871,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             let (asset, loader) = makeRemoteAsset(for: stream)
             let item = AVPlayerItem(asset: asset)
             let player = AVPlayer(playerItem: item)
+            player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
             player.volume = 0
             standbyResourceLoader = loader
             standbyPlayer = player
@@ -1012,11 +1026,15 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         activeToken = UUID()
         deckA.stop()
         deckB.stop()
+        if audioEngine.isRunning {
+            audioEngine.pause()
+        }
 
         let (asset, loader) = makeRemoteAsset(for: stream)
         activeResourceLoader = loader
         let item = AVPlayerItem(asset: asset)
         let player = AVPlayer(playerItem: item)
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.volume = max(0, min(1.0, userVolume * min(1.0, replayGainLinear)))
         player.automaticallyWaitsToMinimizeStalling = true
         player.defaultRate = clampedRate(effects.rate)
@@ -1508,6 +1526,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             maxSampleRateHz: AVAudioSession.sharedInstance().sampleRate,
             isExternalDac: isExternal
         )
+        let isBluetooth = output?.portType == .bluetoothA2DP || output?.portType == .bluetoothLE || output?.portType == .bluetoothHFP
+        hapticsEngine?.setBluetoothHeadphonesConnected(isBluetooth)
     }
 
     private func observeSystemNotifications() {
@@ -1577,6 +1597,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     private func setupRemoteCommands() {
+        #if canImport(UIKit)
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+        #endif
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.isEnabled = true
         center.pauseCommand.isEnabled = true

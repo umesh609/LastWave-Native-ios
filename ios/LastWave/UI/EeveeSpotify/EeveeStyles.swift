@@ -43,8 +43,17 @@ struct EeveeColors {
     var secondary: Color { theme.secondaryText }
     var hairline: Color { theme.hairlineBorder }
 
-    var spotifyGreen: Color { Color(hex: 0x1DB954) }
-    var spotifyGreenTextOnDark: Color { Color(hex: 0x1ED760) }
+    var spotifyGreen: Color {
+        if theme.autoAlbumArtColor, theme.dynamicArtworkAccent != nil { return theme.accent }
+        return Color(hex: 0x1DB954)
+    }
+    var spotifyGreenTextOnDark: Color {
+        if theme.autoAlbumArtColor, theme.dynamicArtworkAccent != nil { return theme.glassSelectedForeground }
+        return Color(hex: 0x1ED760)
+    }
+    var onSpotifyGreen: Color {
+        spotifyGreen.contrastingForeground
+    }
 
     func albumTint(from meshColors: [Color]) -> Color? {
         if meshColors.count >= 2 { return meshColors[1] }

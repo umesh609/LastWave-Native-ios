@@ -59,7 +59,7 @@ struct WavesShellView: View {
             tabPage(for: .library)
             tabPage(for: .settings)
         }
-        .tint(colors.primary)
+        .tint((theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.glassSelectedForeground : colors.primary)
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
             WavesAccessoryMiniPlayer(
@@ -165,13 +165,13 @@ struct WavesShellView: View {
                                 .fixedSize()
                         }
                     }
-                    .foregroundStyle(isOn ? colors.primary : colors.secondary)
+                    .foregroundStyle(isOn ? ((theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.glassSelectedForeground : colors.primary) : theme.glassUnselectedForeground)
                     .padding(.horizontal, isOn ? 18 : 0)
                     .frame(minWidth: 56, minHeight: 48)
                     .background {
                         if isOn {
                             Capsule(style: .continuous)
-                                .fill(colors.primary.opacity(0.10))
+                                .fill((theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.glassSelectedLensTint.opacity(theme.isDark ? 0.28 : 0.20) : colors.primary.opacity(0.10))
                                 .matchedGeometryEffect(id: "wavesDockSelection", in: dockNS)
                         }
                     }

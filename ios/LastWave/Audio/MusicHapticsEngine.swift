@@ -340,6 +340,7 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
         var isPlaying = false
         var highRefreshSpectrum = false
         var coreHapticsFailed = false
+        var isBluetoothHeadphonesConnected = false
         var recentStops: [TimeInterval] = []
     }
 
@@ -368,8 +369,10 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
                 highRefreshSpectrum: snapshot.highRefreshSpectrum
             ) else { return }
 
+            let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
             let shouldPulse = snapshot.isPlaying
                 && snapshot.config.enabled
+                && !blockedByBluetooth
                 && result.kind != .none
                 && !(snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled)
 
@@ -441,6 +444,17 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
 
     public func setHighRefreshEnabled(_ enabled: Bool) {
         runtimeLock.withLock { $0.highRefreshSpectrum = enabled }
+    }
+
+    public func setBluetoothHeadphonesConnected(_ connected: Bool) {
+        let changed = runtimeLock.withLock { state -> Bool in
+            guard state.isBluetoothHeadphonesConnected != connected else { return false }
+            state.isBluetoothHeadphonesConnected = connected
+            return true
+        }
+        if changed {
+            reconcileEngine()
+        }
     }
 
     public func updateConfig(_ config: MusicHapticsConfig) {
@@ -577,8 +591,10 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
             highRefreshSpectrum: snapshot.highRefreshSpectrum
         ) else { return }
 
+        let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
         let shouldPulse = snapshot.isPlaying
             && snapshot.config.enabled
+            && !blockedByBluetooth
             && result.kind != .none
             && !(snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled)
 
@@ -725,7 +741,8 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
 
     private func reconcileEngine() {
         let snapshot = runtimeLock.withLock { $0 }
-        let shouldRun = snapshot.isPlaying && snapshot.config.enabled
+        let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
+        let shouldRun = snapshot.isPlaying && snapshot.config.enabled && !blockedByBluetooth
         if !shouldRun || (snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled) {
             if engineStarted {
                 engineStarted = false

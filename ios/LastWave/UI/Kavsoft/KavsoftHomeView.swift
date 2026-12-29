@@ -1,14 +1,6 @@
 import SwiftUI
 
 
-private enum KavHomeFeed: String, CaseIterable, Identifiable, Sendable {
-    case forYou = "For You"
-    case moods = "Moods"
-    case recent = "Recent"
-
-    var id: String { rawValue }
-}
-
 struct KavsoftHomeView: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
@@ -16,24 +8,20 @@ struct KavsoftHomeView: View {
     @Environment(\.lastWaveBottomClearance) private var bottomClearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var feed: KavHomeFeed = .forYou
+    @State private var selectedFilter: HomeCategoryFilter = .all
+    @State private var playPulse = 0
 
     var body: some View {
         let metrics = layout.metrics
+        let picks = HomeFeedLogic.filteredPicks(appModel.quickPicks, filter: selectedFilter)
+        let moods = HomeFeedLogic.filteredMoods(appModel.moodRadios, filter: selectedFilter)
+
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
-                header
-
-                if !appModel.quickPicks.isEmpty {
-                    featuredPagingCarousel
-                }
-
-                GlassSegmentedControl(
-                    options: KavHomeFeed.allCases,
-                    selection: $feed,
-                    tint: theme.accent,
-                    title: \.rawValue
-                )
+                LastWaveHomeHeader(usesGlass: true)
+                HomeFilterPillsRow(selection: $selectedFilter)
+                HomeEditorialGreeting()
+                HomeInfiniteRadioCard(playPulse: $playPulse)
 
                 if let error = appModel.homeError, appModel.quickPicks.isEmpty, appModel.moodRadios.isEmpty {
                     ErrorBanner(
@@ -49,20 +37,30 @@ struct KavsoftHomeView: View {
                 if appModel.isHomeLoading && appModel.quickPicks.isEmpty && appModel.moodRadios.isEmpty {
                     VStack(spacing: 12) {
                         LoadingShimmerCard(height: 170)
-                        LoadingShimmerCard(height: 132)
+                        LoadingShimmerCard(height: 146)
                     }
                 } else {
-                    feedBody
+                    HomeQuickAccessSection(playPulse: $playPulse)
+                    HomeMoodQuickChipsRow()
+                    discoverSection(picks: picks)
+
+                    if !moods.isEmpty && selectedFilter != .podcasts {
+                        moodStationsGrid(moods: moods)
+                    }
+
+                    if !appModel.history.isEmpty && (selectedFilter == .all || selectedFilter == .music) {
+                        recentListSection
+                    }
                 }
             }
             .padding(.horizontal, metrics.screenPadding)
             .padding(.top, 8)
-            .padding(.bottom, bottomClearance + 16)
+            .padding(.bottom, bottomClearance + 22)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(.bottom)
         .refreshable {
             await appModel.loadHome(force: true)
             await appModel.refreshLibrary()
@@ -83,56 +81,91 @@ struct KavsoftHomeView: View {
                 )
             }
         }
+        .sensoryFeedback(.impact(weight: .medium), trigger: playPulse)
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Listen Now")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(theme.primaryText)
-                Text("Curated mixes & Liquid Glass stage")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.secondaryText)
-            }
-            Spacer(minLength: 8)
-            Button {
-                appModel.selectedTab = .settings
-            } label: {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(theme.accentOnSurface)
-                    .frame(width: 44, height: 44)
-                    .realLiquidGlass(in: Circle(), tint: theme.accent, tintOpacity: 0.14, interactive: true, fallbackColor: theme.surface)
-                    .contentShape(Circle())
-            }
-            .pressScaleFeedback(scale: 0.92)
-            .accessibilityLabel("Open Settings")
-        }
-        .padding(.top, 4)
-    }
-
-    private var featuredPagingCarousel: some View {
-        let cardWidth: CGFloat = layout.metrics.isTablet ? 280 : 236
+    private func discoverSection(picks: [BrowseSection]) -> some View {
+        let cardWidth: CGFloat = layout.metrics.isTablet ? 240 : 196
         let disableMotion = reduceMotion
-        return VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Spotlight", subtitle: "Swipe horizontally to preview")
+        let handpickedTracks = Array(picks.flatMap(\.items).prefix(10))
 
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) {
-                    ForEach(appModel.quickPicks.prefix(8)) { section in
-                        spotlightCard(section, width: cardWidth)
-                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                content
-                                    .scaleEffect(disableMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.93))
-                                    .opacity(phase.isIdentity ? 1.0 : 0.78)
-                            }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(selectedFilter == .podcasts ? "Podcasts" : "Discover")
+                        .font(.system(.title3, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                    Text(selectedFilter == .podcasts ? "Spoken shows & audio episodes" : "Handpicked tracks matched to your taste")
+                        .font(.system(.caption, weight: .medium))
+                        .foregroundStyle(theme.secondaryText)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    if selectedFilter == .podcasts {
+                        appModel.selectedTab = .search
+                        Task { @MainActor in await appModel.search(suggestion: "Podcasts") }
+                    } else if let random = picks.randomElement() {
+                        Task { @MainActor in await appModel.playSection(random) }
+                    } else {
+                        appModel.selectedTab = .search
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 38, height: 38)
+                        .realLiquidGlass(in: Circle(), interactive: true, fallbackColor: theme.surface)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Circle())
+                }
+                .pressScaleFeedback(scale: 0.92)
+                .accessibilityLabel("Explore Discover")
+            }
+
+            if selectedFilter == .podcasts && picks.isEmpty {
+                EmptyStateCard(
+                    symbol: "mic.fill",
+                    title: "Browse Podcasts",
+                    message: "Search shows, tech talks, and long-form episodes on YouTube Music.",
+                    actionTitle: "Search Podcasts"
+                ) {
+                    appModel.selectedTab = .search
+                    Task { @MainActor in await appModel.search(suggestion: "Podcasts") }
+                }
+            } else if !picks.isEmpty {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 14) {
+                        ForEach(picks.prefix(8)) { section in
+                            spotlightCard(section, width: cardWidth)
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    content
+                                        .scaleEffect(disableMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.94))
+                                        .opacity(phase.isIdentity ? 1.0 : 0.80)
+                                }
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+
+                if !handpickedTracks.isEmpty {
+                    LazyVStack(spacing: 8) {
+                        ForEach(Array(handpickedTracks.enumerated()), id: \.element.id) { index, track in
+                            trackRow(track, index: index, list: handpickedTracks, source: "Discover")
+                        }
                     }
                 }
-                .scrollTargetLayout()
+            } else {
+                EmptyStateCard(
+                    symbol: "music.note",
+                    title: "Nothing here yet",
+                    message: "Search for music or pull down to refresh.",
+                    actionTitle: "Search"
+                ) {
+                    appModel.selectedTab = .search
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
         }
     }
 
@@ -143,7 +176,7 @@ struct KavsoftHomeView: View {
             ZStack(alignment: .bottomLeading) {
                 ArtworkImage(
                     url: section.items.first?.artworkUrl,
-                    cornerRadius: 24,
+                    cornerRadius: 22,
                     symbol: "music.note.list",
                     size: width
                 )
@@ -179,9 +212,9 @@ struct KavsoftHomeView: View {
                 .padding(14)
             }
             .frame(width: width, height: width * 0.78)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(theme.hairlineBorder, lineWidth: 0.6)
             )
         }
@@ -189,91 +222,46 @@ struct KavsoftHomeView: View {
         .accessibilityLabel("\(section.title), \(section.items.count) tracks")
     }
 
-    @ViewBuilder
-    private var feedBody: some View {
-        switch feed {
-        case .forYou:
-            let featuredTracks = Array(appModel.quickPicks.flatMap(\.items).prefix(12))
-            if featuredTracks.isEmpty {
-                EmptyStateCard(
-                    symbol: "music.note",
-                    title: "Nothing here yet",
-                    message: "Search for music or pull down to refresh.",
-                    actionTitle: "Search"
-                ) {
-                    appModel.selectedTab = .search
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Quick Picks", subtitle: "Fresh tracks ready to queue")
-                    LazyVStack(spacing: 8) {
-                        ForEach(Array(featuredTracks.enumerated()), id: \.element.id) { index, track in
-                            trackRow(track, index: index, list: featuredTracks, source: "Quick Picks")
-                        }
-                    }
-                }
-            }
-
-        case .moods:
-            if appModel.moodRadios.isEmpty {
-                EmptyStateCard(
-                    symbol: "waveform.circle",
-                    title: "No mood stations",
-                    message: "Pull down to reload moods and mixes.",
-                    actionTitle: "Retry"
-                ) {
-                    Task { @MainActor in await appModel.loadHome(force: true) }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: "Moods & Genres", subtitle: "Tap a station to stream")
-                    let cols = Array(repeating: GridItem(.flexible(), spacing: 12), count: layout.metrics.gridColumns)
-                    LazyVGrid(columns: cols, spacing: 12) {
-                        ForEach(Array(appModel.moodRadios.enumerated()), id: \.element.id) { idx, mood in
-                            Button {
-                                Task { @MainActor in await appModel.playSection(mood) }
-                            } label: {
-                                ZStack(alignment: .bottomLeading) {
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(LinearGradient(colors: [swatchColor(idx), swatchColor(idx + 2).opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(height: 108)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(mood.title)
-                                            .font(.subheadline.weight(.bold))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(2)
-                                        Text("\(mood.items.count) tracks")
-                                            .font(.caption2.weight(.semibold).monospacedDigit())
-                                            .foregroundStyle(.white.opacity(0.8))
-                                    }
-                                    .padding(12)
-                                }
+    private func moodStationsGrid(moods: [BrowseSection]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Moods & Genres", subtitle: "Tap a station to stream")
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 12), count: layout.metrics.gridColumns)
+            LazyVGrid(columns: cols, spacing: 12) {
+                ForEach(Array(moods.enumerated()), id: \.element.id) { idx, mood in
+                    Button {
+                        Task { @MainActor in await appModel.playSection(mood) }
+                    } label: {
+                        ZStack(alignment: .bottomLeading) {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(LinearGradient(colors: [swatchColor(idx), swatchColor(idx + 2).opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(height: 108)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(mood.title)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                Text("\(mood.items.count) tracks")
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.white.opacity(0.8))
                             }
-                            .pressScaleFeedback(scale: 0.96)
+                            .padding(12)
                         }
                     }
+                    .pressScaleFeedback(scale: 0.96)
                 }
             }
+        }
+    }
 
-        case .recent:
-            if appModel.history.isEmpty {
-                EmptyStateCard(
-                    symbol: "clock",
-                    title: "No listening history",
-                    message: "Songs you play will collect here for instant replay.",
-                    actionTitle: "Explore Music"
-                ) {
-                    appModel.selectedTab = .search
-                }
-            } else {
-                let items = Array(appModel.history.prefix(25))
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Recently Played", subtitle: "\(items.count) tracks")
-                    LazyVStack(spacing: 8) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, track in
-                            trackRow(track, index: index, list: items, source: "Recent")
-                        }
-                    }
+    private var recentListSection: some View {
+        let items = Array(appModel.history.prefix(6))
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Recently Played", subtitle: "\(appModel.history.count) tracks", actionTitle: "Library") {
+                appModel.selectedTab = .library
+            }
+            LazyVStack(spacing: 8) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, track in
+                    trackRow(track, index: index, list: appModel.history, source: "Recently Played")
                 }
             }
         }

@@ -54,7 +54,7 @@ struct EeveeShellView: View {
             tabPage(for: .library)
             tabPage(for: .settings)
         }
-        .tint(albumTint ?? colors.spotifyGreen)
+        .tint(theme.glassAdjustedForeground(for: (theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.accent : (albumTint ?? colors.spotifyGreen)))
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
             EeveeAccessoryMiniPlayer(
@@ -146,12 +146,12 @@ struct EeveeShellView: View {
                             .font(.system(size: 10, weight: isSelected ? .bold : .medium))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(isSelected ? .white : colors.secondary)
+                    .foregroundStyle(isSelected ? theme.glassAdjustedForeground(for: (theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.accent : (albumTint ?? colors.spotifyGreen)) : theme.glassUnselectedForeground)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background {
                         if isSelected {
                             Capsule(style: .continuous)
-                                .fill((albumTint ?? colors.spotifyGreen).opacity(0.24))
+                                .fill(theme.glassAdjustedLensTint(for: (theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.accent : (albumTint ?? colors.spotifyGreen)).opacity(theme.isDark ? 0.28 : 0.22))
                                 .matchedGeometryEffect(id: "eeveeTabHighlight", in: tabNS)
                         }
                     }

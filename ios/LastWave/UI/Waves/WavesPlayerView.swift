@@ -104,6 +104,7 @@ struct WavesPlayerView: View {
                 }
             }
         }
+        .presentationBackground(.clear)
         .task(id: currentTrack?.id) {
             isCanvasReady = false
             guard let track = currentTrack else { return }

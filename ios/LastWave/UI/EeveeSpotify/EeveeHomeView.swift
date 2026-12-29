@@ -106,7 +106,7 @@ struct EeveeHomeView: View {
                 } label: {
                     Text(f.rawValue)
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(active ? .black : colors.primary)
+                        .foregroundStyle(active ? colors.onSpotifyGreen : colors.primary)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 34)
                         .background(active ? colors.spotifyGreen : colors.chip, in: Capsule())

@@ -40,7 +40,7 @@ struct ScreenScaffold<Content: View>: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge(.vertical)
+        .softScrollEdge(.bottom)
         .safeAreaInset(edge: .top, spacing: 0) {
             let topBg = theme.isPureBlack
                 ? Color.black

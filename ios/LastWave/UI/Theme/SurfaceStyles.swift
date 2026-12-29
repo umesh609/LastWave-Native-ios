@@ -514,13 +514,12 @@ struct GlassSegmentedControl<Selection: Hashable & Sendable>: View {
     }
 
     var body: some View {
-        let activeTint = tint ?? theme.accent
+        let rawTint = tint ?? theme.accent
+        let lensTint = theme.glassAdjustedLensTint(for: rawTint)
         let lensFallback = reduceTransparency
-            ? activeTint
-            : activeTint.opacity(colorScheme == .light ? 0.16 : 0.24)
-        let lensTextColor: Color = reduceTransparency
-            ? activeTint.contrastingForeground
-            : theme.accentOnSurface
+            ? rawTint
+            : lensTint.opacity(colorScheme == .light ? 0.22 : 0.28)
+        let lensTextColor = theme.glassAdjustedForeground(for: rawTint, reduceTransparency: reduceTransparency)
 
         RealGlassContainer(spacing: 12) {
             HStack(spacing: 2) {
@@ -542,7 +541,7 @@ struct GlassSegmentedControl<Selection: Hashable & Sendable>: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
-                        .foregroundStyle(isSelected ? lensTextColor : theme.secondaryText)
+                        .foregroundStyle(isSelected ? lensTextColor : theme.glassUnselectedForeground)
                         .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Capsule(style: .continuous))
@@ -575,8 +574,8 @@ struct GlassSegmentedControl<Selection: Hashable & Sendable>: View {
                             .frame(width: lensWidth, height: max(frame.height, 36))
                             .realLiquidGlass(
                                 in: Capsule(style: .continuous),
-                                tint: activeTint,
-                                tintOpacity: 0.24,
+                                tint: lensTint,
+                                tintOpacity: colorScheme == .light ? 0.24 : 0.30,
                                 interactive: true,
                                 fallbackColor: lensFallback
                             )

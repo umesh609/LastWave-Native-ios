@@ -87,6 +87,7 @@ struct NowPlayingView: View {
             }
         }
         .foregroundStyle(.white)
+        .presentationBackground(.clear)
         .task(id: currentTrack?.id) {
             guard let track = currentTrack else { return }
             let fallback = theme.meshColors(alpha: 0.95)

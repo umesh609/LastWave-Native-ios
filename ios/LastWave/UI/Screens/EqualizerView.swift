@@ -737,6 +737,21 @@ struct EqualizerView: View {
                         )
                     )
 
+                    ToggleRow(
+                        title: "Disable on Bluetooth Headphones",
+                        subtitle: "Pause beat haptics automatically when audio routes over Bluetooth",
+                        systemImage: "headphones",
+                        tint: theme.accent,
+                        isOn: Binding(
+                            get: { config.disableOnBluetoothHeadphones },
+                            set: { newValue in
+                                var next = haptics.state.config
+                                next.disableOnBluetoothHeadphones = newValue
+                                update(next)
+                            }
+                        )
+                    )
+
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Live Bass Energy")

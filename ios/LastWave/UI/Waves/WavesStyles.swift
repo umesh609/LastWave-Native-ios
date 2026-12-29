@@ -54,10 +54,16 @@ struct WavesColors {
     }
 
     var accent: Color {
-        theme.mode == .light ? Color(hex: 0x17171A) : Color(hex: 0xF4F4F6)
+        if theme.autoAlbumArtColor, theme.dynamicArtworkAccent != nil {
+            return theme.accent
+        }
+        return theme.mode == .light ? Color(hex: 0x17171A) : Color(hex: 0xF4F4F6)
     }
 
     var onAccent: Color {
+        if theme.autoAlbumArtColor, theme.dynamicArtworkAccent != nil {
+            return theme.accent.contrastingForeground
+        }
         switch theme.mode {
         case .light: return Color.white
         case .dark: return Color(hex: 0x0C0C0E)

@@ -122,6 +122,7 @@ struct KavsoftPlayerView: View {
             }
         }
         .foregroundStyle(.white)
+        .presentationBackground(.clear)
         .task(id: currentTrack?.id) {
             isCanvasReady = false
             guard let track = currentTrack else { return }
