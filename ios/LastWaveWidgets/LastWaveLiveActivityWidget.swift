@@ -234,8 +234,12 @@ private func liveProgress(for state: LastWaveNowPlayingAttributes.ContentState) 
             let start = state.updatedAt.addingTimeInterval(-Double(clampedPos) / 1000.0)
             let end = start.addingTimeInterval(Double(state.durationMs) / 1000.0)
             if end > start {
-                ProgressView(timerInterval: start...end, countsDown: false)
-                    .tint(liveActivityAccentColor(for: state))
+                ProgressView(timerInterval: start...end, countsDown: false) {
+                    EmptyView()
+                } currentValueLabel: {
+                    EmptyView()
+                }
+                .tint(liveActivityAccentColor(for: state))
             } else {
                 ProgressView(value: Double(clampedPos), total: Double(max(1, state.durationMs)))
                     .tint(liveActivityAccentColor(for: state))

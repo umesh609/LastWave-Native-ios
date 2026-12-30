@@ -11,7 +11,7 @@ struct LastWaveLockWidget: Widget {
             LockWidgetView(entry: entry)
         }
         .configurationDisplayName("LastWave Lock Screen")
-        .description("Track info, Canvas frame previews, and controls on your Lock Screen.")
+        .description("Track info, artwork preview, and playback progress on your Lock Screen.")
         .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
@@ -43,55 +43,62 @@ private struct LockWidgetView: View {
     }
 
     private var rectangularView: some View {
-        HStack(spacing: 8) {
-            if let data = entry.keyframeData ?? entry.artworkData, let uiImage = UIImage(data: data) {
+        HStack(spacing: 9) {
+            if let data = entry.artworkData ?? entry.keyframeData, let uiImage = UIImage(data: data) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 42, height: 42)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .widgetAccentable()
             } else {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.gray.opacity(0.3))
-                        .frame(width: 42, height: 42)
-                    Image(systemName: "waveform")
-                        .font(.system(size: 18, weight: .bold))
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: entry.snapshot.isPlaying ? "waveform" : "music.note")
+                        .font(.system(size: 18, weight: .semibold))
                         .widgetAccentable()
                 }
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.snapshot.title)
-                    .font(.system(.footnote, design: .rounded, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .lineLimit(1)
                     .widgetAccentable()
 
                 Text(entry.snapshot.artist)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
-                    .opacity(0.8)
+                    .opacity(0.82)
 
                 if entry.snapshot.durationMs > 0 {
                     if entry.snapshot.isPlaying {
                         let start = entry.snapshot.updatedAt.addingTimeInterval(-Double(clampedPosition) / 1000.0)
                         let end = start.addingTimeInterval(Double(entry.snapshot.durationMs) / 1000.0)
                         if end > start {
-                            ProgressView(timerInterval: start...end, countsDown: false)
-                                .tint(.white)
+                            ProgressView(timerInterval: start...end, countsDown: false) {
+                                EmptyView()
+                            } currentValueLabel: {
+                                EmptyView()
+                            }
+                            .tint(.white)
+                                .scaleEffect(x: 1, y: 0.7, anchor: .center)
                         } else {
                             ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
                                 .tint(.white)
+                                .scaleEffect(x: 1, y: 0.7, anchor: .center)
                         }
                     } else {
                         ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
                             .tint(.white)
+                            .scaleEffect(x: 1, y: 0.7, anchor: .center)
                     }
-                } else {
-                    Text(entry.snapshot.qualityBadge ?? "LastWave Lossless")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .opacity(0.7)
+                } else if let label = LastWaveTimelineProvider.shortQualityLabel(entry.snapshot.qualityBadge) {
+                    Text(label)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .opacity(0.72)
                 }
             }
         }
@@ -113,7 +120,7 @@ private struct LockWidgetView: View {
                 ZStack {
                     AccessoryWidgetBackground()
                     Image(systemName: entry.snapshot.isPlaying ? "waveform" : "play.fill")
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: 18, weight: .semibold))
                         .widgetAccentable()
                 }
             }
@@ -122,8 +129,8 @@ private struct LockWidgetView: View {
 
     private var inlineView: some View {
         Label(
-            "\(entry.snapshot.title) — \(entry.snapshot.artist)",
-            systemImage: entry.snapshot.isPlaying ? "waveform" : "pause.fill"
+            entry.snapshot.trackId != nil ? "\(entry.snapshot.title) · \(entry.snapshot.artist)" : "LastWave",
+            systemImage: entry.snapshot.isPlaying ? "waveform" : "music.note"
         )
         .widgetAccentable()
     }
