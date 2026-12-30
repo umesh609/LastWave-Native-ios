@@ -37,6 +37,10 @@ private struct LockWidgetView: View {
         .widgetURL(URL(string: "lastwave://nowplaying"))
     }
 
+    private var clampedPosition: Int64 {
+        guard entry.snapshot.durationMs > 0 else { return 0 }
+        return min(max(0, entry.snapshot.positionMs), entry.snapshot.durationMs)
+    }
 
     private var rectangularView: some View {
         HStack(spacing: 8) {
@@ -70,8 +74,20 @@ private struct LockWidgetView: View {
                     .opacity(0.8)
 
                 if entry.snapshot.durationMs > 0 {
-                    ProgressView(value: Double(entry.snapshot.positionMs), total: Double(entry.snapshot.durationMs))
-                        .tint(.white)
+                    if entry.snapshot.isPlaying {
+                        let start = entry.snapshot.updatedAt.addingTimeInterval(-Double(clampedPosition) / 1000.0)
+                        let end = start.addingTimeInterval(Double(entry.snapshot.durationMs) / 1000.0)
+                        if end > start {
+                            ProgressView(timerInterval: start...end, countsDown: false)
+                                .tint(.white)
+                        } else {
+                            ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
+                                .tint(.white)
+                        }
+                    } else {
+                        ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
+                            .tint(.white)
+                    }
                 } else {
                     Text(entry.snapshot.qualityBadge ?? "LastWave Lossless")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -81,13 +97,12 @@ private struct LockWidgetView: View {
         }
     }
 
-
     private var circularView: some View {
         ZStack {
             if entry.snapshot.durationMs > 0 {
                 Gauge(
-                    value: Double(entry.snapshot.positionMs),
-                    in: 0...Double(entry.snapshot.durationMs)
+                    value: Double(clampedPosition),
+                    in: 0...Double(max(1, entry.snapshot.durationMs))
                 ) {
                     Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 14, weight: .bold))
@@ -104,7 +119,6 @@ private struct LockWidgetView: View {
             }
         }
     }
-
 
     private var inlineView: some View {
         Label(

@@ -39,7 +39,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
@@ -139,7 +139,7 @@ jobs:
 
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LastWave-iOS-build-log
           path: ios/build/xcodebuild.log
@@ -161,7 +161,7 @@ jobs:
           ls -lh LastWave-unsigned.ipa
 
       - name: Upload LastWave-unsigned.ipa artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LastWave-unsigned-ipa
           path: ios/LastWave-unsigned.ipa

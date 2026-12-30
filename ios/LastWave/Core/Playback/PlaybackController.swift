@@ -96,6 +96,9 @@ public final class PlaybackController: PlaybackControllerProtocol {
         PlaybackIntentBridge.shared.registerHandler { [weak self] cmd in
             await self?.handleCommand(cmd)
         }
+        DynamicIslandPreferencesStore.shared.onConfigChanged = { [weak self] in
+            self?.syncLiveActivity(force: true)
+        }
         startTelemetrySync()
     }
 
@@ -484,6 +487,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
                 let fav = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
                 guard let self, self.playRequestToken == token, self.state.currentTrack?.id == track.id else { return }
                 self.state.isFavorite = fav
+                self.publishWidgetSnapshot()
                 try? await cacheStore.upsertTrack(track, markPlayed: true)
             }
         }
@@ -881,6 +885,10 @@ public final class PlaybackController: PlaybackControllerProtocol {
                     let activeLine = lines.lastIndex(where: { $0.startMs <= pos })
                     if self.lyricsState.activeLineIndex != activeLine {
                         self.lyricsState.activeLineIndex = activeLine
+                        if DynamicIslandPreferencesStore.shared.config.isEnabled
+                            && DynamicIslandPreferencesStore.shared.config.showLyricsSnippet {
+                            self.syncLiveActivity(force: false)
+                        }
                     }
                 }
 
@@ -941,5 +949,28 @@ public final class PlaybackController: PlaybackControllerProtocol {
             qualityBadge: state.playingQualityTier?.displayName
         )
         appGroup.saveSnapshot(snapshot)
+        syncLiveActivity(force: true)
+    }
+
+    private func syncLiveActivity(force: Bool) {
+        let lyricText: String? = {
+            guard let index = lyricsState.activeLineIndex,
+                  let lines = lyricsState.current?.lines,
+                  lines.indices.contains(index) else { return nil }
+            return lines[index].text
+        }()
+        let hasArt = appGroup.widgetArtworkURL() != nil || (canvasState.isEnabled && canvasState.localKeyframePath != nil)
+        NowPlayingLiveActivityController.shared.sync(
+            track: state.currentTrack,
+            isPlaying: state.isPlaying,
+            isFavorite: state.isFavorite,
+            isHapticsEnabled: hapticsEngine.state.config.enabled,
+            positionMs: state.positionMs,
+            durationMs: state.durationMs,
+            qualityBadge: state.playingQualityTier?.displayName,
+            lyricLine: lyricText,
+            hasArtwork: hasArt,
+            force: force
+        )
     }
 }

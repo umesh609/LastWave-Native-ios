@@ -1,8 +1,21 @@
 import AppIntents
+import CoreFoundation
 import Foundation
 
 public extension Notification.Name {
     static let lastWaveIntentCommand = Notification.Name("com.lastwave.ios.intentCommand")
+}
+
+private func lastWaveDarwinIntentCallback(
+    _ center: CFNotificationCenter?,
+    _ observer: UnsafeMutableRawPointer?,
+    _ name: CFNotificationName?,
+    _ object: UnsafeRawPointer?,
+    _ userInfo: CFDictionary?
+) {
+    Task { @MainActor in
+        await PlaybackIntentBridge.shared.flushPendingCommandIfNeeded()
+    }
 }
 
 @MainActor
@@ -10,11 +23,13 @@ public final class PlaybackIntentBridge {
     public static let shared = PlaybackIntentBridge()
 
     private var handler: (@MainActor @Sendable (PendingIntentCommand) async -> Void)?
+    private var isDarwinRegistered = false
 
     private init() {}
 
     public func registerHandler(_ handler: @escaping @MainActor @Sendable (PendingIntentCommand) async -> Void) {
         self.handler = handler
+        registerDarwinObserverIfNeeded()
     }
 
     public func dispatch(_ command: PendingIntentCommand) async {
@@ -25,14 +40,45 @@ public final class PlaybackIntentBridge {
             userInfo: ["command": command.rawValue]
         )
         if let handler {
-            _ = AppGroupSync.shared.consumePendingIntentCommand()
+            _ = AppGroupSync.shared.consumePendingIntentCommands()
             await handler(command)
+        } else {
+            AppGroupSync.shared.applyOptimisticIntentToSnapshot(command)
+            postDarwinNotification()
         }
     }
 
     public func flushPendingCommandIfNeeded() async {
-        guard let handler, let pending = AppGroupSync.shared.consumePendingIntentCommand() else { return }
-        await handler(pending)
+        guard let handler else { return }
+        let commands = AppGroupSync.shared.consumePendingIntentCommands()
+        for command in commands {
+            await handler(command)
+        }
+    }
+
+    private func registerDarwinObserverIfNeeded() {
+        guard !isDarwinRegistered else { return }
+        isDarwinRegistered = true
+        let name = CFNotificationName(AppGroupKeys.darwinIntentNotification as CFString)
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            nil,
+            lastWaveDarwinIntentCallback,
+            name.rawValue,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    private func postDarwinNotification() {
+        let name = CFNotificationName(AppGroupKeys.darwinIntentNotification as CFString)
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            name,
+            nil,
+            nil,
+            true
+        )
     }
 }
 

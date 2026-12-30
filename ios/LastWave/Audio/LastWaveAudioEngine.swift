@@ -1516,6 +1516,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         nowPlayingTrackId = nil
         nowPlayingArtwork = nil
         nowPlayingArtworkKey = nil
+        AppGroupSync.shared.removeWidgetArtwork()
         hapticsEngine?.stop()
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
@@ -2072,6 +2073,12 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             guard let image = UIImage(data: data) else { return }
             let artwork = Self.makeArtworkNonisolated(data: data, size: image.size)
             self.nowPlayingArtwork = artwork
+            Task.detached(priority: .utility) {
+                if let thumbData = Self.makeWidgetThumbnailData(from: data, maxPixel: 300) {
+                    AppGroupSync.shared.saveWidgetArtwork(thumbData)
+                    AppGroupSync.shared.reloadWidgets()
+                }
+            }
             guard self.canvasArtwork == nil else { return }
             guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
             updated[MPMediaItemPropertyArtwork] = artwork
@@ -2079,6 +2086,28 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             #endif
         }
     }
+
+    #if canImport(UIKit)
+    private nonisolated static func makeWidgetThumbnailData(from data: Data, maxPixel: CGFloat) -> Data? {
+        guard let image = UIImage(data: data),
+              image.size.width > 1,
+              image.size.height > 1 else { return nil }
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxPixel ? (maxPixel / longest) : 1.0
+        let targetSize = CGSize(
+            width: max(1, (image.size.width * scale).rounded()),
+            height: max(1, (image.size.height * scale).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return resized.jpegData(compressionQuality: 0.72)
+    }
+    #endif
 
     #if canImport(UIKit)
     private nonisolated static func makeArtworkNonisolated(data: Data, size: CGSize) -> MPMediaItemArtwork {

@@ -57,6 +57,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         CADisableMinimumFrameDurationOnPhone: true
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
@@ -110,6 +111,7 @@ targets:
     sources:
       - path: LastWave/Core/Intents/WidgetShared.swift
       - path: LastWave/Core/Intents/LastWaveAppIntents.swift
+      - path: LastWave/Core/Intents/LastWaveLiveActivityAttributes.swift
       - path: LastWaveWidgets
         optional: true
         excludes:

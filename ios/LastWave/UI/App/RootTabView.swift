@@ -97,6 +97,14 @@ struct RootTabView: View {
                 appleMusicShell
             }
 
+            if DynamicIslandPreferencesStore.shared.shouldShowInAppOverlay,
+               !appModel.isNowPlayingPresented,
+               appModel.playback.state.currentTrack != nil {
+                CustomDynamicIslandOverlay()
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)))
+                    .zIndex(180)
+            }
+
             if let toastMessage = appModel.toast {
                 VStack {
                     ToastOverlay(message: toastMessage) {

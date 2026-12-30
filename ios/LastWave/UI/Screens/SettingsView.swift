@@ -54,6 +54,7 @@ struct SettingsView: View {
             VStack(spacing: 22) {
                 appearanceSection
                 displaySection
+                dynamicIslandSection
                 remoteDesktopSection
                 connectionsSection
                 audioStudioSection
@@ -449,6 +450,170 @@ struct SettingsView: View {
                     appModel.showToast("First-launch onboarding reset")
                 }
             )
+        }
+    }
+
+
+    private var dynamicIslandSection: some View {
+        let islandStore = DynamicIslandPreferencesStore.shared
+        let config = islandStore.config
+        let selectedMode = config.mode
+        let selectedStyle = config.style
+
+        return settingsSection("Custom Dynamic Island") {
+            ToggleRow(
+                title: "Custom Dynamic Island",
+                subtitle: "Show live track pill and controls at the top of LastWave",
+                systemImage: "capsule.fill",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { islandStore.config.isEnabled },
+                    set: { enabled in
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                            islandStore.config.isEnabled = enabled
+                        }
+                    }
+                )
+            )
+
+            if config.isEnabled {
+                rowDivider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Mode")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(DynamicIslandMode.allCases) { mode in
+                                ChoiceChip(
+                                    title: mode.displayName,
+                                    isSelected: selectedMode == mode,
+                                    tint: theme.accent
+                                ) {
+                                    withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                                        islandStore.config.mode = mode
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(selectedMode.detail)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                rowDivider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Style")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(DynamicIslandStyle.allCases) { style in
+                                ChoiceChip(
+                                    title: style.displayName,
+                                    isSelected: selectedStyle == style,
+                                    tint: theme.accent
+                                ) {
+                                    withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                                        islandStore.config.style = style
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                rowDivider()
+
+                ToggleRow(
+                    title: "Progress Bar",
+                    subtitle: "Live track progress & elapsed timer in expanded island",
+                    systemImage: "slider.horizontal.below.rectangle",
+                    tint: theme.accent,
+                    isOn: Binding(
+                        get: { islandStore.config.showProgressBar },
+                        set: { islandStore.config.showProgressBar = $0 }
+                    )
+                )
+
+                ToggleRow(
+                    title: "Quality Badge",
+                    subtitle: "Display Hi-Res, Lossless, or stream tier pill",
+                    systemImage: "waveform",
+                    tint: theme.accent,
+                    isOn: Binding(
+                        get: { islandStore.config.showQualityBadge },
+                        set: { islandStore.config.showQualityBadge = $0 }
+                    )
+                )
+
+                ToggleRow(
+                    title: "Synced Lyric Line",
+                    subtitle: "Show active synced lyric line when expanded",
+                    systemImage: "quote.bubble",
+                    tint: theme.accent,
+                    isOn: Binding(
+                        get: { islandStore.config.showLyricsSnippet },
+                        set: { islandStore.config.showLyricsSnippet = $0 }
+                    )
+                )
+
+                ToggleRow(
+                    title: "Playback Controls",
+                    subtitle: "Show Previous, Play/Pause, Next & Favorite controls",
+                    systemImage: "play.circle.fill",
+                    tint: theme.accent,
+                    isOn: Binding(
+                        get: { islandStore.config.showControls },
+                        set: { islandStore.config.showControls = $0 }
+                    )
+                )
+            }
+
+            rowDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(islandStore.isSystemLiveActivityAvailable ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text("System Live Activities")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer(minLength: 6)
+                    Text(islandStore.isSystemLiveActivityAvailable ? "Active" : "Unavailable")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+                }
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(islandStore.isAppGroupAvailable ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text("App Group Widget Sync")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer(minLength: 6)
+                    Text(islandStore.isAppGroupAvailable ? "Active" : "Unavailable")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+                }
+
+                if !islandStore.isAppGroupAvailable || !islandStore.isSystemLiveActivityAvailable {
+                    Text("LiveContainer and free sideloaded builds do not support ActivityKit Live Activities or shared App Group widget syncing. In-App Island stays active inside LastWave.")
+                        .font(.caption2)
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
         }
     }
 

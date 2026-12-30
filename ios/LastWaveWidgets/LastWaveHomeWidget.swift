@@ -21,6 +21,13 @@ private struct HomeWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetRenderingMode) private var renderingMode
 
+    private var subtitleText: String {
+        if !entry.isAppGroupAvailable && entry.snapshot.trackId == nil {
+            return "App Group unavailable"
+        }
+        return entry.snapshot.artist
+    }
+
     var body: some View {
         ZStack {
             switch family {
@@ -58,6 +65,26 @@ private struct HomeWidgetView: View {
         }
     }
 
+    @ViewBuilder
+    private var liveProgressBar: some View {
+        if entry.snapshot.durationMs > 0 {
+            let clampedPos = min(max(0, entry.snapshot.positionMs), entry.snapshot.durationMs)
+            if entry.snapshot.isPlaying {
+                let start = entry.snapshot.updatedAt.addingTimeInterval(-Double(clampedPos) / 1000.0)
+                let end = start.addingTimeInterval(Double(entry.snapshot.durationMs) / 1000.0)
+                if end > start {
+                    ProgressView(timerInterval: start...end, countsDown: false)
+                        .tint(.cyan)
+                } else {
+                    ProgressView(value: Double(clampedPos), total: Double(max(1, entry.snapshot.durationMs)))
+                        .tint(.cyan)
+                }
+            } else {
+                ProgressView(value: Double(clampedPos), total: Double(max(1, entry.snapshot.durationMs)))
+                    .tint(.cyan)
+            }
+        }
+    }
 
     private var smallWidgetView: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -80,20 +107,16 @@ private struct HomeWidgetView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
-                Text(entry.snapshot.artist)
+                Text(subtitleText)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1)
             }
 
-            if entry.snapshot.durationMs > 0 {
-                ProgressView(value: Double(entry.snapshot.positionMs), total: Double(entry.snapshot.durationMs))
-                    .tint(.cyan)
-            }
+            liveProgressBar
         }
         .padding(12)
     }
-
 
     private var mediumWidgetView: some View {
         HStack(spacing: 14) {
@@ -108,6 +131,7 @@ private struct HomeWidgetView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.cyan.opacity(0.2)))
+                            .lineLimit(1)
                     }
                     Spacer()
                     if entry.snapshot.isHapticsEnabled {
@@ -123,22 +147,20 @@ private struct HomeWidgetView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    Text(entry.snapshot.artist)
+                    Text(subtitleText)
                         .font(.system(.caption, design: .rounded, weight: .medium))
                         .foregroundStyle(.white.opacity(0.7))
                         .lineLimit(1)
                 }
 
-                if entry.snapshot.durationMs > 0 {
-                    ProgressView(value: Double(entry.snapshot.positionMs), total: Double(entry.snapshot.durationMs))
-                        .tint(.cyan)
-                }
+                liveProgressBar
 
                 HStack(spacing: 16) {
                     Button(intent: PreviousTrackIntent()) {
                         Image(systemName: "backward.fill")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
+                            .frame(minWidth: 28, minHeight: 28)
                     }
                     .buttonStyle(.plain)
 
@@ -146,6 +168,7 @@ private struct HomeWidgetView: View {
                         Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.white)
+                            .frame(minWidth: 32, minHeight: 28)
                     }
                     .buttonStyle(.plain)
 
@@ -153,6 +176,7 @@ private struct HomeWidgetView: View {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
+                            .frame(minWidth: 28, minHeight: 28)
                     }
                     .buttonStyle(.plain)
 
@@ -162,6 +186,7 @@ private struct HomeWidgetView: View {
                         Image(systemName: entry.snapshot.isFavorite ? "heart.fill" : "heart")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(entry.snapshot.isFavorite ? .red : .white.opacity(0.8))
+                            .frame(minWidth: 28, minHeight: 28)
                     }
                     .buttonStyle(.plain)
                 }
@@ -170,7 +195,6 @@ private struct HomeWidgetView: View {
         }
         .padding(14)
     }
-
 
     private var largeWidgetView: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -189,7 +213,7 @@ private struct HomeWidgetView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    Text(entry.snapshot.artist)
+                    Text(subtitleText)
                         .font(.system(.subheadline, design: .rounded, weight: .medium))
                         .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
@@ -212,10 +236,7 @@ private struct HomeWidgetView: View {
                     .foregroundStyle(.white.opacity(0.6))
             }
 
-            if entry.snapshot.durationMs > 0 {
-                ProgressView(value: Double(entry.snapshot.positionMs), total: Double(entry.snapshot.durationMs))
-                    .tint(.cyan)
-            }
+            liveProgressBar
 
             HStack(spacing: 24) {
                 Button(intent: PreviousTrackIntent()) {
@@ -254,7 +275,8 @@ private struct HomeWidgetView: View {
     }
 
     private func artworkView(size: CGFloat?) -> some View {
-        Group {
+        let iconSize = size.map { $0 * 0.4 } ?? 32
+        return Group {
             if let data = entry.keyframeData ?? entry.artworkData, let uiImage = UIImage(data: data) {
                 Image(uiImage: uiImage)
                     .resizable()
@@ -263,7 +285,7 @@ private struct HomeWidgetView: View {
                 ZStack {
                     LinearGradient(colors: [.blue.opacity(0.6), .purple.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: "music.note")
-                        .font(.system(size: size != nil ? size! * 0.4 : 32, weight: .bold))
+                        .font(.system(size: iconSize, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                 }
             }

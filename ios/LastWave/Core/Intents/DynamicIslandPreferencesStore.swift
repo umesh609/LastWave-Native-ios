@@ -1,0 +1,77 @@
+import Foundation
+import Observation
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
+
+@MainActor
+@Observable
+public final class DynamicIslandPreferencesStore {
+    public static let shared = DynamicIslandPreferencesStore()
+
+    public var config: DynamicIslandConfig {
+        didSet {
+            guard config != oldValue else { return }
+            persist()
+            onConfigChanged?()
+        }
+    }
+
+    @ObservationIgnored public var onConfigChanged: (@MainActor () -> Void)?
+
+    public init() {
+        if let data = AppGroupSync.shared.defaults.data(forKey: AppGroupKeys.dynamicIslandConfig),
+           let decoded = try? JSONDecoder().decode(DynamicIslandConfig.self, from: data) {
+            self.config = decoded
+        } else {
+            self.config = .default
+        }
+    }
+
+    public var isRunningInLiveContainer: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["LC_HOME_PATH"] != nil { return true }
+        if let bundleID = Bundle.main.bundleIdentifier?.lowercased(), bundleID.contains("livecontainer") {
+            return true
+        }
+        if Bundle.main.bundlePath.range(of: "livecontainer", options: .caseInsensitive) != nil {
+            return true
+        }
+        if NSHomeDirectory().range(of: "livecontainer", options: .caseInsensitive) != nil {
+            return true
+        }
+        return false
+    }
+
+    public var isAppGroupAvailable: Bool {
+        AppGroupSync.shared.isUsingSharedContainer && !isRunningInLiveContainer
+    }
+
+    public var isSystemLiveActivityAvailable: Bool {
+        guard !isRunningInLiveContainer else { return false }
+        #if canImport(ActivityKit)
+        return ActivityAuthorizationInfo().areActivitiesEnabled
+        #else
+        return false
+        #endif
+    }
+
+    public var shouldShowInAppOverlay: Bool {
+        guard config.isEnabled else { return false }
+        return config.mode == .inAppOverlay || config.mode == .both
+    }
+
+    public var shouldRunSystemLiveActivity: Bool {
+        guard config.isEnabled, isSystemLiveActivityAvailable else { return false }
+        return config.mode == .systemLiveActivity || config.mode == .both
+    }
+
+    public func setEnabled(_ enabled: Bool) {
+        config.isEnabled = enabled
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(config) else { return }
+        AppGroupSync.shared.defaults.set(data, forKey: AppGroupKeys.dynamicIslandConfig)
+    }
+}
