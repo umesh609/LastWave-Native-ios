@@ -847,7 +847,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         guard let contents = root["contents"] as? [String: Any] else { return nil }
         if let tabbed = contents["tabbedSearchResultsRenderer"] as? [String: Any],
            let tabs = tabbed["tabs"] as? [[String: Any]], !tabs.isEmpty {
-            let selectedTab = tabs.first { (["tabRenderer"] as? [String: Any])?["selected"] as? Bool == true } ?? tabs[0]
+            let selectedTab = tabs.first { ($0["tabRenderer"] as? [String: Any])?["selected"] as? Bool == true } ?? tabs[0]
             let tabRenderer = selectedTab["tabRenderer"] as? [String: Any]
             let tabContent = tabRenderer?["content"] as? [String: Any]
             let sectionList = tabContent?["sectionListRenderer"] as? [String: Any]
@@ -935,7 +935,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         }
 
         let normQuery = normalizeSearchText(query)
-        let queryTokens = normQuery.split(separator: " ").map(String.init).filter { !.isEmpty }
+        let queryTokens = normQuery.split(separator: " ").map(String.init).filter { !$0.isEmpty }
         let queryTokenSet = Set(queryTokens)
 
         let scored: [(candidate: SearchCandidate, score: Int)] = orderedIds.compactMap { vid in
@@ -1084,7 +1084,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         guard let firstScalar = lower.unicodeScalars.first, CharacterSet.decimalDigits.contains(firstScalar) else {
             return false
         }
-        return suffixes.contains { lower.hasSuffix() }
+        return suffixes.contains { lower.hasSuffix($0) }
     }
 
     private func extractTracksRecursively(from node: Any) -> [PlayableTrack] {

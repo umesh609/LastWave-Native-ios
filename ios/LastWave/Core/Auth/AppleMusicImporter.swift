@@ -39,7 +39,7 @@ public actor AppleMusicImporter: AppleMusicImportProtocol {
 
         for playlist in allPlaylists {
             let detailed = try? await playlist.with([.tracks])
-            var entries: [Playlist.Entry] = []
+            var entries: [Track] = []
             if var batch = detailed?.tracks {
                 entries.append(contentsOf: batch)
                 var guardPages = 0

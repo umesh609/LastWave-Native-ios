@@ -574,7 +574,7 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         guard let firstScalar = lower.unicodeScalars.first, CharacterSet.decimalDigits.contains(firstScalar) else {
             return false
         }
-        return suffixes.contains { lower.hasSuffix() }
+        return suffixes.contains { lower.hasSuffix($0) }
     }
 
     private func parseResponsiveItem(_ item: [String: Any]) -> PlayableTrack? {
