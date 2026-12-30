@@ -83,8 +83,9 @@ public final class NowPlayingLiveActivityController {
         let content = ActivityContent(state: contentState, staleDate: now.addingTimeInterval(isPlaying ? 900 : 1800))
 
         if let existing = Activity<LastWaveNowPlayingAttributes>.activities.first {
+            let existingId = existing.id
             Task {
-                await existing.update(content)
+                await Self.updateActivity(id: existingId, content: content)
             }
         } else {
             do {
@@ -105,13 +106,30 @@ public final class NowPlayingLiveActivityController {
         lastPushedHaptics = nil
         lastPushedConfig = nil
         #if canImport(ActivityKit)
-        let active = Activity<LastWaveNowPlayingAttributes>.activities
-        guard !active.isEmpty else { return }
-        for activity in active {
-            Task {
-                await activity.end(nil, dismissalPolicy: .immediate)
-            }
+        let ids = Activity<LastWaveNowPlayingAttributes>.activities.map(\.id)
+        guard !ids.isEmpty else { return }
+        Task {
+            await Self.endActivities(ids: ids)
         }
         #endif
     }
+
+    #if canImport(ActivityKit)
+    private nonisolated static func updateActivity(
+        id: String,
+        content: ActivityContent<LastWaveNowPlayingAttributes.ContentState>
+    ) async {
+        guard let target = Activity<LastWaveNowPlayingAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        await target.update(content)
+    }
+
+    private nonisolated static func endActivities(ids: [String]) async {
+        let idSet = Set(ids)
+        for activity in Activity<LastWaveNowPlayingAttributes>.activities where idSet.contains(activity.id) {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+    #endif
 }
