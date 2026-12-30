@@ -57,13 +57,11 @@ public final class DynamicIslandPreferencesStore {
     }
 
     public var shouldShowInAppOverlay: Bool {
-        guard config.isEnabled else { return false }
-        return config.mode == .inAppOverlay || config.mode == .both
+        false
     }
 
     public var shouldRunSystemLiveActivity: Bool {
-        guard config.isEnabled, isSystemLiveActivityAvailable else { return false }
-        return config.mode == .systemLiveActivity || config.mode == .both
+        config.isEnabled && isSystemLiveActivityAvailable
     }
 
     public func setEnabled(_ enabled: Bool) {

@@ -31,9 +31,10 @@ struct KavsoftShellView: View {
 
     private var playbackState: PlaybackState { appModel.playback.state }
     private var currentTrack: PlayableTrack? { playbackState.currentTrack }
+    private var isBottomMiniPlayer: Bool { MiniPlayerLayoutPreferencesStore.shared.config.placement == .bottom }
 
     private var bottomClearance: CGFloat {
-        let mini: CGFloat = currentTrack != nil ? layout.metrics.miniPlayerHeight + 12 : 0
+        let mini: CGFloat = (isBottomMiniPlayer && currentTrack != nil) ? layout.metrics.miniPlayerHeight + 12 : 0
         return mini + 72 + 24
     }
 
@@ -67,7 +68,7 @@ struct KavsoftShellView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: currentTrack != nil ? 176 : 108)
+                .frame(height: (isBottomMiniPlayer && currentTrack != nil) ? 176 : 108)
                 .frame(maxWidth: .infinity)
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
@@ -76,7 +77,7 @@ struct KavsoftShellView: View {
 
                 RealGlassContainer(spacing: 16) {
                     VStack(spacing: 10) {
-                        if let track = currentTrack {
+                        if isBottomMiniPlayer, let track = currentTrack {
                             kavsoftMiniPlayer(track: track)
                                 .frame(maxWidth: 560)
                                 .realGlassEffectID("kavMiniPlayer", in: kavDockNS)
@@ -98,6 +99,11 @@ struct KavsoftShellView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .zIndex(10)
+
+                if !isBottomMiniPlayer, currentTrack != nil {
+                    AdaptiveMiniPlayerDock()
+                        .zIndex(15)
+                }
             }
 
             if appModel.isNowPlayingPresented {

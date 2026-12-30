@@ -19,6 +19,7 @@ struct WavesShellView: View {
     private var colors: WavesColors { WavesColors(theme: theme) }
     private var playbackState: PlaybackState { appModel.playback.state }
     private var currentTrack: PlayableTrack? { playbackState.currentTrack }
+    private var isBottomMiniPlayer: Bool { MiniPlayerLayoutPreferencesStore.shared.config.placement == .bottom }
 
     private var usesSystemBar: Bool {
         if #available(iOS 26.1, *) {
@@ -28,7 +29,7 @@ struct WavesShellView: View {
     }
 
     private var fallbackClearance: CGFloat {
-        let mini: CGFloat = currentTrack != nil ? 72 : 0
+        let mini: CGFloat = (isBottomMiniPlayer && currentTrack != nil) ? 72 : 0
         return mini + 76
     }
 
@@ -39,6 +40,11 @@ struct WavesShellView: View {
                 systemBarShell
             } else {
                 fallbackShell
+            }
+
+            if !isBottomMiniPlayer, !appModel.isNowPlayingPresented, currentTrack != nil {
+                AdaptiveMiniPlayerDock()
+                    .zIndex(15)
             }
         }
         .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
@@ -63,14 +69,14 @@ struct WavesShellView: View {
         }
         .tint((theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.glassSelectedForeground : colors.primary)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
+        .tabViewBottomAccessory(isEnabled: isBottomMiniPlayer && currentTrack != nil && !appModel.isNowPlayingPresented) {
             WavesAccessoryMiniPlayer(
                 namespace: namespace,
                 playTogglePulse: $playTogglePulse,
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, currentTrack != nil ? 38 : 22)
+        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? 38 : 22)
     }
 
     private func tabPage(for tab: AppTab) -> some View {
@@ -113,7 +119,7 @@ struct WavesShellView: View {
             if !appModel.isNowPlayingPresented {
                 RealGlassContainer(spacing: 18) {
                     VStack(spacing: 8) {
-                        if let track = currentTrack {
+                        if isBottomMiniPlayer, let track = currentTrack {
                             let surface = WavesArtworkColors(meshColors: appModel.artworkMeshColors).surface(for: scheme, amoled: theme.isPureBlack)
                             WavesMiniPlayerContent(
                                 track: track,

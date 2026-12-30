@@ -50,6 +50,10 @@ struct RootTabView: View {
         playbackState.currentTrack
     }
 
+    private var isBottomMiniPlayer: Bool {
+        MiniPlayerLayoutPreferencesStore.shared.config.placement == .bottom
+    }
+
     private var usesSystemTabBar: Bool {
         if #available(iOS 26.1, *) {
             return UIDevice.current.userInterfaceIdiom == .phone
@@ -58,7 +62,7 @@ struct RootTabView: View {
     }
 
     private var bottomClearance: CGFloat {
-        let mini: CGFloat = currentTrack != nil ? layout.metrics.miniPlayerHeight + 14 : 0
+        let mini: CGFloat = (isBottomMiniPlayer && currentTrack != nil) ? layout.metrics.miniPlayerHeight + 14 : 0
         return mini + 72 + 24
     }
 
@@ -95,14 +99,6 @@ struct RootTabView: View {
                 )
             case .appleMusic:
                 appleMusicShell
-            }
-
-            if DynamicIslandPreferencesStore.shared.shouldShowInAppOverlay,
-               !appModel.isNowPlayingPresented,
-               appModel.playback.state.currentTrack != nil {
-                CustomDynamicIslandOverlay()
-                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)))
-                    .zIndex(180)
             }
 
             if let toastMessage = appModel.toast {
@@ -200,6 +196,11 @@ struct RootTabView: View {
             } else {
                 appleMusicFloatingShell
             }
+
+            if !isBottomMiniPlayer, !appModel.isNowPlayingPresented, currentTrack != nil {
+                AdaptiveMiniPlayerDock()
+                    .zIndex(15)
+            }
         }
         .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
             appModel.flushPendingArtistRequest()
@@ -219,14 +220,14 @@ struct RootTabView: View {
         }
         .tint(theme.glassSelectedForeground)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
+        .tabViewBottomAccessory(isEnabled: isBottomMiniPlayer && currentTrack != nil && !appModel.isNowPlayingPresented) {
             AppleMusicAccessoryMiniPlayer(
                 namespace: playerNS,
                 playTogglePulse: $playTogglePulse,
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, currentTrack != nil ? 38 : 22)
+        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? 38 : 22)
     }
 
     private func appleMusicTabPage(for tab: AppTab) -> some View {
@@ -270,7 +271,7 @@ struct RootTabView: View {
             if !appModel.isNowPlayingPresented {
                 RealGlassContainer(spacing: 24) {
                     VStack(spacing: 8) {
-                        if currentTrack != nil {
+                        if isBottomMiniPlayer && currentTrack != nil {
                             miniPlayerPill
                                 .frame(maxWidth: 560)
                                 .padding(.horizontal, max(layout.metrics.screenPadding, 12))

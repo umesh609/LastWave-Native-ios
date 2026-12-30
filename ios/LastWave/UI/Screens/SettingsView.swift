@@ -55,6 +55,7 @@ struct SettingsView: View {
                 appearanceSection
                 displaySection
                 dynamicIslandSection
+                miniPlayerSection
                 remoteDesktopSection
                 connectionsSection
                 audioStudioSection
@@ -457,13 +458,12 @@ struct SettingsView: View {
     private var dynamicIslandSection: some View {
         let islandStore = DynamicIslandPreferencesStore.shared
         let config = islandStore.config
-        let selectedMode = config.mode
         let selectedStyle = config.style
 
-        return settingsSection("Custom Dynamic Island") {
+        return settingsSection("System Dynamic Island") {
             ToggleRow(
-                title: "Custom Dynamic Island",
-                subtitle: "Show live track pill and controls at the top of LastWave",
+                title: "System Dynamic Island",
+                subtitle: "Show live track & controls on Dynamic Island and Lock Screen via Live Activities",
                 systemImage: "capsule.fill",
                 tint: theme.accent,
                 isOn: Binding(
@@ -477,35 +477,6 @@ struct SettingsView: View {
             )
 
             if config.isEnabled {
-                rowDivider()
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Mode")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.secondaryText)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(DynamicIslandMode.allCases) { mode in
-                                ChoiceChip(
-                                    title: mode.displayName,
-                                    isSelected: selectedMode == mode,
-                                    tint: theme.accent
-                                ) {
-                                    withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
-                                        islandStore.config.mode = mode
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Text(selectedMode.detail)
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
                 rowDivider()
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -607,12 +578,128 @@ struct SettingsView: View {
                 }
 
                 if !islandStore.isAppGroupAvailable || !islandStore.isSystemLiveActivityAvailable {
-                    Text("LiveContainer and free sideloaded builds do not support ActivityKit Live Activities or shared App Group widget syncing. In-App Island stays active inside LastWave.")
+                    Text("System Dynamic Island requires a signed build with ActivityKit enabled. Sideloaded and LiveContainer builds disable Live Activities and shared App Groups.")
                         .font(.caption2)
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
                 }
+            }
+        }
+    }
+
+    private var miniPlayerSection: some View {
+        let miniStore = MiniPlayerLayoutPreferencesStore.shared
+        let config = miniStore.config
+        let selected = config.placement
+        let columns = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ]
+
+        return settingsSection("Mini-Player Position") {
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(MiniPlayerPlacement.allCases) { placement in
+                    let isSelected = selected == placement
+                    Button {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            miniStore.setPlacement(placement)
+                        }
+                    } label: {
+                        VStack(spacing: 8) {
+                            MiniPlayerPlacementPreview(
+                                placement: placement,
+                                circleEdge: config.circleEdge,
+                                circleVerticalFraction: config.circleVerticalFraction,
+                                showProgressRing: config.showProgressRing,
+                                isSelected: isSelected
+                            )
+
+                            Text(placement.displayName)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(isSelected ? theme.accentOnSurface : theme.primaryText)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 96)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 8)
+                        .background {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(isSelected ? theme.accent.opacity(theme.isDark ? 0.18 : 0.12) : theme.subtleFill)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(isSelected ? theme.accent : theme.hairlineBorder, lineWidth: isSelected ? 1.5 : 0.7)
+                                )
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .pressScaleFeedback(scale: 0.96)
+                    .accessibilityLabel("\(placement.displayName): \(placement.detail)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            Text(selected.detail)
+                .font(.caption)
+                .foregroundStyle(theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            rowDivider()
+
+            if selected == .floatingCircle {
+                ToggleRow(
+                    title: "Progress Ring",
+                    subtitle: "Show circular playback progress around the floating bubble",
+                    systemImage: "circle.dashed",
+                    tint: theme.accent,
+                    isOn: Binding(
+                        get: { miniStore.config.showProgressRing },
+                        set: { miniStore.config.showProgressRing = $0 }
+                    )
+                )
+            }
+
+            if selected == .leadingEdge || selected == .trailingEdge {
+                ToggleRow(
+                    title: "Compact Side Controls",
+                    subtitle: "Include Previous and Next buttons in the side pill",
+                    systemImage: "sidebar.right",
+                    tint: theme.accent,
+                    isOn: Binding(
+                        get: { miniStore.config.showSideControls },
+                        set: { miniStore.config.showSideControls = $0 }
+                    )
+                )
+            }
+
+            ToggleRow(
+                title: "Auto-Collapse on Scroll",
+                subtitle: "Tuck playback chrome tighter while scrolling lists",
+                systemImage: "arrow.up.and.down.text.horizontal",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { miniStore.config.autoCollapseOnScroll },
+                    set: { miniStore.config.autoCollapseOnScroll = $0 }
+                )
+            )
+
+            if config != .default {
+                rowDivider()
+                Button {
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                        miniStore.reset()
+                    }
+                } label: {
+                    HStack {
+                        Label("Reset Mini-Player Position", systemImage: "arrow.counterclockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.accentOnSurface)
+                        Spacer()
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .pressScaleFeedback(scale: 0.98)
             }
         }
     }
@@ -1010,5 +1097,89 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+private struct MiniPlayerPlacementPreview: View {
+    let placement: MiniPlayerPlacement
+    let circleEdge: MiniPlayerEdge
+    let circleVerticalFraction: Double
+    let showProgressRing: Bool
+    let isSelected: Bool
+
+    @Environment(ThemeController.self) private var theme
+
+    var body: some View {
+        let activeTint = isSelected ? theme.accent : theme.primaryText.opacity(0.70)
+        let phoneFill = theme.isDark ? Color(hex: 0x101014) : Color(hex: 0xFFFFFF)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(phoneFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(theme.hairline, lineWidth: 1.0)
+                )
+
+            VStack(spacing: 0) {
+                Capsule(style: .continuous)
+                    .fill(theme.secondaryText.opacity(0.45))
+                    .frame(width: 12, height: 3)
+                    .padding(.top, 4)
+
+                Spacer(minLength: 0)
+
+                if placement == .bottom {
+                    Capsule(style: .continuous)
+                        .fill(activeTint)
+                        .frame(width: 24, height: 5)
+                        .padding(.bottom, 3)
+                }
+
+                Capsule(style: .continuous)
+                    .fill(theme.secondaryText.opacity(0.28))
+                    .frame(width: 22, height: 3)
+                    .padding(.bottom, 4)
+            }
+
+            if placement == .leadingEdge {
+                HStack {
+                    Capsule(style: .continuous)
+                        .fill(activeTint)
+                        .frame(width: 5, height: 16)
+                        .padding(.leading, 3)
+                        .offset(y: 3)
+                    Spacer(minLength: 0)
+                }
+            } else if placement == .trailingEdge {
+                HStack {
+                    Spacer(minLength: 0)
+                    Capsule(style: .continuous)
+                        .fill(activeTint)
+                        .frame(width: 5, height: 16)
+                        .padding(.trailing, 3)
+                        .offset(y: 3)
+                }
+            } else if placement == .floatingCircle {
+                let yOffset = -12.0 + circleVerticalFraction * 24.0
+                HStack {
+                    if circleEdge == .trailing { Spacer(minLength: 0) }
+                    ZStack {
+                        if showProgressRing {
+                            Circle()
+                                .stroke(activeTint.opacity(0.45), lineWidth: 1.4)
+                                .frame(width: 11, height: 11)
+                        }
+                        Circle()
+                            .fill(activeTint)
+                            .frame(width: 7, height: 7)
+                    }
+                    .padding(.horizontal, 4)
+                    .offset(y: yOffset)
+                    if circleEdge == .leading { Spacer(minLength: 0) }
+                }
+            }
+        }
+        .frame(width: 36, height: 60)
     }
 }

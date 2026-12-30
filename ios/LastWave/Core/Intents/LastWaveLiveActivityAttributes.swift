@@ -56,7 +56,7 @@ public struct DynamicIslandConfig: Codable, Sendable, Equatable, Hashable {
 
     public static let `default` = DynamicIslandConfig(
         isEnabled: false,
-        mode: .both,
+        mode: .systemLiveActivity,
         style: .waveform,
         showProgressBar: true,
         showQualityBadge: true,
@@ -66,7 +66,7 @@ public struct DynamicIslandConfig: Codable, Sendable, Equatable, Hashable {
 
     public init(
         isEnabled: Bool = false,
-        mode: DynamicIslandMode = .both,
+        mode: DynamicIslandMode = .systemLiveActivity,
         style: DynamicIslandStyle = .waveform,
         showProgressBar: Bool = true,
         showQualityBadge: Bool = true,

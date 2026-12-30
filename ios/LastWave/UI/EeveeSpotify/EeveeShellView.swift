@@ -17,6 +17,7 @@ struct EeveeShellView: View {
     private var playbackState: PlaybackState { appModel.playback.state }
     private var currentTrack: PlayableTrack? { playbackState.currentTrack }
     private var albumTint: Color? { colors.albumTint(from: appModel.artworkMeshColors) }
+    private var isBottomMiniPlayer: Bool { MiniPlayerLayoutPreferencesStore.shared.config.placement == .bottom }
 
     private var usesSystemTabBar: Bool {
         if #available(iOS 26.1, *) {
@@ -26,7 +27,7 @@ struct EeveeShellView: View {
     }
 
     private var fallbackClearance: CGFloat {
-        let mini: CGFloat = currentTrack != nil ? 70 : 0
+        let mini: CGFloat = (isBottomMiniPlayer && currentTrack != nil) ? 70 : 0
         return mini + 76
     }
 
@@ -37,6 +38,11 @@ struct EeveeShellView: View {
                 systemBarShell
             } else {
                 floatingGlassShell
+            }
+
+            if !isBottomMiniPlayer, !appModel.isNowPlayingPresented, currentTrack != nil {
+                AdaptiveMiniPlayerDock()
+                    .zIndex(15)
             }
         }
         .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
@@ -58,14 +64,14 @@ struct EeveeShellView: View {
         }
         .tint(theme.glassAdjustedForeground(for: (theme.autoAlbumArtColor && theme.dynamicArtworkAccent != nil) ? theme.accent : (albumTint ?? colors.spotifyGreen)))
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: currentTrack != nil && !appModel.isNowPlayingPresented) {
+        .tabViewBottomAccessory(isEnabled: isBottomMiniPlayer && currentTrack != nil && !appModel.isNowPlayingPresented) {
             EeveeAccessoryMiniPlayer(
                 namespace: namespace,
                 playTogglePulse: $playTogglePulse,
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, currentTrack != nil ? 38 : 22)
+        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? 38 : 22)
     }
 
     private func tabPage(for tab: AppTab) -> some View {
@@ -100,7 +106,7 @@ struct EeveeShellView: View {
             if !appModel.isNowPlayingPresented {
                 RealGlassContainer(spacing: 20) {
                     VStack(spacing: 8) {
-                        if let track = currentTrack {
+                        if isBottomMiniPlayer, let track = currentTrack {
                             EeveeMiniPlayerRow(
                                 track: track,
                                 namespace: namespace,
