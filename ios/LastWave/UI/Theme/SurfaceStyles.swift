@@ -23,10 +23,19 @@ private struct LastWaveBottomClearanceKey: EnvironmentKey {
     static let defaultValue: CGFloat = 160
 }
 
+private struct LastWaveRootTopInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 public extension EnvironmentValues {
     var lastWaveBottomClearance: CGFloat {
         get { self[LastWaveBottomClearanceKey.self] }
         set { self[LastWaveBottomClearanceKey.self] = newValue }
+    }
+
+    var lastWaveRootTopInset: CGFloat {
+        get { self[LastWaveRootTopInsetKey.self] }
+        set { self[LastWaveRootTopInsetKey.self] = newValue }
     }
 }
 

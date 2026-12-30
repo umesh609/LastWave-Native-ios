@@ -55,6 +55,9 @@ struct KavsoftPlayerView: View {
         let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.95, 1.0 - dragProgress * 0.04) : 1.0)
 
         ZStack {
+            Color.black
+                .ignoresSafeArea(.all)
+
             ZStack {
                 NowPlayingBackdrop(
                     artworkUrl: currentTrack?.artworkUrl,
@@ -114,7 +117,6 @@ struct KavsoftPlayerView: View {
                 }
                 .scaleEffect(dragScale)
                 .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
-                .opacity(1.0 - Double(dragProgress) * 0.22)
                 .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
                 .onChange(of: isSplit, initial: true) { _, val in
                     if isSplitStage != val { isSplitStage = val }
@@ -133,6 +135,7 @@ struct KavsoftPlayerView: View {
             if !active { isCanvasReady = false }
         }
         .onDisappear {
+            dismissDragY = 0
             seekFlashTask?.cancel()
             seekFlashTask = nil
         }
@@ -152,10 +155,7 @@ struct KavsoftPlayerView: View {
                         withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { dismissDragY = 0 }
                         return
                     }
-                    dismissDragY = 0
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                        appModel.isNowPlayingPresented = false
-                    }
+                    appModel.isNowPlayingPresented = false
                 }
         )
         .sheet(isPresented: $showQueueSheet) {
@@ -270,9 +270,7 @@ struct KavsoftPlayerView: View {
         return RealGlassContainer(spacing: 16) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                        appModel.isNowPlayingPresented = false
-                    }
+                    appModel.isNowPlayingPresented = false
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 17, weight: .semibold))
@@ -291,10 +289,11 @@ struct KavsoftPlayerView: View {
                     if let badge = qualityBadgeText {
                         Text(badge)
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(stageAccent)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3)
-                            .realLiquidGlass(in: Capsule(style: .continuous), variant: variant, tint: stageAccent, tintOpacity: 0.2, interactive: false, fallbackColor: stageAccent.opacity(0.22))
+                            .realLiquidGlass(in: Capsule(style: .continuous), variant: variant, tint: stageAccent, tintOpacity: 0.34, interactive: false, fallbackColor: stageAccent.opacity(0.36))
+                            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
                     } else {
                         Text("PLAYING FROM")
                             .font(.system(size: 10, weight: .bold))

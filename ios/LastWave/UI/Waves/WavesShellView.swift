@@ -72,8 +72,7 @@ struct WavesShellView: View {
     }
 
     private func tabPage(for tab: AppTab) -> some View {
-        ZStack {
-            colors.background.ignoresSafeArea()
+        Group {
             switch tab {
             case .home:
                 WavesHomeView(onOpenStats: { showStatsSheet = true })
@@ -85,6 +84,8 @@ struct WavesShellView: View {
                 SettingsView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { colors.background.ignoresSafeArea() }
         .tabItem { Label(tab.title, systemImage: tab.symbol) }
         .tag(tab)
     }
@@ -126,7 +127,7 @@ struct WavesShellView: View {
                             .realGlassTransitionMatched()
                             .contentShape(Capsule())
                             .onTapGesture {
-                                withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                                appModel.isNowPlayingPresented = true
                             }
                             .gesture(miniSwipeGesture)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -192,7 +193,7 @@ struct WavesShellView: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if abs(dy) > abs(dx), dy < -24 {
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                    appModel.isNowPlayingPresented = true
                 } else if dx < -56 {
                     skipPulse += 1
                     Task { await appModel.playback.skipNext() }
@@ -220,12 +221,13 @@ private struct WavesAccessoryMiniPlayer: View {
                 track: track,
                 namespace: namespace,
                 compactInline: placement == .inline,
+                isSystemAccessory: true,
                 playTogglePulse: $playTogglePulse,
                 skipPulse: $skipPulse
             )
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                appModel.isNowPlayingPresented = true
             }
         }
     }
@@ -235,6 +237,7 @@ private struct WavesMiniPlayerContent: View {
     let track: PlayableTrack
     let namespace: Namespace.ID
     let compactInline: Bool
+    var isSystemAccessory: Bool = false
     @Binding var playTogglePulse: Int
     @Binding var skipPulse: Int
 
@@ -245,23 +248,24 @@ private struct WavesMiniPlayerContent: View {
     var body: some View {
         let state = appModel.playback.state
         let c = WavesColors(theme: theme)
-        let coverSide: CGFloat = compactInline ? 34 : 48
+        let coverSide: CGFloat = isSystemAccessory ? (compactInline ? 26 : 34) : (compactInline ? 34 : 48)
+        let coverCorner: CGFloat = isSystemAccessory ? (compactInline ? 6 : 8) : coverSide / 2
         let canvasActive = !appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
         let duration = max(state.durationMs, 1)
         let progress = CGFloat(min(max(Double(state.positionMs) / Double(duration), 0), 1))
 
         HStack(spacing: 4) {
-            HStack(spacing: 12) {
+            HStack(spacing: isSystemAccessory ? 10 : 12) {
                 Group {
                     if canvasActive, let canvas = appModel.playback.canvasState.current {
                         CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: true, fallbackURL: canvas.fallbackURL)
                             .frame(width: coverSide, height: coverSide)
-                            .clipShape(Circle())
+                            .clipShape(RoundedRectangle(cornerRadius: coverCorner, style: .continuous))
                     } else {
-                        ArtworkImage(url: track.artworkUrl, cornerRadius: coverSide / 2, symbol: "music.note", size: coverSide)
+                        ArtworkImage(url: track.artworkUrl, cornerRadius: coverCorner, symbol: "music.note", size: coverSide)
                     }
                 }
-                .matchedGeometryEffect(id: "playerArtwork", in: namespace)
+                .modifier(ConditionalMatchedArtwork(active: !isSystemAccessory, namespace: namespace))
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(track.title)
@@ -309,7 +313,8 @@ private struct WavesMiniPlayerContent: View {
                 .accessibilityLabel("Next")
             }
         }
-        .padding(.horizontal, compactInline ? 6 : 8)
+        .padding(.leading, isSystemAccessory ? (compactInline ? 10 : 12) : (compactInline ? 6 : 8))
+        .padding(.trailing, 8)
         .overlay(alignment: .bottom) {
             if !compactInline {
                 GeometryReader { proxy in
@@ -327,6 +332,19 @@ private struct WavesMiniPlayerContent: View {
                 .padding(.bottom, 3)
                 .accessibilityHidden(true)
             }
+        }
+    }
+}
+private struct ConditionalMatchedArtwork: ViewModifier {
+    let active: Bool
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if active {
+            content.matchedGeometryEffect(id: "playerArtwork", in: namespace)
+        } else {
+            content
         }
     }
 }

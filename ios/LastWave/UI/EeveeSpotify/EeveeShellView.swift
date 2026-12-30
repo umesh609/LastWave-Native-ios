@@ -67,8 +67,7 @@ struct EeveeShellView: View {
     }
 
     private func tabPage(for tab: AppTab) -> some View {
-        ZStack {
-            colors.background.ignoresSafeArea()
+        Group {
             switch tab {
             case .home: EeveeHomeView()
             case .search: EeveeSearchView()
@@ -76,6 +75,8 @@ struct EeveeShellView: View {
             case .settings: SettingsView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { colors.background.ignoresSafeArea() }
         .tabItem { Label(tab.title, systemImage: tab.symbol) }
         .tag(tab)
     }
@@ -112,7 +113,7 @@ struct EeveeShellView: View {
                             .realGlassTransitionMatched()
                             .contentShape(Capsule())
                             .onTapGesture {
-                                withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                                appModel.isNowPlayingPresented = true
                             }
                             .gesture(miniSwipeGesture)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -174,7 +175,7 @@ struct EeveeShellView: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if abs(dy) > abs(dx), dy < -28 {
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                    appModel.isNowPlayingPresented = true
                 } else if dx < -54 {
                     skipPulse += 1
                     Task { await appModel.playback.skipNext() }
@@ -202,12 +203,13 @@ private struct EeveeAccessoryMiniPlayer: View {
                 track: track,
                 namespace: namespace,
                 compactInline: placement == .inline,
+                isSystemAccessory: true,
                 playTogglePulse: $playTogglePulse,
                 skipPulse: $skipPulse
             )
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                appModel.isNowPlayingPresented = true
             }
         }
     }
@@ -217,6 +219,7 @@ private struct EeveeMiniPlayerRow: View {
     let track: PlayableTrack
     let namespace: Namespace.ID
     let compactInline: Bool
+    var isSystemAccessory: Bool = false
     @Binding var playTogglePulse: Int
     @Binding var skipPulse: Int
 
@@ -229,7 +232,8 @@ private struct EeveeMiniPlayerRow: View {
     var body: some View {
         let state = appModel.playback.state
         let c = EeveeColors(theme: theme)
-        let coverSide: CGFloat = compactInline ? 34 : 44
+        let coverSide: CGFloat = isSystemAccessory ? (compactInline ? 26 : 34) : (compactInline ? 34 : 44)
+        let coverCorner: CGFloat = isSystemAccessory ? (compactInline ? 6 : 8) : 12
         let canvasActive = !appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
         let duration = max(state.durationMs, 1)
         let progress = CGFloat(min(max(Double(state.positionMs) / Double(duration), 0), 1))
@@ -239,13 +243,13 @@ private struct EeveeMiniPlayerRow: View {
                 if canvasActive, let canvas = appModel.playback.canvasState.current {
                     CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: true, fallbackURL: canvas.fallbackURL)
                         .frame(width: coverSide, height: coverSide)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: coverCorner, style: .continuous))
                 } else {
-                    ArtworkImage(url: track.artworkUrl, cornerRadius: 12, symbol: "music.note", size: coverSide)
+                    ArtworkImage(url: track.artworkUrl, cornerRadius: coverCorner, symbol: "music.note", size: coverSide)
                 }
             }
-            .padding(.vertical, compactInline ? 0 : artworkBreathingRoom)
-            .matchedGeometryEffect(id: "playerArtwork", in: namespace)
+            .padding(.vertical, (compactInline || isSystemAccessory) ? 0 : artworkBreathingRoom)
+            .modifier(EeveeConditionalMatchedArtwork(active: !isSystemAccessory, namespace: namespace))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
@@ -291,7 +295,8 @@ private struct EeveeMiniPlayerRow: View {
                 .accessibilityLabel("Next")
             }
         }
-        .padding(.horizontal, compactInline ? 6 : 10)
+        .padding(.leading, isSystemAccessory ? (compactInline ? 10 : 12) : (compactInline ? 6 : 10))
+        .padding(.trailing, isSystemAccessory ? 8 : (compactInline ? 6 : 10))
         .overlay(alignment: .bottom) {
             if !compactInline {
                 GeometryReader { proxy in
@@ -308,6 +313,19 @@ private struct EeveeMiniPlayerRow: View {
                 .padding(.bottom, 3)
                 .accessibilityHidden(true)
             }
+        }
+    }
+}
+private struct EeveeConditionalMatchedArtwork: ViewModifier {
+    let active: Bool
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if active {
+            content.matchedGeometryEffect(id: "playerArtwork", in: namespace)
+        } else {
+            content
         }
     }
 }

@@ -57,6 +57,22 @@ struct KavsoftShellView: View {
             .transition(reduceMotion ? .opacity : .opacity.animation(.easeInOut(duration: 0.18)))
 
             if !appModel.isNowPlayingPresented {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: theme.background.opacity(0.72), location: 0.45),
+                        .init(color: theme.background.opacity(0.95), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: currentTrack != nil ? 176 : 108)
+                .frame(maxWidth: .infinity)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .zIndex(9)
+
                 RealGlassContainer(spacing: 16) {
                     VStack(spacing: 10) {
                         if let track = currentTrack {
@@ -336,8 +352,12 @@ struct KavsoftShellView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 1.5)
         }
+        .background {
+            Capsule(style: .continuous)
+                .fill(theme.surface.opacity(theme.isDark ? 0.64 : 0.80))
+        }
         .clipShape(Capsule(style: .continuous))
-        .realLiquidGlass(in: Capsule(style: .continuous), tint: theme.accent, tintOpacity: 0.14, interactive: true)
+        .realLiquidGlass(in: Capsule(style: .continuous), tint: theme.accent, tintOpacity: 0.16, interactive: true)
         .contentShape(Capsule(style: .continuous))
         .scaleEffect(
             x: (miniDragY < 0 && !reduceMotion) ? max(0.97, 1.0 + miniDragY / 2400) : 1.0,
@@ -347,9 +367,7 @@ struct KavsoftShellView: View {
         .offset(y: miniDragY < 0 ? -pow(-miniDragY, 0.78) * 1.4 : min(miniDragY * 0.22, 14))
         .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: miniDragY == 0)
         .onTapGesture {
-            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                appModel.isNowPlayingPresented = true
-            }
+            appModel.isNowPlayingPresented = true
         }
         .gesture(
             DragGesture(minimumDistance: 16)
@@ -375,9 +393,7 @@ struct KavsoftShellView: View {
                             Task { await appModel.playback.skipPrevious() }
                         }
                     } else if dy < -36 && abs(dy) > abs(dx) {
-                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                            appModel.isNowPlayingPresented = true
-                        }
+                        appModel.isNowPlayingPresented = true
                     }
                 }
         )
@@ -388,9 +404,7 @@ struct KavsoftShellView: View {
                 Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart")
             }
             Button {
-                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                    appModel.isNowPlayingPresented = true
-                }
+                appModel.isNowPlayingPresented = true
             } label: {
                 Label("Open Now Playing", systemImage: "arrow.up.left.and.arrow.down.right")
             }

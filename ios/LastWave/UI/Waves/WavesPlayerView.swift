@@ -122,7 +122,7 @@ struct WavesPlayerView: View {
             DragGesture(minimumDistance: 36)
                 .onEnded { value in
                     guard value.translation.height > 110, abs(value.translation.width) < 90 else { return }
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = false }
+                    appModel.isNowPlayingPresented = false
                 }
         )
         .sheet(isPresented: $showQueueSheet) { QueueSheet() }
@@ -144,13 +144,14 @@ struct WavesPlayerView: View {
 
     private func frostedCover(url: String?) -> some View {
         GeometryReader { proxy in
-            ArtworkImage(url: url, cornerRadius: 0, symbol: "music.note", size: 120)
-                .frame(width: 120, height: 120)
-                .saturation(1.6)
-                .blur(radius: 20, opaque: true)
+            let side = max(proxy.size.width, proxy.size.height) * 1.18
+            ArtworkImage(url: url, cornerRadius: 0, symbol: "music.note", size: 240)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: side, height: side)
+                .saturation(1.45)
+                .blur(radius: 46, opaque: true)
                 .overlay { (scheme == .dark ? Color.black : Color.white).opacity(WavesCoverFrost.veil) }
-                .scaleEffect(x: (proxy.size.width / 120) * 1.25, y: (proxy.size.height / 120) * 1.25)
-                .frame(width: proxy.size.width, height: proxy.size.height)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
                 .clipped()
         }
         .opacity(WavesCoverFrost.strength)
@@ -197,7 +198,7 @@ struct WavesPlayerView: View {
         return RealGlassContainer(spacing: 14) {
             HStack {
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = false }
+                    appModel.isNowPlayingPresented = false
                 } label: {
                     Image(systemName: "chevron.down")
                 }
@@ -271,7 +272,6 @@ struct WavesPlayerView: View {
         squareCanvas: CanvasArtwork?
     ) -> some View {
         let isCompact = !isWide && showLyrics
-        let gap = Spacer(minLength: 10).frame(maxHeight: isWide ? 36 : .infinity)
 
         return VStack(spacing: 0) {
             if isCompact {
@@ -305,7 +305,8 @@ struct WavesPlayerView: View {
             }
 
             Group {
-                gap
+                Spacer(minLength: 10)
+                    .frame(maxHeight: isWide ? 28 : 44)
                 WavesRippleSeekBar(
                     positionMs: playbackState.positionMs,
                     durationMs: playbackState.durationMs,
@@ -321,10 +322,14 @@ struct WavesPlayerView: View {
                         }
                     }
                 )
-                gap
+                Spacer(minLength: 12)
+                    .frame(maxHeight: isWide ? 18 : 22)
                 transportRow(track: track)
-                gap
+                Spacer(minLength: 10)
+                    .frame(maxHeight: isWide ? 16 : 20)
                 bottomRow
+                Spacer(minLength: 4)
+                    .frame(maxHeight: 10)
             }
             .padding(.horizontal, WavesMetrics.margin)
         }
@@ -374,6 +379,20 @@ struct WavesPlayerView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(Color.black.opacity(0.62), in: Capsule())
+            }
+        }
+        .overlay(alignment: .top) {
+            if bleedHeight != nil {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(scheme == .dark ? 0.52 : 0.24), location: 0.0),
+                        .init(color: .black.opacity(scheme == .dark ? 0.20 : 0.08), location: 0.20),
+                        .init(color: .clear, location: 0.36)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
             }
         }
         .mask {
@@ -530,7 +549,7 @@ struct WavesPlayerView: View {
             .accessibilityLabel("Shuffle")
 
             HStack(spacing: 0) {
-                WavesAirPlayRouteButton()
+                WavesAirPlayRouteButton(accent: c.accent)
                     .frame(maxWidth: .infinity, minHeight: 52)
                 Color.primary.opacity(0.14).frame(width: 1, height: 22)
                 Button {
@@ -603,13 +622,20 @@ struct WavesPlayerView: View {
 
 @MainActor
 private struct WavesAirPlayRouteButton: UIViewRepresentable {
+    let accent: Color
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.prioritizesVideoDevices = false
         picker.backgroundColor = .clear
+        picker.tintColor = .label
+        picker.activeTintColor = UIColor(accent)
         picker.tintAdjustmentMode = .normal
         return picker
     }
 
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        uiView.tintColor = .label
+        uiView.activeTintColor = UIColor(accent)
+    }
 }

@@ -148,7 +148,7 @@ struct WavesLibraryView: View {
                 compactTile("History", symbol: "clock.fill", count: appModel.history.count) { segment = .history }
                 compactTile("Playlists", symbol: "square.stack.fill", count: appModel.syncedPlaylists.count) { segment = .playlists }
                 compactTile("Queued", symbol: "list.bullet", count: appModel.playback.state.queue.items.count) {
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = true }
+                    appModel.isNowPlayingPresented = true
                 }
             }
         }

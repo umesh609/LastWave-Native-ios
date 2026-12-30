@@ -446,9 +446,7 @@ struct HomeInfiniteRadioCard: View {
 
                     if let active = appModel.playback.state.currentTrack {
                         Button {
-                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                                appModel.isNowPlayingPresented = true
-                            }
+                            appModel.isNowPlayingPresented = true
                         } label: {
                             HStack(spacing: 5) {
                                 PlayingBarsView(isAnimating: appModel.playback.state.isPlaying, color: theme.accentOnSurface, barCount: 3)

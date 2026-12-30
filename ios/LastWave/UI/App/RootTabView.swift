@@ -40,6 +40,7 @@ struct RootTabView: View {
     @State private var miniPlayerDragY: CGFloat = 0
     @State private var playTogglePulse = 0
     @State private var skipPulse = 0
+    @State private var rootTopSafeInset: CGFloat = 0
 
     private var playbackState: PlaybackState {
         appModel.playback.state
@@ -120,10 +121,20 @@ struct RootTabView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
             layout.syncLiveScreen(size: newSize, store: devicePrefs)
         }
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onChange(of: geo.safeAreaInsets.top, initial: true) { _, val in
+                        if val > 0 && rootTopSafeInset != val {
+                            rootTopSafeInset = val
+                        }
+                    }
+            }
+        }
+        .environment(\.lastWaveRootTopInset, rootTopSafeInset)
         .preferredColorScheme(theme.colorScheme)
         .tint(theme.accent)
         .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: playbackState.isPlaying)
-        .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: appModel.isNowPlayingPresented)
         .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: theme.uiStyle)
         .sensoryFeedback(.impact(weight: .medium), trigger: playTogglePulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
@@ -201,8 +212,7 @@ struct RootTabView: View {
     }
 
     private func appleMusicTabPage(for tab: AppTab) -> some View {
-        ZStack {
-            AppBackdrop().ignoresSafeArea()
+        Group {
             switch tab {
             case .home:
                 HomeView()
@@ -214,6 +224,8 @@ struct RootTabView: View {
                 SettingsView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AppBackdrop().ignoresSafeArea() }
         .tabItem { Label(tab.title, systemImage: tab.symbol) }
         .tag(tab)
     }
@@ -414,9 +426,7 @@ struct RootTabView: View {
             )
             .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: miniPlayerDragY == 0)
             .onTapGesture {
-                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                    appModel.isNowPlayingPresented = true
-                }
+                appModel.isNowPlayingPresented = true
             }
             .gesture(
                 DragGesture(minimumDistance: 16)
@@ -442,9 +452,7 @@ struct RootTabView: View {
                                 Task { await appModel.playback.skipPrevious() }
                             }
                         } else if dy < -36 && abs(dy) > abs(dx) {
-                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                                appModel.isNowPlayingPresented = true
-                            }
+                            appModel.isNowPlayingPresented = true
                         }
                     }
             )
@@ -459,9 +467,7 @@ struct RootTabView: View {
                     Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart")
                 }
                 Button {
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                        appModel.isNowPlayingPresented = true
-                    }
+                    appModel.isNowPlayingPresented = true
                 } label: {
                     Label("Open Now Playing", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
@@ -623,7 +629,8 @@ private struct AppleMusicAccessoryMiniPlayer: View {
             let isPlaying = state.isPlaying
             let isBuffering = state.isBuffering
             let isFavorite = appModel.isFavorite(trackId: track.id)
-            let artSize: CGFloat = compactInline ? 32 : 42
+            let artSize: CGFloat = compactInline ? 26 : 34
+            let artCorner: CGFloat = compactInline ? 6 : 8
             let canvasActive = !appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && appModel.playback.canvasState.current != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
 
             HStack(spacing: compactInline ? 8 : 10) {
@@ -631,19 +638,17 @@ private struct AppleMusicAccessoryMiniPlayer: View {
                     if canvasActive, let canvas = appModel.playback.canvasState.current {
                         CanvasVideoView(url: canvas.localSquareVideoURL ?? canvas.videoURL, isEnabled: true, fallbackURL: canvas.fallbackURL)
                             .frame(width: artSize, height: artSize)
-                            .clipShape(RoundedRectangle(cornerRadius: LastWaveRadius.artworkThumb, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: artCorner, style: .continuous))
                     } else {
                         ArtworkImage(
                             url: track.artworkUrl,
-                            cornerRadius: LastWaveRadius.artworkThumb,
+                            cornerRadius: artCorner,
                             symbol: "music.note",
                             size: artSize
                         )
                     }
                 }
-                .scaleEffect((isPlaying && !reduceMotion) ? 1.03 : 1.0)
                 .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: isPlaying)
-                .matchedGeometryEffect(id: "playerArtwork", in: namespace)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(track.title)
@@ -695,12 +700,11 @@ private struct AppleMusicAccessoryMiniPlayer: View {
                     .accessibilityLabel("Next Track")
                 }
             }
-            .padding(.horizontal, compactInline ? 6 : 8)
+            .padding(.leading, compactInline ? 10 : 12)
+            .padding(.trailing, 8)
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                    appModel.isNowPlayingPresented = true
-                }
+                appModel.isNowPlayingPresented = true
             }
             .gesture(
                 DragGesture(minimumDistance: 24)
@@ -716,9 +720,7 @@ private struct AppleMusicAccessoryMiniPlayer: View {
                                 Task { await appModel.playback.skipPrevious() }
                             }
                         } else if dy < -36 && abs(dy) > abs(dx) {
-                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                                appModel.isNowPlayingPresented = true
-                            }
+                            appModel.isNowPlayingPresented = true
                         }
                     }
             )
@@ -729,9 +731,7 @@ private struct AppleMusicAccessoryMiniPlayer: View {
                     Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart")
                 }
                 Button {
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                        appModel.isNowPlayingPresented = true
-                    }
+                    appModel.isNowPlayingPresented = true
                 } label: {
                     Label("Open Now Playing", systemImage: "arrow.up.left.and.arrow.down.right")
                 }

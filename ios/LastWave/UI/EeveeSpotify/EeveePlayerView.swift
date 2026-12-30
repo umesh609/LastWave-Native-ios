@@ -114,7 +114,7 @@ struct EeveePlayerView: View {
             DragGesture(minimumDistance: 36)
                 .onEnded { value in
                     guard value.translation.height > 110, abs(value.translation.width) < 90 else { return }
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = false }
+                    appModel.isNowPlayingPresented = false
                 }
         )
         .sheet(isPresented: $showQueueSheet) { QueueSheet() }
@@ -156,13 +156,14 @@ struct EeveePlayerView: View {
                 utilityRow
 
                 lyricsCard
+                    .padding(.top, 4)
             }
             .padding(.horizontal, horizontalPad)
             .padding(.top, 6)
-            .padding(.bottom, 24)
+            .padding(.bottom, 38)
         }
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(.bottom)
     }
 
     private func isCompactHeight(_ size: CGSize) -> Bool {
@@ -188,7 +189,7 @@ struct EeveePlayerView: View {
                     .padding(.vertical, 8)
                 }
                 .scrollIndicators(.hidden)
-                .softScrollEdge()
+                .softScrollEdge(.bottom)
                 .frame(maxWidth: 420)
             }
             .padding(.horizontal, 20)
@@ -224,7 +225,7 @@ struct EeveePlayerView: View {
         return RealGlassContainer(spacing: 14) {
             HStack(spacing: 8) {
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { appModel.isNowPlayingPresented = false }
+                    appModel.isNowPlayingPresented = false
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 17, weight: .bold))
@@ -346,7 +347,9 @@ struct EeveePlayerView: View {
                 Text(currentTrack?.title ?? "Not Playing")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.90)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(currentTrack?.artist ?? "Choose a track")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white.opacity(0.75))
@@ -600,7 +603,8 @@ struct EeveePlayerView: View {
                         .foregroundStyle(.white.opacity(0.75))
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .eeveeLiquidGlass(
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous),

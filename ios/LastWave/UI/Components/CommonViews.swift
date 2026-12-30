@@ -11,9 +11,16 @@ struct ScreenScaffold<Content: View>: View {
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(\.lastWaveBottomClearance) private var bottomClearance
+    @Environment(\.lastWaveRootTopInset) private var rootTopInset
+    @State private var localTopInset: CGFloat = 0
 
     var body: some View {
         let metrics = layout.metrics
+        let compensatingTop = max(0, rootTopInset - localTopInset)
+        let topBg = theme.isPureBlack
+            ? Color.black
+            : (theme.mode == .light ? Color(hex: 0xF2F2F7) : Color(hex: 0x0C0C0E))
+
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
                 if title != nil || subtitle != nil {
@@ -34,29 +41,37 @@ struct ScreenScaffold<Content: View>: View {
                 content()
             }
             .padding(.horizontal, metrics.screenPadding)
-            .padding(.top, 8)
+            .padding(.top, 14 + compensatingTop)
             .padding(.bottom, bottomClearance + 24)
             .frame(maxWidth: metrics.maxContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         .softScrollEdge(.bottom)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            let topBg = theme.isPureBlack
-                ? Color.black
-                : (theme.mode == .light ? Color(hex: 0xF2F2F7) : Color(hex: 0x0C0C0E))
-            Color.clear
-                .frame(height: 8)
-                .background(
-                    LinearGradient(
-                        colors: [topBg.opacity(0.96), topBg.opacity(0.75), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .ignoresSafeArea(edges: .top)
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onChange(of: geo.safeAreaInsets.top, initial: true) { _, val in
+                        if localTopInset != val { localTopInset = val }
+                    }
+            }
+        }
+        .overlay(alignment: .top) {
+            VStack(spacing: 0) {
+                if compensatingTop > 0 {
+                    topBg
+                        .frame(height: compensatingTop)
+                }
+                LinearGradient(
+                    colors: [topBg, topBg.opacity(0.84), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                .frame(height: 14)
+            }
+            .background(topBg.ignoresSafeArea(edges: .top))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .background {
             if showsBackdrop {

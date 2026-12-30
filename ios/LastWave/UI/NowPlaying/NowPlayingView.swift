@@ -49,7 +49,7 @@ struct NowPlayingView: View {
     }
 
     private var stageAccent: Color {
-        theme.readableAccent(against: Color(hex: 0x141416))
+        theme.readableAccent(against: Color(hex: 0x141416), minimumRatio: 5.5)
     }
 
     var body: some View {
@@ -57,8 +57,12 @@ struct NowPlayingView: View {
         let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.95, 1.0 - dragProgress * 0.04) : 1.0)
 
         ZStack {
+            Color.black
+                .ignoresSafeArea(.all)
+
             stageBackground(isSplit: false)
                 .ignoresSafeArea(.all)
+                .compositingGroup()
 
             GeometryReader { geo in
                 let isSplit = geo.size.width > geo.size.height && (layout.metrics.isTablet || geo.size.width >= 540)
@@ -82,7 +86,6 @@ struct NowPlayingView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .scaleEffect(dragScale)
                 .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
-                .opacity(1.0 - Double(dragProgress) * 0.22)
                 .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
             }
         }
@@ -95,6 +98,7 @@ struct NowPlayingView: View {
             await appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
         }
         .onDisappear {
+            dismissDragY = 0
             seekFlashTask?.cancel()
             seekFlashTask = nil
         }
@@ -116,10 +120,7 @@ struct NowPlayingView: View {
                         }
                         return
                     }
-                    dismissDragY = 0
-                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                        appModel.isNowPlayingPresented = false
-                    }
+                    appModel.isNowPlayingPresented = false
                 }
         )
         .sheet(isPresented: $showQueueSheet) {
@@ -174,7 +175,7 @@ struct NowPlayingView: View {
                 .ignoresSafeArea()
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: currentTrack?.id)
+
     }
 
 
@@ -258,9 +259,7 @@ struct NowPlayingView: View {
             HStack(spacing: 6) {
                 HStack {
                     Button {
-                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
-                            appModel.isNowPlayingPresented = false
-                        }
+                        appModel.isNowPlayingPresented = false
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 17, weight: .semibold))
@@ -574,22 +573,26 @@ struct NowPlayingView: View {
                         HStack(spacing: 5) {
                             PlayingBarsView(
                                 isAnimating: playbackState.isPlaying && appModel.playback.hapticsEngine.state.isActive,
-                                color: stageAccent,
+                                color: .white,
                                 barCount: 3
                             )
                             Text("Haptics")
                                 .font(.system(size: 10, weight: .bold))
                         }
-                        .foregroundStyle(stageAccent)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 11)
                         .frame(minHeight: 36)
                         .realLiquidGlass(
                             in: Capsule(style: .continuous),
                             variant: glassVariant,
                             tint: stageAccent,
-                            tintOpacity: 0.24,
+                            tintOpacity: 0.36,
                             interactive: true,
-                            fallbackColor: stageAccent.opacity(0.22)
+                            fallbackColor: stageAccent.opacity(0.38)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.26), lineWidth: 0.65)
                         )
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -739,20 +742,25 @@ struct NowPlayingView: View {
         HStack(spacing: 5) {
             Image(systemName: symbol)
                 .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.92))
             Text(title)
                 .font(.system(size: 10, weight: .bold))
                 .lineLimit(1)
         }
-        .foregroundStyle(isActive ? stageAccent : .white)
+        .foregroundStyle(.white)
         .padding(.horizontal, 11)
         .frame(minHeight: 34)
         .realLiquidGlass(
             in: Capsule(style: .continuous),
             variant: glassVariant,
             tint: isActive ? stageAccent : nil,
-            tintOpacity: 0.22,
+            tintOpacity: isActive ? 0.36 : 0.16,
             interactive: true,
-            fallbackColor: (isActive ? stageAccent : Color.white).opacity(isActive ? 0.22 : 0.12)
+            fallbackColor: isActive ? stageAccent.opacity(0.38) : Color.white.opacity(0.14)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(isActive ? Color.white.opacity(0.28) : Color.white.opacity(0.14), lineWidth: 0.65)
         )
     }
 
