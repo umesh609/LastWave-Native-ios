@@ -585,7 +585,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
 
     private func fetchOptionalSearchResult(query: String?, params: String?, regionCode: String) async -> Result<Data, Error>? {
         guard let query else { return nil }
-        return await fetchSearchResult(query: query, params: params, regionCode: region)
+        return await fetchSearchResult(query: query, params: params, regionCode: regionCode)
     }
 
     private func fetchSearchResult(query: String, params: String?, regionCode: String) async -> Result<Data, Error> {
