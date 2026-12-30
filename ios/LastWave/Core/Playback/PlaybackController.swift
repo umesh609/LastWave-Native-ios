@@ -92,6 +92,15 @@ public final class PlaybackController: PlaybackControllerProtocol {
             self.publishWidgetSnapshot()
             self.notifySessionChanged()
         }
+        audioEngine.onPlaybackStateChanged = { [weak self] in
+            guard let self else { return }
+            self.state.isPlaying = self.audioEngine.isPlaying
+            self.state.positionMs = self.audioEngine.currentPositionMs
+            if self.audioEngine.durationMs > 0 {
+                self.state.durationMs = self.audioEngine.durationMs
+            }
+            self.publishWidgetSnapshot()
+        }
 
         PlaybackIntentBridge.shared.registerHandler { [weak self] cmd in
             await self?.handleCommand(cmd)
@@ -857,13 +866,21 @@ public final class PlaybackController: PlaybackControllerProtocol {
                 if self.state.positionMs != enginePosition {
                     self.state.positionMs = enginePosition
                 }
+                var needsExternalSync = false
                 let engineDuration = self.audioEngine.durationMs
                 if engineDuration > 0, self.state.durationMs != engineDuration {
+                    if abs(self.state.durationMs - engineDuration) > 500 {
+                        needsExternalSync = true
+                    }
                     self.state.durationMs = engineDuration
                 }
                 let engineIsPlaying = self.audioEngine.isPlaying
                 if self.state.isPlaying != engineIsPlaying {
                     self.state.isPlaying = engineIsPlaying
+                    needsExternalSync = true
+                }
+                if needsExternalSync {
+                    self.publishWidgetSnapshot()
                 }
                 let routeName = self.audioEngine.activeRoute?.name ?? "Speaker"
                 if self.state.outputRouteName != routeName {

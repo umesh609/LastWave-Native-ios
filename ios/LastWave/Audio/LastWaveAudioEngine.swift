@@ -601,6 +601,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public var onRemoteCommand: (@MainActor @Sendable (PendingIntentCommand) async -> Void)?
     public var onSeekCommand: (@MainActor @Sendable (Int64) async -> Void)?
     public var onPlaybackError: (@MainActor @Sendable (String) async -> Void)?
+    public var onPlaybackStateChanged: (@MainActor @Sendable () -> Void)?
 
     public var hasActiveMedia: Bool {
         if isUsingStreamingPlayer {
@@ -1303,6 +1304,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         if let currentTrack, let activeStream {
             updateNowPlaying(track: currentTrack, stream: activeStream)
         }
+        onPlaybackStateChanged?()
     }
 
     public func resume() {
@@ -1346,6 +1348,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
         hapticsEngine?.start()
         updateNowPlaying(track: track, stream: stream)
+        onPlaybackStateChanged?()
     }
 
     public func seek(toMs positionMs: Int64) {
@@ -1385,6 +1388,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         if let currentTrack, let activeStream {
             updateNowPlaying(track: currentTrack, stream: activeStream)
         }
+        onPlaybackStateChanged?()
     }
 
     public func setVolume(_ volume: Float) {
@@ -2025,10 +2029,12 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         nowPlayingTrackId = track.id
         let totalMs = durationMs > 0 ? durationMs : (track.durationMs ?? 0)
         var info: [String: Any] = [
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
             MPMediaItemPropertyPlaybackDuration: Double(totalMs) / 1000.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(currentPositionMs) / 1000.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(clampedRate(effects.rate)) : 0.0
         ]
         if let album = track.album, !album.isEmpty {

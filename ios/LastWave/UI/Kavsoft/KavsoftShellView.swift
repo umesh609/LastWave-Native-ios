@@ -15,6 +15,7 @@ struct KavsoftShellView: View {
     @Binding var skipPulse: Int
 
     @Namespace private var kavDockNS
+    @Namespace private var kavMorphNS
     @Environment(ThemeController.self) private var theme
     @Environment(LayoutPreferences.self) private var layout
     @Environment(LastWaveAppModel.self) private var appModel
@@ -80,7 +81,7 @@ struct KavsoftShellView: View {
                                 .frame(maxWidth: 560)
                                 .realGlassEffectID("kavMiniPlayer", in: kavDockNS)
                                 .realGlassTransitionMatched()
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                                .transition(.opacity)
                         }
 
                         HStack(spacing: 10) {
@@ -99,13 +100,24 @@ struct KavsoftShellView: View {
                 .zIndex(10)
             }
 
+            if appModel.isNowPlayingPresented {
+                KavsoftPlayerView(namespace: kavMorphNS)
+                    .transition(.opacity)
+                    .zIndex(50)
+            }
         }
         .environment(\.lastWaveBottomClearance, bottomClearance)
+        .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: appModel.isNowPlayingPresented)
         .sensoryFeedback(.selection, trigger: appModel.selectedTab)
-        .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
-            appModel.flushPendingArtistRequest()
-        }) {
-            KavsoftPlayerView(namespace: namespace)
+        .onChange(of: appModel.isNowPlayingPresented) { wasPresented, isPresented in
+            if wasPresented && !isPresented {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(240))
+                    if !appModel.isNowPlayingPresented {
+                        appModel.flushPendingArtistRequest()
+                    }
+                }
+            }
         }
     }
 
@@ -287,17 +299,19 @@ struct KavsoftShellView: View {
             }
             .scaleEffect((isPlaying && !reduceMotion) ? 1.03 : 1.0)
             .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: isPlaying)
-            .matchedGeometryEffect(id: "playerArtwork", in: namespace)
+            .matchedGeometryEffect(id: "kavPlayerArtwork", in: kavMorphNS)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(1)
+                    .matchedGeometryEffect(id: "kavPlayerTitle", in: kavMorphNS, properties: .position)
                 Text(track.artist)
                     .font(.caption)
                     .foregroundStyle(theme.secondaryText)
                     .lineLimit(1)
+                    .matchedGeometryEffect(id: "kavPlayerArtist", in: kavMorphNS, properties: .position)
             }
 
             Spacer(minLength: 4)
@@ -318,6 +332,7 @@ struct KavsoftShellView: View {
                             .tint(theme.accentOnSurface)
                     }
                 }
+                .matchedGeometryEffect(id: "kavPlayerPlayPause", in: kavMorphNS, properties: .position)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -360,6 +375,11 @@ struct KavsoftShellView: View {
         }
         .clipShape(Capsule(style: .continuous))
         .realLiquidGlass(in: Capsule(style: .continuous), tint: theme.accent, tintOpacity: 0.16, interactive: true)
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.white.opacity(theme.isDark ? 0.18 : 0.36), lineWidth: 0.7)
+        )
+        .matchedGeometryEffect(id: "kavPlayerCard", in: kavMorphNS)
         .contentShape(Capsule(style: .continuous))
         .scaleEffect(
             x: (miniDragY < 0 && !reduceMotion) ? max(0.97, 1.0 + miniDragY / 2400) : 1.0,
@@ -369,7 +389,9 @@ struct KavsoftShellView: View {
         .offset(y: miniDragY < 0 ? -pow(-miniDragY, 0.78) * 1.4 : min(miniDragY * 0.22, 14))
         .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: miniDragY == 0)
         .onTapGesture {
-            appModel.isNowPlayingPresented = true
+            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                appModel.isNowPlayingPresented = true
+            }
         }
         .gesture(
             DragGesture(minimumDistance: 16)
@@ -395,7 +417,9 @@ struct KavsoftShellView: View {
                             Task { await appModel.playback.skipPrevious() }
                         }
                     } else if dy < -36 && abs(dy) > abs(dx) {
-                        appModel.isNowPlayingPresented = true
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            appModel.isNowPlayingPresented = true
+                        }
                     }
                 }
         )
@@ -406,7 +430,9 @@ struct KavsoftShellView: View {
                 Label(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart")
             }
             Button {
-                appModel.isNowPlayingPresented = true
+                withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                    appModel.isNowPlayingPresented = true
+                }
             } label: {
                 Label("Open Now Playing", systemImage: "arrow.up.left.and.arrow.down.right")
             }

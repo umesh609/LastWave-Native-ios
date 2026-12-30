@@ -23,12 +23,12 @@ struct LastWaveLiveActivityWidget: Widget {
                         if context.state.style != .minimal {
                             Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(accentColor(for: context.state))
+                                .foregroundStyle(liveActivityAccentColor(for: context.state))
                         }
                         if context.state.showQualityBadge, let badge = context.state.qualityBadge {
                             Text(shortBadge(badge))
                                 .font(.system(size: 9, weight: .bold, design: .rounded))
-                                .foregroundStyle(accentColor(for: context.state))
+                                .foregroundStyle(liveActivityAccentColor(for: context.state))
                                 .lineLimit(1)
                         }
                     }
@@ -92,16 +92,16 @@ struct LastWaveLiveActivityWidget: Widget {
                 if context.state.style == .minimal {
                     Image(systemName: context.state.isPlaying ? "play.fill" : "pause.fill")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(accentColor(for: context.state))
+                        .foregroundStyle(liveActivityAccentColor(for: context.state))
                 } else {
                     Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(accentColor(for: context.state))
+                        .foregroundStyle(liveActivityAccentColor(for: context.state))
                 }
             } minimal: {
                 Image(systemName: context.state.isPlaying ? "waveform" : "music.note")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(accentColor(for: context.state))
+                    .foregroundStyle(liveActivityAccentColor(for: context.state))
             }
             .widgetURL(URL(string: "lastwave://nowplaying"))
         }
@@ -129,10 +129,10 @@ private struct LockScreenLiveActivityView: View {
                 if state.showQualityBadge, let badge = state.qualityBadge {
                     Text(shortBadge(badge))
                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(accentColor(for: state))
+                        .foregroundStyle(liveActivityAccentColor(for: state))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(accentColor(for: state).opacity(0.2)))
+                        .background(Capsule().fill(liveActivityAccentColor(for: state).opacity(0.2)))
                 }
             }
             if state.showProgressBar {
@@ -200,7 +200,7 @@ private struct LiveActivityArtwork: View {
     }
 }
 
-private func accentColor(for state: LastWaveNowPlayingAttributes.ContentState) -> Color {
+private func liveActivityAccentColor(for state: LastWaveNowPlayingAttributes.ContentState) -> Color {
     switch state.style {
     case .minimal: return .white
     case .waveform: return .cyan
@@ -235,14 +235,14 @@ private func liveProgress(for state: LastWaveNowPlayingAttributes.ContentState) 
             let end = start.addingTimeInterval(Double(state.durationMs) / 1000.0)
             if end > start {
                 ProgressView(timerInterval: start...end, countsDown: false)
-                    .tint(accentColor(for: state))
+                    .tint(liveActivityAccentColor(for: state))
             } else {
                 ProgressView(value: Double(clampedPos), total: Double(max(1, state.durationMs)))
-                    .tint(accentColor(for: state))
+                    .tint(liveActivityAccentColor(for: state))
             }
         } else {
             ProgressView(value: Double(clampedPos), total: Double(max(1, state.durationMs)))
-                .tint(accentColor(for: state))
+                .tint(liveActivityAccentColor(for: state))
         }
     }
 }

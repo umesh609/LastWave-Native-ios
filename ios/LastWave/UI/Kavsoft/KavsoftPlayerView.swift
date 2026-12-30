@@ -11,6 +11,7 @@ struct KavsoftPlayerView: View {
     @Environment(LastWaveAppModel.self) private var appModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.lastWaveRootTopInset) private var rootTopInset
 
     @Namespace private var kavDeckNS
     @Namespace private var kavSheetNS
@@ -33,98 +34,180 @@ struct KavsoftPlayerView: View {
     @State private var skipPulse = 0
     @State private var favPulse = 0
     @State private var canvasPulse = 0
+    @State private var gradientColors: [Color] = []
+    @State private var dragOffsetY: CGFloat = 0
+    @State private var isDraggingDismiss = false
+    @State private var stageInsets = EdgeInsets()
 
     private var playbackState: PlaybackState { appModel.playback.state }
     private var currentTrack: PlayableTrack? { playbackState.currentTrack }
     private var stageAccent: Color { theme.readableAccent(against: Color(hex: 0x141416)) }
 
+    private var fallbackGradientColors: [Color] {
+        let base = theme.meshColors(alpha: 0.95)
+        if base.count >= 4 {
+            return [
+                base[0].mixed(with: .black, fraction: 0.35),
+                base[min(4, base.count - 1)].mixed(with: .black, fraction: 0.42),
+                base[2].mixed(with: .black, fraction: 0.58),
+                Color(hex: 0x090A0E)
+            ]
+        }
+        return [Color(hex: 0x1D2538), Color(hex: 0x261E3A), Color(hex: 0x12141E), Color(hex: 0x08090D)]
+    }
+
     private var glassVariant: GlassStyleVariant {
         let canvas = appModel.playback.canvasState.current
-        let active = appModel.playback.canvasState.isEnabled && canvas != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let active = appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && canvas != nil && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
         return active ? .clear : .regular
     }
 
     var body: some View {
         let canvas = appModel.playback.canvasState.current
-        let canvasOn = appModel.playback.canvasState.isEnabled && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let canvasOn = appModel.isNowPlayingPresented && appModel.playback.canvasState.isEnabled && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
         let tallCandidate = canvas?.localTallVideoURL ?? canvas?.tallURL
-
         let showTallBackdrop = canvasOn && !isSplitStage && !showLyrics && tallCandidate != nil
+        let cacheKey = currentTrack.flatMap { track in
+            let raw = track.artworkUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return raw.isEmpty ? nil : "\(track.id)|\(raw)"
+        }
+        let cachedColors = cacheKey.flatMap { KavsoftArtworkGradient.shared.cachedColors(for: $0) }
+        let activeGradientColors = !gradientColors.isEmpty ? gradientColors : (cachedColors ?? fallbackGradientColors)
+        let primaryTint = activeGradientColors.dropFirst().first ?? stageAccent
+        let pullDown = max(0, dragOffsetY)
+        let rubberOffsetY: CGFloat = dragOffsetY >= 0 ? dragOffsetY : -pow(-dragOffsetY, 0.72) * 0.45
+        let dragProgress = min(max(pullDown / 280.0, 0), 1.0)
+        let dragScale = reduceMotion ? 1.0 : (1.0 - dragProgress * 0.085)
+        let cardCornerRadius: CGFloat = dragProgress * 44.0
+        let backdropDimOpacity = 0.46 * (1.0 - dragProgress)
+        let taskKey = "\(currentTrack?.id ?? "")|\(currentTrack?.artworkUrl ?? "")"
 
         ZStack {
-            Color.black
-                .ignoresSafeArea(.all)
-
-            ZStack {
-                NowPlayingBackdrop(
-                    artworkUrl: currentTrack?.artworkUrl,
-                    meshColors: appModel.artworkMeshColors.isEmpty
-                        ? theme.meshColors(alpha: 0.95)
-                        : appModel.artworkMeshColors,
-                    transitionKey: currentTrack?.id ?? "kav-np"
+            GeometryReader { fullGeo in
+                let topInset = max(stageInsets.top, rootTopInset)
+                let bottomInset = stageInsets.bottom
+                let leadingInset = stageInsets.leading
+                let trailingInset = stageInsets.trailing
+                let safeSize = CGSize(
+                    width: max(1, fullGeo.size.width - leadingInset - trailingInset),
+                    height: max(1, fullGeo.size.height - topInset - bottomInset)
                 )
+                let isSplit = safeSize.width > safeSize.height && (sizeClass == .regular || safeSize.width >= 540)
+                let isCompact = safeSize.height < 640
+                let tallHere = canvasOn && !isSplit && !showLyrics && tallCandidate != nil
 
-                if showTallBackdrop, let tallURL = tallCandidate {
-                    CanvasVideoView(
-                        url: tallURL,
-                        isEnabled: canvasOn,
-                        fallbackURL: canvas?.fallbackURL ?? canvas?.videoURL
-                    ) {
-                        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.38)) {
-                            isCanvasReady = true
-                        }
-                    }
-                    .opacity(isCanvasReady ? 1 : 0)
-                    .overlay {
+                ZStack {
+                    Color.black
+                        .opacity(backdropDimOpacity)
+                        .frame(width: fullGeo.size.width, height: fullGeo.size.height)
+
+                    ZStack {
+                        LinearGradient(
+                            colors: activeGradientColors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+
                         LinearGradient(
                             stops: [
-                                .init(color: .black.opacity(0.45), location: 0),
-                                .init(color: .black.opacity(0.08), location: 0.32),
-                                .init(color: .black.opacity(0.55), location: 0.66),
-                                .init(color: .black.opacity(0.94), location: 1.0)
+                                .init(color: .black.opacity(0.20), location: 0.0),
+                                .init(color: .black.opacity(0.08), location: 0.36),
+                                .init(color: .black.opacity(0.48), location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
+
+                        if showTallBackdrop, let tallURL = tallCandidate {
+                            CanvasVideoView(
+                                url: tallURL,
+                                isEnabled: canvasOn,
+                                fallbackURL: canvas?.fallbackURL ?? canvas?.videoURL
+                            ) {
+                                withAnimation(reduceMotion ? nil : .easeIn(duration: 0.38)) {
+                                    isCanvasReady = true
+                                }
+                            }
+                            .opacity(isCanvasReady ? 1 : 0)
+                            .overlay {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .black.opacity(0.45), location: 0),
+                                        .init(color: .black.opacity(0.08), location: 0.32),
+                                        .init(color: .black.opacity(0.55), location: 0.66),
+                                        .init(color: .black.opacity(0.94), location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            }
+                            .allowsHitTesting(false)
+                        } else if isSplitStage {
+                            LinearGradient(
+                                colors: [.black.opacity(0.08), .black.opacity(0.36)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        }
+
+                        Group {
+                            if isSplit {
+                                splitBody(size: safeSize, compact: isCompact, suppressSquareCanvas: tallHere, glassTint: primaryTint)
+                                    .frame(width: safeSize.width, height: safeSize.height)
+                            } else {
+                                portraitBody(size: safeSize, compact: isCompact, suppressSquareCanvas: tallHere, glassTint: primaryTint)
+                                    .frame(width: safeSize.width, height: safeSize.height)
+                            }
+                        }
+                        .padding(.top, topInset)
+                        .padding(.bottom, bottomInset)
+                        .padding(.leading, leadingInset)
+                        .padding(.trailing, trailingInset)
                     }
-                    .allowsHitTesting(false)
-                } else if isSplitStage {
-                    LinearGradient(
-                        colors: [.black.opacity(0.08), .black.opacity(0.36)],
-                        startPoint: .leading,
-                        endPoint: .trailing
+                    .frame(width: fullGeo.size.width, height: fullGeo.size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(dragProgress * 0.24), lineWidth: 1.0)
                     )
+                    .matchedGeometryEffect(id: "kavPlayerCard", in: namespace)
+                    .scaleEffect(dragScale)
+                    .offset(y: rubberOffsetY)
+                    .onChange(of: isSplit, initial: true) { _, val in
+                        if isSplitStage != val { isSplitStage = val }
+                    }
                 }
             }
             .ignoresSafeArea(.all)
-
-            GeometryReader { geo in
-                let isSplit = geo.size.width > geo.size.height && (sizeClass == .regular || geo.size.width >= 540)
-                let isCompact = geo.size.height < 640
-                let tallHere = canvasOn && !isSplit && !showLyrics && tallCandidate != nil
-
-                Group {
-                    if isSplit {
-                        splitBody(size: geo.size, compact: isCompact, suppressSquareCanvas: tallHere)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                    } else {
-                        portraitBody(size: geo.size, compact: isCompact, suppressSquareCanvas: tallHere)
-                            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .background {
+            GeometryReader { insetGeo in
+                Color.clear
+                    .onChange(of: insetGeo.safeAreaInsets, initial: true) { _, insets in
+                        if stageInsets != insets { stageInsets = insets }
                     }
-                }
-                .onChange(of: isSplit, initial: true) { _, val in
-                    if isSplitStage != val { isSplitStage = val }
-                }
             }
         }
         .foregroundStyle(.white)
-        .background(Color.black.ignoresSafeArea(.all))
-        .presentationBackground(Color.black)
-        .task(id: currentTrack?.id) {
+        .task(id: taskKey) {
             isCanvasReady = false
-            guard let track = currentTrack else { return }
-            await appModel.refreshArtworkColors(for: track, fallback: theme.meshColors(alpha: 0.95))
-            await appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
+            guard let track = currentTrack else {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) {
+                    gradientColors = fallbackGradientColors
+                }
+                return
+            }
+            let gradientFallback = fallbackGradientColors
+            let meshFallback = theme.meshColors(alpha: 0.95)
+            async let extractedTask = KavsoftArtworkGradient.shared.colors(for: track, fallback: gradientFallback)
+            async let meshTask: Void = appModel.refreshArtworkColors(for: track, fallback: meshFallback)
+            async let canvasTask: Void = appModel.playback.prepareCanvasForCurrentTrackIfNeeded()
+            let extracted = await extractedTask
+            _ = await (meshTask, canvasTask)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) {
+                gradientColors = extracted
+            }
         }
         .onChange(of: canvasOn) { _, active in
             if !active { isCanvasReady = false }
@@ -134,12 +217,43 @@ struct KavsoftPlayerView: View {
             seekFlashTask = nil
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 36)
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    guard !isScrubbing else { return }
+                    if showLyrics && !isDraggingDismiss && value.startLocation.y > 140 {
+                        return
+                    }
+                    let dy = value.translation.height
+                    let dx = value.translation.width
+                    if !isDraggingDismiss {
+                        guard dy > 8, abs(dy) > abs(dx) * 1.15 else { return }
+                        isDraggingDismiss = true
+                    }
+                    dragOffsetY = max(-40, dy)
+                }
                 .onEnded { value in
-                    guard !isScrubbing,
-                          (value.translation.height > 110 || value.predictedEndTranslation.height > 240),
-                          abs(value.translation.height) > abs(value.translation.width) * 1.15 else { return }
-                    appModel.isNowPlayingPresented = false
+                    let hasVerticalPull = isDraggingDismiss || (!showLyrics && !isScrubbing && value.translation.height > 80 && abs(value.translation.height) > abs(value.translation.width) * 1.15)
+                    guard hasVerticalPull else {
+                        if dragOffsetY != 0 {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                                dragOffsetY = 0
+                                isDraggingDismiss = false
+                            }
+                        }
+                        return
+                    }
+                    let shouldDismiss = value.translation.height > 105 || value.predictedEndTranslation.height > 230
+                    if shouldDismiss {
+                        isDraggingDismiss = false
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            appModel.isNowPlayingPresented = false
+                        }
+                    } else {
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            dragOffsetY = 0
+                            isDraggingDismiss = false
+                        }
+                    }
                 }
         )
         .sheet(isPresented: $showQueueSheet) {
@@ -174,9 +288,9 @@ struct KavsoftPlayerView: View {
         .sensoryFeedback(.selection, trigger: canvasPulse)
     }
 
-    private func portraitBody(size: CGSize, compact: Bool, suppressSquareCanvas: Bool) -> some View {
+    private func portraitBody(size: CGSize, compact: Bool, suppressSquareCanvas: Bool, glassTint: Color) -> some View {
         let widthBound = max(140, size.width - (layout.metrics.screenPadding * 2 + 16))
-        let artMax = min(layout.metrics.heroArtworkSize * (compact ? 1.04 : 1.18), min(widthBound, size.height * (compact ? 0.32 : 0.39)))
+        let artMax = min(layout.metrics.heroArtworkSize * (compact ? 1.04 : 1.18), min(widthBound, size.height * (compact ? 0.30 : 0.37)))
         let accent = stageAccent
 
         return VStack(spacing: compact ? 8 : 12) {
@@ -200,7 +314,7 @@ struct KavsoftPlayerView: View {
 
             VStack(spacing: compact ? 8 : 12) {
                 titleRow(compact: compact)
-                scrubberRow(accent: accent)
+                scrubberRow(accent: accent, glassTint: glassTint)
                     .padding(.horizontal, layout.metrics.screenPadding)
                 transportRow(compact: compact, accent: accent)
                     .padding(.horizontal, max(layout.metrics.screenPadding - 6, 10))
@@ -212,7 +326,7 @@ struct KavsoftPlayerView: View {
         .padding(.bottom, compact ? 6 : 14)
     }
 
-    private func splitBody(size: CGSize, compact: Bool, suppressSquareCanvas: Bool) -> some View {
+    private func splitBody(size: CGSize, compact: Bool, suppressSquareCanvas: Bool, glassTint: Color) -> some View {
         let leftWidth = min(max(240, size.width * (layout.metrics.isTablet ? 0.44 : 0.42)), layout.metrics.isTablet ? 460 : 360)
         let artMax = max(140, min(layout.metrics.heroArtworkSize * 1.12, min(leftWidth - 24, size.height - 150)))
         let accent = stageAccent
@@ -235,7 +349,7 @@ struct KavsoftPlayerView: View {
                 VStack(spacing: compact ? 8 : 12) {
                     Spacer(minLength: 0)
                     titleRow(compact: compact)
-                    scrubberRow(accent: accent)
+                    scrubberRow(accent: accent, glassTint: glassTint)
                     transportRow(compact: compact, accent: accent)
                     expandableUtilityDeck(accent: accent)
                     Spacer(minLength: 0)
@@ -254,7 +368,11 @@ struct KavsoftPlayerView: View {
         return RealGlassContainer(spacing: 16) {
             HStack(spacing: 6) {
                 Button {
-                    appModel.isNowPlayingPresented = false
+                    isDraggingDismiss = false
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                        dragOffsetY = 0
+                        appModel.isNowPlayingPresented = false
+                    }
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 17, weight: .semibold))
@@ -351,7 +469,7 @@ struct KavsoftPlayerView: View {
             }
         }
         .frame(width: side, height: side)
-        .matchedGeometryEffect(id: "playerArtwork", in: namespace)
+        .matchedGeometryEffect(id: "kavPlayerArtwork", in: namespace)
         .overlay(shape.strokeBorder(Color.white.opacity(0.20), lineWidth: 0.85))
         .shadow(color: .black.opacity(0.50), radius: 30, x: 0, y: 18)
         .shadow(color: stageAccent.opacity(isPlaying ? 0.30 : 0.10), radius: 36, x: 0, y: 10)
@@ -428,6 +546,7 @@ struct KavsoftPlayerView: View {
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.84)
+                    .matchedGeometryEffect(id: "kavPlayerTitle", in: namespace, properties: .position)
                 if let track = currentTrack {
                     Button {
                         appModel.openArtist(for: track)
@@ -435,12 +554,13 @@ struct KavsoftPlayerView: View {
                         HStack(spacing: 4) {
                             Text(track.artist)
                                 .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.78))
+                                .foregroundStyle(.white.opacity(0.80))
                                 .lineLimit(1)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.50))
+                                .foregroundStyle(.white.opacity(0.55))
                         }
+                        .matchedGeometryEffect(id: "kavPlayerArtist", in: namespace, properties: .position)
                         .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -476,12 +596,14 @@ struct KavsoftPlayerView: View {
         .padding(.horizontal, layout.metrics.screenPadding)
     }
 
-    private func scrubberRow(accent: Color) -> some View {
+    private func scrubberRow(accent: Color, glassTint: Color) -> some View {
         let duration = max(playbackState.durationMs, 1)
         let current = isScrubbing ? scrubPositionMs : Double(max(playbackState.positionMs, 0))
         let fraction = min(max(current / Double(duration), 0), 1)
         let elapsed = Int64(max(0, current))
         let remaining = max(0, playbackState.durationMs - elapsed)
+        let variant = glassVariant
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
         return VStack(spacing: 4) {
             GeometryReader { proxy in
@@ -492,9 +614,9 @@ struct KavsoftPlayerView: View {
                 let thumbX = max(0, min(width - thumbDiameter, filledW - thumbDiameter / 2))
 
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.22)).frame(height: trackHeight)
+                    Capsule().fill(Color.white.opacity(0.24)).frame(height: trackHeight)
                     Capsule()
-                        .fill(LinearGradient(colors: [accent, theme.accentSecondary], startPoint: .leading, endPoint: .trailing))
+                        .fill(LinearGradient(colors: [.white, accent], startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(fraction > 0 ? trackHeight : 0, filledW), height: trackHeight)
                     Circle()
                         .fill(Color.white)
@@ -523,100 +645,173 @@ struct KavsoftPlayerView: View {
                         }
                 )
             }
-            .frame(height: 44)
+            .frame(height: 36)
 
             HStack {
                 Text(formatTime(elapsed))
-                    .foregroundStyle(isScrubbing ? accent : .white.opacity(0.76))
+                    .foregroundStyle(isScrubbing ? accent : .white.opacity(0.84))
                 Spacer()
                 Text(playbackState.durationMs > 0 ? "-\(formatTime(remaining))" : "--:--")
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(.white.opacity(0.78))
             }
             .font(.caption2.weight(.semibold).monospacedDigit())
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .realLiquidGlass(
+            in: shape,
+            variant: variant,
+            tint: glassTint,
+            tintOpacity: 0.14,
+            interactive: false,
+            fallbackColor: Color.white.opacity(0.10)
+        )
+        .overlay(shape.strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.26), radius: 14, x: 0, y: 6)
     }
 
     private func transportRow(compact: Bool, accent: Color) -> some View {
         let playSize: CGFloat = compact ? 60 : 68
         let playGlyph: CGFloat = compact ? 24 : 28
+        let variant = glassVariant
+        let shuffleOn = playbackState.queue.shuffleEnabled
+        let repeatOn = playbackState.queue.repeatMode != .off
 
-        return HStack(spacing: 0) {
-            Button {
-                appModel.playback.toggleShuffle()
-            } label: {
-                Image(systemName: playbackState.queue.shuffleEnabled ? "shuffle.circle.fill" : "shuffle")
-                    .font(.title3)
-                    .foregroundStyle(playbackState.queue.shuffleEnabled ? accent : .white.opacity(0.78))
-                    .frame(width: 44, height: 44)
-            }
-            .pressScaleFeedback(scale: 0.90)
-            .accessibilityLabel("Shuffle")
-
-            Spacer(minLength: 4)
-
-            Button {
-                skipPulse += 1
-                Task { await appModel.playback.skipPrevious() }
-            } label: {
-                Image(systemName: "backward.fill")
-                    .font(compact ? .title2 : .title)
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-            }
-            .pressScaleFeedback(scale: 0.88)
-            .accessibilityLabel("Previous Track")
-
-            Spacer(minLength: 4)
-
-            Button {
-                playPulse += 1
-                Task { await appModel.playback.togglePlayPause() }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [accent, accent.mixed(with: theme.accentSecondary, fraction: 0.30)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: playSize, height: playSize)
-                        .shadow(color: accent.opacity(0.42), radius: 16, y: 6)
-                    Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: playGlyph, weight: .bold))
-                        .foregroundStyle(accent.contrastingForeground)
-                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                        .offset(x: playbackState.isPlaying ? 0 : 2)
-                        .opacity(playbackState.isBuffering ? 0.22 : 1)
-                    if playbackState.isBuffering {
-                        ProgressView().tint(accent.contrastingForeground)
-                    }
+        return RealGlassContainer(spacing: 10) {
+            HStack(spacing: 0) {
+                Button {
+                    appModel.playback.toggleShuffle()
+                } label: {
+                    Image(systemName: shuffleOn ? "shuffle.circle.fill" : "shuffle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(shuffleOn ? accent : .white.opacity(0.92))
+                        .frame(width: 44, height: 44)
+                        .realLiquidGlass(
+                            in: Circle(),
+                            variant: variant,
+                            tint: shuffleOn ? accent : nil,
+                            tintOpacity: 0.24,
+                            interactive: true,
+                            fallbackColor: (shuffleOn ? accent : Color.white).opacity(shuffleOn ? 0.22 : 0.12)
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(shuffleOn ? 0.34 : 0.18), lineWidth: 0.7))
+                        .contentShape(Circle())
                 }
+                .pressScaleFeedback(scale: 0.90)
+                .realGlassEffectID("kavShuffleCtrl", in: kavDeckNS)
+                .accessibilityLabel("Shuffle")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    skipPulse += 1
+                    Task { await appModel.playback.skipPrevious() }
+                } label: {
+                    Image(systemName: "backward.fill")
+                        .font(compact ? .title3.weight(.semibold) : .title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .realLiquidGlass(
+                            in: Circle(),
+                            variant: variant,
+                            tint: nil,
+                            tintOpacity: 0.14,
+                            interactive: true,
+                            fallbackColor: Color.white.opacity(0.14)
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 4)
+                        .contentShape(Circle())
+                }
+                .pressScaleFeedback(scale: 0.88)
+                .realGlassEffectID("kavPrevCtrl", in: kavDeckNS)
+                .accessibilityLabel("Previous Track")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    playPulse += 1
+                    Task { await appModel.playback.togglePlayPause() }
+                } label: {
+                    ZStack {
+                        Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: playGlyph, weight: .bold))
+                            .foregroundStyle(.white)
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                            .offset(x: playbackState.isPlaying ? 0 : 2)
+                            .opacity(playbackState.isBuffering ? 0.22 : 1)
+                        if playbackState.isBuffering {
+                            ProgressView().tint(.white)
+                        }
+                    }
+                    .frame(width: playSize, height: playSize)
+                    .realLiquidGlass(
+                        in: Circle(),
+                        variant: variant,
+                        tint: accent,
+                        tintOpacity: 0.42,
+                        interactive: true,
+                        fallbackColor: accent.opacity(0.72)
+                    )
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.36), lineWidth: 1.0))
+                    .shadow(color: accent.opacity(0.36), radius: 18, x: 0, y: 8)
+                    .matchedGeometryEffect(id: "kavPlayerPlayPause", in: namespace, properties: .position)
+                    .contentShape(Circle())
+                }
+                .pressScaleFeedback(scale: 0.92)
+                .realGlassEffectID("kavPlayCtrl", in: kavDeckNS)
+                .accessibilityLabel(playbackState.isPlaying ? "Pause" : "Play")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    skipPulse += 1
+                    Task { await appModel.playback.skipNext() }
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(compact ? .title3.weight(.semibold) : .title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .realLiquidGlass(
+                            in: Circle(),
+                            variant: variant,
+                            tint: nil,
+                            tintOpacity: 0.14,
+                            interactive: true,
+                            fallbackColor: Color.white.opacity(0.14)
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 4)
+                        .contentShape(Circle())
+                }
+                .pressScaleFeedback(scale: 0.88)
+                .realGlassEffectID("kavNextCtrl", in: kavDeckNS)
+                .accessibilityLabel("Next Track")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    appModel.playback.cycleRepeatMode()
+                } label: {
+                    Image(systemName: repeatIcon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(repeatOn ? accent : .white.opacity(0.92))
+                        .frame(width: 44, height: 44)
+                        .realLiquidGlass(
+                            in: Circle(),
+                            variant: variant,
+                            tint: repeatOn ? accent : nil,
+                            tintOpacity: 0.24,
+                            interactive: true,
+                            fallbackColor: (repeatOn ? accent : Color.white).opacity(repeatOn ? 0.22 : 0.12)
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(repeatOn ? 0.34 : 0.18), lineWidth: 0.7))
+                        .contentShape(Circle())
+                }
+                .pressScaleFeedback(scale: 0.90)
+                .realGlassEffectID("kavRepeatCtrl", in: kavDeckNS)
+                .accessibilityLabel("Repeat")
             }
-            .pressScaleFeedback(scale: 0.92)
-            .accessibilityLabel(playbackState.isPlaying ? "Pause" : "Play")
-
-            Spacer(minLength: 4)
-
-            Button {
-                skipPulse += 1
-                Task { await appModel.playback.skipNext() }
-            } label: {
-                Image(systemName: "forward.fill")
-                    .font(compact ? .title2 : .title)
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-            }
-            .pressScaleFeedback(scale: 0.88)
-            .accessibilityLabel("Next Track")
-
-            Spacer(minLength: 4)
-
-            Button {
-                appModel.playback.cycleRepeatMode()
-            } label: {
-                Image(systemName: repeatIcon)
-                    .font(.title3)
-                    .foregroundStyle(playbackState.queue.repeatMode != .off ? accent : .white.opacity(0.78))
-                    .frame(width: 44, height: 44)
-            }
-            .pressScaleFeedback(scale: 0.90)
-            .accessibilityLabel("Repeat")
         }
     }
 
@@ -771,6 +966,8 @@ struct KavsoftPlayerView: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .realLiquidGlass(in: Capsule(style: .continuous), variant: variant, tint: active ? accent : nil, tintOpacity: 0.24, interactive: true, fallbackColor: (active ? accent : Color.white).opacity(active ? 0.24 : 0.14))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(active ? 0.34 : 0.20), lineWidth: 0.7))
+            .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 4)
             .contentShape(Capsule(style: .continuous))
     }
 
@@ -780,6 +977,8 @@ struct KavsoftPlayerView: View {
             .foregroundStyle(active ? accent : .white)
             .frame(width: 44, height: 44)
             .realLiquidGlass(in: Circle(), variant: variant, tint: active ? accent : nil, tintOpacity: 0.24, interactive: true, fallbackColor: (active ? accent : Color.white).opacity(active ? 0.24 : 0.14))
+            .overlay(Circle().strokeBorder(Color.white.opacity(active ? 0.34 : 0.20), lineWidth: 0.7))
+            .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 4)
             .contentShape(Circle())
     }
 
