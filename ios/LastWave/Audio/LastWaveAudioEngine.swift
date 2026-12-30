@@ -1800,10 +1800,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = true
-        center.skipForwardCommand.preferredIntervals = [NSNumber(value: 15), NSNumber(value: 30)]
-        center.skipForwardCommand.isEnabled = true
-        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: 15), NSNumber(value: 30)]
-        center.skipBackwardCommand.isEnabled = true
+        center.skipForwardCommand.isEnabled = false
+        center.skipBackwardCommand.isEnabled = false
 
         Self.attachRemoteTargets(owner: self)
     }
@@ -1849,30 +1847,6 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 else { owner?.seek(toMs: targetMs) }
             }
             return .success
-        }
-        center.skipForwardCommand.addTarget { [weak owner] event in
-            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
-            Task { @MainActor [weak owner] in
-                await owner?.handleRemoteSkip(intervalSeconds: interval)
-            }
-            return .success
-        }
-        center.skipBackwardCommand.addTarget { [weak owner] event in
-            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 15
-            Task { @MainActor [weak owner] in
-                await owner?.handleRemoteSkip(intervalSeconds: -interval)
-            }
-            return .success
-        }
-    }
-
-    private func handleRemoteSkip(intervalSeconds: TimeInterval) async {
-        let raw = currentPositionMs + Int64(intervalSeconds * 1000)
-        let target = durationMs > 0 ? max(0, min(durationMs, raw)) : max(0, raw)
-        if let cb = onSeekCommand {
-            await cb(target)
-        } else {
-            seek(toMs: target)
         }
     }
 

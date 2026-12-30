@@ -52,7 +52,26 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
     ]
     private static let searchResultLimit = 30
     private static let artistResultLimit = 20
+    private static let songsSearchParams = "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
     private static let artistsSearchParams = "EgWKAQIgAWoKEAMQBBAJEAoQBQ=="
+    private static let strictVariantTokens: [String] = [
+        "karaoke", "instrumental", "cover", "tribute", "8d", "slowed", "reverb",
+        "nightcore", "sped up", "speed up", "reaction", "tutorial", "piano",
+        "ringtone", "remix", "live", "acoustic", "lo-fi", "lofi", "mashup",
+        "bootleg", "flip", "vip", "demo", "unplugged", "orchestral", "acapella",
+        "a cappella", "extended", "club mix", "bass boosted", "chipmunk",
+        "1 hour", "loop", "teaser", "trailer", "parody", "remake", "rework",
+        "reprise", "fan edit", "tiktok edit", "dub"
+    ]
+    private static let unofficialVideoTokens: [String] = [
+        "music video", "lyric video", "lyrics", "mv", "visualizer"
+    ]
+    private static let noiseArtistTokens: [String] = [
+        "karaoke", "cover", "tribute", "made famous by", "instrumental", "piano version", "lofi", "lo-fi"
+    ]
+    private static let noiseAlbumTokens: [String] = [
+        "live", "karaoke", "tribute", "cover", "remix", "instrumental", "slowed", "sped up", "nightcore"
+    ]
     private static let maxStreamCacheEntries = 64
     private static let streamCacheExpiryBufferSeconds: TimeInterval = 300
     private static let streamResolveTimeoutSeconds: TimeInterval = 6
@@ -160,7 +179,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         guard !trimmed.isEmpty else { return [] }
         let region = Locale.current.region?.identifier ?? "US"
 
-        async let songsFetch = fetchSearchResult(query: trimmed, params: "EgWKAQIIAWoKEAMQBBAJEAoQBQ==", regionCode: region)
+        async let songsFetch = fetchSearchResult(query: trimmed, params: Self.songsSearchParams, regionCode: region)
         async let topFetch = fetchSearchResult(query: trimmed, params: nil, regionCode: region)
 
         var candidates: [SearchCandidate] = []
@@ -192,6 +211,95 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             throw firstError
         }
         return rankAndMergeSearchCandidates(candidates, query: trimmed)
+    }
+
+    public func searchOfficialSongs(
+        title: String,
+        artist: String,
+        album: String? = nil,
+        durationMs: Int64? = nil,
+        isExplicit: Bool = false
+    ) async throws -> [PlayableTrack] {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return [] }
+        let primaryArtist = extractPrimaryArtistName(from: artist)
+        let baseQuery = [trimmedTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+        let cleanAlbum = album?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let albumQuery: String? = {
+            guard let cleanAlbum, !cleanAlbum.isEmpty, cleanAlbum.count >= 2 else { return nil }
+            let normAlbum = normalizeSearchText(cleanAlbum)
+            let normTitle = normalizeSearchText(trimmedTitle)
+            if normAlbum.isEmpty || normAlbum == normTitle { return nil }
+            return "\(baseQuery) \(cleanAlbum)"
+        }()
+        let region = Locale.current.region?.identifier ?? "US"
+
+        async let primarySongsFetch = fetchSearchResult(query: baseQuery, params: Self.songsSearchParams, regionCode: region)
+        async let secondaryFetch = fetchOptionalSearchResult(query: albumQuery, params: Self.songsSearchParams, regionCode: region)
+        async let fallbackTopFetch = fetchSearchResult(query: baseQuery, params: nil, regionCode: region)
+
+        var candidates: [SearchCandidate] = []
+        var firstError: Error?
+
+        switch await primarySongsFetch {
+        case .success(let data):
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                captureVisitorData(from: root)
+                candidates.append(contentsOf: extractSearchCandidates(from: root, forceSong: true))
+            }
+        case .failure(let error):
+            if isCancellation(error) { throw error }
+            firstError = error
+        }
+
+        if let secResult = await secondaryFetch {
+            switch secResult {
+            case .success(let data):
+                if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    captureVisitorData(from: root)
+                    candidates.append(contentsOf: extractSearchCandidates(from: root, forceSong: true))
+                }
+            case .failure(let error):
+                if isCancellation(error) { throw error }
+                if firstError == nil { firstError = error }
+            }
+        }
+
+        switch await fallbackTopFetch {
+        case .success(let data):
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                captureVisitorData(from: root)
+                candidates.append(contentsOf: extractSearchCandidates(from: root, forceSong: false))
+            }
+        case .failure(let error):
+            if isCancellation(error) { throw error }
+            if firstError == nil { firstError = error }
+        }
+
+        if candidates.isEmpty, let firstError {
+            throw firstError
+        }
+
+        let merged = mergeSearchCandidates(candidates)
+        let scored = merged.map { candidate -> (track: PlayableTrack, score: Int, isSong: Bool, apiRank: Int) in
+            let s = scoreOfficialSongMatch(
+                candidate,
+                wantedTitle: trimmedTitle,
+                wantedArtist: artist,
+                wantedAlbum: cleanAlbum,
+                wantedDurationMs: durationMs,
+                wantedExplicit: isExplicit
+            )
+            return (candidate.track, s, candidate.isSong, candidate.apiRank)
+        }
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                if lhs.isSong != rhs.isSong { return lhs.isSong }
+                return lhs.apiRank < rhs.apiRank
+            }
+            .prefix(8)
+            .map { $0.track }
     }
 
     public func searchArtists(query: String) async throws -> [ArtistSummary] {
@@ -473,6 +581,11 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             }
         }
         return tracks
+    }
+
+    private func fetchOptionalSearchResult(query: String?, params: String?, regionCode: String) async -> Result<Data, Error>? {
+        guard let query else { return nil }
+        return await fetchSearchResult(query: query, params: params, regionCode: region)
     }
 
     private func fetchSearchResult(query: String, params: String?, regionCode: String) async -> Result<Data, Error> {
@@ -1403,12 +1516,13 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             artworkUrl: art,
             videoId: pid,
             durationMs: parsedMeta.durationMs,
+            isExplicit: isExplicitBadge(in: card),
             artistBrowseId: artistBrowseId
         )
         return (track, isSong)
     }
 
-    private func rankAndMergeSearchCandidates(_ candidates: [SearchCandidate], query: String) -> [PlayableTrack] {
+    private func mergeSearchCandidates(_ candidates: [SearchCandidate]) -> [SearchCandidate] {
         var mergedById: [String: SearchCandidate] = [:]
         var orderedIds: [String] = []
 
@@ -1427,6 +1541,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
                     artworkUrl: baseTrack.artworkUrl ?? otherTrack.artworkUrl,
                     videoId: vid,
                     durationMs: baseTrack.durationMs ?? otherTrack.durationMs,
+                    isExplicit: baseTrack.isExplicit || otherTrack.isExplicit,
                     artistBrowseId: baseTrack.artistBrowseId ?? otherTrack.artistBrowseId
                 )
                 mergedById[vid] = SearchCandidate(
@@ -1439,6 +1554,18 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
                 mergedById[vid] = candidate
                 orderedIds.append(vid)
             }
+        }
+        return orderedIds.compactMap { mergedById[$0] }
+    }
+
+    private func rankAndMergeSearchCandidates(_ candidates: [SearchCandidate], query: String) -> [PlayableTrack] {
+        let merged = mergeSearchCandidates(candidates)
+        var mergedById: [String: SearchCandidate] = [:]
+        var orderedIds: [String] = []
+        for candidate in merged {
+            guard let vid = candidate.track.videoId, !vid.isEmpty else { continue }
+            mergedById[vid] = candidate
+            orderedIds.append(vid)
         }
 
         let normQuery = normalizeSearchText(query)
@@ -1459,6 +1586,180 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             }
             .prefix(Self.searchResultLimit)
             .map { $0.candidate.track }
+    }
+
+    private func scoreOfficialSongMatch(
+        _ candidate: SearchCandidate,
+        wantedTitle: String,
+        wantedArtist: String,
+        wantedAlbum: String?,
+        wantedDurationMs: Int64?,
+        wantedExplicit: Bool
+    ) -> Int {
+        let track = candidate.track
+        let wantedCore = normalizeOriginalTitle(wantedTitle)
+        let wantedBase = normalizeSearchText(stripParentheticals(wantedTitle))
+        let candCore = normalizeOriginalTitle(track.title)
+        let candBase = normalizeSearchText(stripParentheticals(track.title))
+
+        var score = 0
+        if !wantedCore.isEmpty && candCore == wantedCore {
+            score += 130
+        } else if !wantedBase.isEmpty && candBase == wantedBase {
+            score += 90
+        } else if wantedBase.count >= 4 && (candBase.hasPrefix(wantedBase) || wantedBase.hasPrefix(candBase)) {
+            score += 45
+        } else if wantedBase.count >= 4 && (candBase.contains(wantedBase) || wantedBase.contains(candBase)) {
+            score += 25
+        } else {
+            score -= 140
+        }
+
+        let paddedCandTitle = " \(normalizeSearchText(track.title)) "
+        let paddedWantedFull = " \(normalizeSearchText(wantedTitle)) \(normalizeSearchText(wantedAlbum ?? "")) "
+        for token in Self.strictVariantTokens {
+            let needle = " \(token) "
+            let inCand = paddedCandTitle.contains(needle)
+            let inWanted = paddedWantedFull.contains(needle)
+            if inCand && !inWanted {
+                score -= 95
+            } else if inWanted && inCand {
+                score += 30
+            } else if inWanted && !inCand {
+                score -= 45
+            }
+        }
+        for token in Self.unofficialVideoTokens {
+            if paddedCandTitle.contains(" \(token) ") {
+                score -= 65
+            }
+        }
+
+        let rawCandArtist = track.artist.lowercased().replacingOccurrences(of: " - topic", with: "")
+        let paddedCandArtist = " \(normalizeSearchText(rawCandArtist)) "
+        let paddedWantedArtist = " \(normalizeSearchText(wantedArtist)) "
+        for token in Self.noiseArtistTokens {
+            if paddedCandArtist.contains(" \(token) ") && !paddedWantedArtist.contains(" \(token) ") {
+                score -= 120
+                break
+            }
+        }
+
+        if let candAlbumRaw = track.album, !candAlbumRaw.isEmpty {
+            let paddedCandAlbum = " \(normalizeSearchText(candAlbumRaw)) "
+            for token in Self.noiseAlbumTokens {
+                if paddedCandAlbum.contains(" \(token) ") && !paddedWantedFull.contains(" \(token) ") {
+                    score -= 35
+                    break
+                }
+            }
+        }
+
+        if candidate.isSong {
+            score += 65
+        } else {
+            score -= 20
+        }
+        if candidate.isTopResult {
+            score += 25
+        }
+
+        let wantedArtists = splitArtistNames(wantedArtist)
+        let candArtists = splitArtistNames(rawCandArtist)
+        if !wantedArtists.isEmpty && !candArtists.isEmpty {
+            let wantedPrimary = wantedArtists[0]
+            let candPrimary = candArtists[0]
+            if candPrimary == wantedPrimary {
+                score += 50
+            } else if candArtists.contains(wantedPrimary) || wantedArtists.contains(candPrimary) {
+                score += 38
+            }
+            let candArtistTokens = Set(candArtists.flatMap { $0.split(separator: " ").map(String.init) })
+            let wantedArtistTokens = Set(wantedArtists.flatMap { $0.split(separator: " ").map(String.init) })
+            if !wantedArtistTokens.isEmpty {
+                let overlap = wantedArtistTokens.intersection(candArtistTokens).count
+                if overlap > 0 {
+                    score += Int((Double(overlap) / Double(wantedArtistTokens.count)) * 35.0)
+                } else {
+                    score -= 65
+                }
+            }
+        }
+
+        if let wantedAlbum, !wantedAlbum.isEmpty, let candAlbum = track.album, !candAlbum.isEmpty {
+            let normWantedAlbum = normalizeOriginalTitle(wantedAlbum)
+            let normCandAlbum = normalizeOriginalTitle(candAlbum)
+            if !normWantedAlbum.isEmpty && !normCandAlbum.isEmpty {
+                if normCandAlbum == normWantedAlbum {
+                    score += 35
+                } else if min(normCandAlbum.count, normWantedAlbum.count) >= 4
+                    && (normCandAlbum.contains(normWantedAlbum) || normWantedAlbum.contains(normCandAlbum)) {
+                    score += 18
+                }
+            }
+        }
+
+        if let targetDur = wantedDurationMs, targetDur > 0, let candDur = track.durationMs, candDur > 0 {
+            let diffMs = abs(candDur - targetDur)
+            if diffMs <= 2_000 {
+                score += 55
+            } else if diffMs <= 5_000 {
+                score += 38
+            } else if diffMs <= 10_000 {
+                score += 18
+            } else if diffMs <= 20_000 {
+                score -= 15
+            } else if diffMs <= 35_000 {
+                score -= 45
+            } else {
+                score -= 95
+            }
+        }
+
+        if track.isExplicit == wantedExplicit {
+            score += 10
+        } else {
+            score -= 10
+        }
+        score += max(0, 16 - candidate.apiRank * 2)
+        return score
+    }
+
+    private func normalizeOriginalTitle(_ raw: String) -> String {
+        var text = raw.lowercased()
+        for label in [
+            "(official audio)", "[official audio]", "(official video)", "[official video]",
+            "(official music video)", "[official music video]", "(official lyric video)", "[official lyric video]",
+            "(audio)", "[audio]", "(lyric video)", "[lyric video]", "(lyrics)", "[lyrics]",
+            "(visualizer)", "[visualizer]", "(explicit)", "[explicit]", "(clean)", "[clean]",
+            "(hd)", "[hd]", "(hq)", "[hq]", "(mv)", "[mv]"
+        ] {
+            text = text.replacingOccurrences(of: label, with: " ")
+        }
+        return normalizeSearchText(text)
+    }
+
+    private func splitArtistNames(_ raw: String) -> [String] {
+        var normalized = raw.lowercased()
+        for sep in [" feat. ", " feat ", " ft. ", " ft ", " & ", " x ", " and "] {
+            normalized = normalized.replacingOccurrences(of: sep, with: ",")
+        }
+        return normalized
+            .components(separatedBy: ",")
+            .map { normalizeSearchText($0) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func isExplicitBadge(in item: [String: Any]) -> Bool {
+        guard let badges = item["badges"] as? [[String: Any]] else { return false }
+        for entry in badges {
+            let renderer = entry["musicInlineBadgeRenderer"] as? [String: Any]
+            let icon = renderer?["icon"] as? [String: Any]
+            if (icon?["iconType"] as? String) == "MUSIC_EXPLICIT_BADGE" {
+                return true
+            }
+        }
+        return false
     }
 
     private func scoreSearchCandidate(
@@ -1646,6 +1947,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             artworkUrl: art,
             videoId: pid,
             durationMs: duration,
+            isExplicit: isExplicitBadge(in: item),
             artistBrowseId: artistBrowseId
         )
         return (track, isSong)

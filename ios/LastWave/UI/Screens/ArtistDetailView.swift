@@ -172,7 +172,7 @@ struct ArtistDetailView: View {
     }
 
     @ViewBuilder
-    private func headerSection(metrics: DeviceLayoutMetrics) -> some View {
+    private func headerSection(metrics: LayoutMetrics) -> some View {
         let displayName = detail?.name ?? request.name
         let subscriberText = detail?.subscriberText
         let bannerUrl = detail?.bannerUrl
@@ -251,7 +251,7 @@ struct ArtistDetailView: View {
     }
 
     @ViewBuilder
-    private func contentBody(metrics: DeviceLayoutMetrics) -> some View {
+    private func contentBody(metrics: LayoutMetrics) -> some View {
         if isLoading && detail == nil {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(0..<5, id: \.self) { _ in

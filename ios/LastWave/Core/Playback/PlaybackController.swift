@@ -29,6 +29,9 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
     @ObservationIgnored public var onSessionChanged: (@MainActor () -> Void)?
     private static let preferredQualityKey = "audio.preferred_quality.v1"
+    private static let resolvedVideoMapKey = "lastwave.spotify_video_map.v2"
+    private static let maxResolvedVideoEntries = 500
+    private var resolvedTrackVideoIds: [String: String] = [:]
     private var activeSponsorSegments: [SponsorBlockSegment] = []
     private var trackStartedAt: Date?
     private var didScrobbleCurrent = false
@@ -66,6 +69,9 @@ public final class PlaybackController: PlaybackControllerProtocol {
         if let savedRaw = appGroup.defaults.object(forKey: Self.preferredQualityKey) as? Int,
            let saved = AudioQualityTier(rawValue: savedRaw) {
             self.preferredQuality = saved
+        }
+        if let savedMap = appGroup.defaults.dictionary(forKey: Self.resolvedVideoMapKey) as? [String: String] {
+            self.resolvedTrackVideoIds = savedMap
         }
 
         audioEngine.attachHapticsEngine(hapticsEngine)
@@ -499,7 +505,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
                     await self.prepareCanvasArtwork(for: track, reuseResolvedCanvas: false)
                 }
             }
-            if let nextTrack = nextQueuedTrack(), let nextVideoId = nextTrack.videoId, !nextVideoId.isEmpty {
+            if let nextTrack = nextQueuedTrack(), let nextVideoId = effectiveVideoId(for: nextTrack) {
                 let service = innerTube
                 Task(priority: .utility) {
                     await service.prewarmStream(videoId: nextVideoId)
@@ -543,27 +549,60 @@ public final class PlaybackController: PlaybackControllerProtocol {
             }
         }
 
+        let directVideoId = (track.videoId?.isEmpty == false) ? track.videoId : nil
+        let cachedVideoId = (directVideoId == nil) ? track.internalTrackId.flatMap { resolvedTrackVideoIds[$0] } : nil
+        let targetVideoId = directVideoId ?? cachedVideoId
+        var triedAddon = false
+
         if preferredQuality != .youtube {
-            if let videoId = track.videoId, !videoId.isEmpty {
+            triedAddon = true
+            if let videoId = targetVideoId {
                 let service = innerTube
                 async let addonTask = addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality)
                 async let ytTask = Self.resolveYouTubeStreamResult(innerTube: service, videoId: videoId)
                 if let lossless = await addonTask {
                     return lossless
                 }
-                return try (await ytTask).get()
-            }
-            if let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
+                do {
+                    return try (await ytTask).get()
+                } catch {
+                    if error is CancellationError { throw error }
+                    if case LastWaveError.cancelled = error { throw error }
+                    if cachedVideoId != nil {
+                        forgetResolvedVideoId(for: track)
+                    } else {
+                        throw error
+                    }
+                }
+            } else if let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
                 return lossless
             }
+        } else if let videoId = targetVideoId {
+            do {
+                return try await innerTube.resolveStream(videoId: videoId)
+            } catch {
+                if error is CancellationError { throw error }
+                if case LastWaveError.cancelled = error { throw error }
+                if cachedVideoId != nil {
+                    forgetResolvedVideoId(for: track)
+                } else {
+                    throw error
+                }
+            }
         }
 
-        if let videoId = track.videoId, !videoId.isEmpty {
-            return try await innerTube.resolveStream(videoId: videoId)
+        if !triedAddon, preferredQuality != .youtube,
+           let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
+            return lossless
         }
 
-        let hits = try await innerTube.search(query: "\(track.title) \(track.artist)")
-        let ranked = Self.rankSearchHits(hits, title: track.title, artist: track.artist)
+        let ranked = try await innerTube.searchOfficialSongs(
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            durationMs: track.durationMs,
+            isExplicit: track.isExplicit
+        )
         guard !ranked.isEmpty else {
             throw LastWaveError.notFound("No stream found for \(track.title).")
         }
@@ -571,8 +610,12 @@ public final class PlaybackController: PlaybackControllerProtocol {
         for hit in ranked.prefix(3) {
             guard let vid = hit.videoId, !vid.isEmpty else { continue }
             do {
-                return try await innerTube.resolveStream(videoId: vid)
+                let stream = try await innerTube.resolveStream(videoId: vid)
+                rememberResolvedVideoId(vid, for: track)
+                return stream
             } catch {
+                if error is CancellationError { throw error }
+                if case LastWaveError.cancelled = error { throw error }
                 lastError = error
             }
         }
@@ -614,74 +657,30 @@ public final class PlaybackController: PlaybackControllerProtocol {
         return nil
     }
 
-    private static func rankSearchHits(_ hits: [PlayableTrack], title: String, artist: String) -> [PlayableTrack] {
-        let wantedTitle = normalizeForMatch(title)
-        let wantedArtist = normalizeForMatch(artist)
-        let scored: [(hit: PlayableTrack, score: Int, order: Int)] = hits.enumerated().compactMap { order, hit -> (hit: PlayableTrack, score: Int, order: Int)? in
-            guard let videoId = hit.videoId, !videoId.isEmpty else { return nil }
-            let hitTitle = normalizeForMatch(hit.title)
-            let hitArtist = normalizeForMatch(hit.artist)
-            var score = 0
-            if !wantedTitle.isEmpty, !hitTitle.isEmpty {
-                if hitTitle == wantedTitle {
-                    score += 6
-                } else if min(hitTitle.count, wantedTitle.count) >= 4,
-                          hitTitle.contains(wantedTitle) || wantedTitle.contains(hitTitle) {
-                    score += 3
-                } else {
-                    return nil
-                }
-            }
-            if !wantedArtist.isEmpty, !hitArtist.isEmpty {
-                if hitArtist == wantedArtist {
-                    score += 3
-                } else if hitArtist.contains(wantedArtist) || wantedArtist.contains(hitArtist) {
-                    score += 2
-                } else {
-                    score -= 2
-                }
-            }
-            return (hit, score, order)
+    private func effectiveVideoId(for track: PlayableTrack) -> String? {
+        if let vid = track.videoId, !vid.isEmpty { return vid }
+        if let key = track.internalTrackId, let cached = resolvedTrackVideoIds[key], !cached.isEmpty {
+            return cached
         }
-        let sorted = scored.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return lhs.order < rhs.order
-        }
-        var seen = Set<String>()
-        var result: [PlayableTrack] = []
-        for entry in sorted {
-            guard let videoId = entry.hit.videoId, seen.insert(videoId).inserted else { continue }
-            result.append(entry.hit)
-        }
-        return result
+        return nil
     }
 
-    private static func normalizeForMatch(_ raw: String) -> String {
-        var text = raw.lowercased()
-        for token in ["(official video)", "[official video]", "(official audio)", "[official audio]",
-                      "(lyric video)", "[lyric video]", "(lyrics)", "[lyrics]", "(audio)", "[audio]",
-                      "(visualizer)", "[visualizer]", "(mv)", "[mv]", "(hd)", "[hd]", "(explicit)", "[explicit]"] {
-            text = text.replacingOccurrences(of: token, with: " ")
-        }
-        if let regex = try? NSRegularExpression(pattern: "[\\(\\[\\{].*?[\\)\\]\\}]", options: []) {
-            let range = NSRange(text.startIndex..., in: text)
-            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
-        }
-        for marker in ["feat.", "feat ", "ft.", " & ", " x "] {
-            if let range = text.range(of: marker) {
-                text = String(text[..<range.lowerBound])
+    private func rememberResolvedVideoId(_ videoId: String, for track: PlayableTrack) {
+        guard let key = track.internalTrackId, key.hasPrefix("sp:"), !videoId.isEmpty else { return }
+        if resolvedTrackVideoIds[key] == videoId { return }
+        resolvedTrackVideoIds[key] = videoId
+        if resolvedTrackVideoIds.count > Self.maxResolvedVideoEntries {
+            let overflow = resolvedTrackVideoIds.count - Self.maxResolvedVideoEntries
+            for staleKey in resolvedTrackVideoIds.keys.sorted().prefix(overflow) {
+                resolvedTrackVideoIds.removeValue(forKey: staleKey)
             }
         }
-        let allowed = CharacterSet.alphanumerics
-        var cleaned = ""
-        for scalar in text.unicodeScalars {
-            if allowed.contains(scalar) {
-                cleaned.unicodeScalars.append(scalar)
-            } else {
-                cleaned.append(" ")
-            }
-        }
-        return cleaned.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        appGroup.defaults.set(resolvedTrackVideoIds, forKey: Self.resolvedVideoMapKey)
+    }
+
+    private func forgetResolvedVideoId(for track: PlayableTrack) {
+        guard let key = track.internalTrackId, resolvedTrackVideoIds.removeValue(forKey: key) != nil else { return }
+        appGroup.defaults.set(resolvedTrackVideoIds, forKey: Self.resolvedVideoMapKey)
     }
 
     private func fetchSidecarMetadata(for track: PlayableTrack, requestToken: Int) async {
