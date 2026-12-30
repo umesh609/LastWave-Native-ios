@@ -2,6 +2,7 @@ import Accelerate
 import CoreHaptics
 import Foundation
 import os
+import Synchronization
 #if canImport(AudioToolbox)
 import AudioToolbox
 #endif
@@ -328,12 +329,177 @@ final class HapticFFTAnalyzer: @unchecked Sendable {
 }
 
 
+private final class SPSCAudioRingBuffer: @unchecked Sendable {
+    private let capacity: Int
+    private let mask: Int
+    private let storage: UnsafeMutablePointer<Float>
+    private let writePos = Atomic<Int>(0)
+    private let readPos = Atomic<Int>(0)
+    private let sampleRateBits = Atomic<UInt64>(Double(48_000).bitPattern)
+    private let enabledFlag = Atomic<Bool>(false)
+
+    init(capacity: Int = 16_384) {
+        let safeCap = max(2_048, capacity)
+        self.capacity = safeCap
+        self.mask = safeCap - 1
+        self.storage = .allocate(capacity: safeCap)
+        self.storage.initialize(repeating: 0, count: safeCap)
+    }
+
+    deinit {
+        storage.deinitialize(count: capacity)
+        storage.deallocate()
+    }
+
+    var isEnabled: Bool {
+        enabledFlag.load(ordering: .relaxed)
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        enabledFlag.store(enabled, ordering: .relaxed)
+    }
+
+    func reset() {
+        let w = writePos.load(ordering: .acquiring)
+        readPos.store(w, ordering: .releasing)
+    }
+
+    func push(samples: UnsafePointer<Float>, count: Int, sampleRate: Double) {
+        guard count > 0, enabledFlag.load(ordering: .relaxed) else { return }
+        if sampleRate >= 8_000 {
+            sampleRateBits.store(sampleRate.bitPattern, ordering: .relaxed)
+        }
+        let w = writePos.load(ordering: .relaxed)
+        let r = readPos.load(ordering: .acquiring)
+        let used = w &- r
+        let free = capacity - used
+        guard free > 0 else { return }
+        let toWrite = min(count, free)
+        let tail = w & mask
+        let firstPart = min(toWrite, capacity - tail)
+        storage.advanced(by: tail).update(from: samples, count: firstPart)
+        let secondPart = toWrite - firstPart
+        if secondPart > 0 {
+            storage.update(from: samples.advanced(by: firstPart), count: secondPart)
+        }
+        writePos.store(w &+ toWrite, ordering: .releasing)
+    }
+
+    func popWindow(into dest: UnsafeMutablePointer<Float>, count: Int) -> (read: Int, sampleRate: Double) {
+        guard count > 0 else { return (0, 0) }
+        let r = readPos.load(ordering: .relaxed)
+        let w = writePos.load(ordering: .acquiring)
+        let avail = w &- r
+        guard avail >= count else { return (0, 0) }
+        let start = avail > 4_096 ? (w &- max(count, 2_048)) : r
+        let tail = start & mask
+        let firstPart = min(count, capacity - tail)
+        dest.update(from: storage.advanced(by: tail), count: firstPart)
+        let secondPart = count - firstPart
+        if secondPart > 0 {
+            dest.advanced(by: firstPart).update(from: storage, count: secondPart)
+        }
+        readPos.store(start &+ count, ordering: .releasing)
+        let sr = Double(bitPattern: sampleRateBits.load(ordering: .relaxed))
+        return (count, sr >= 8_000 ? sr : 48_000)
+    }
+}
+
+private final class HapticDrainWorker: @unchecked Sendable {
+    private let ringBuffer: SPSCAudioRingBuffer
+    private let analyzer: HapticFFTAnalyzer
+    private let runtimeLock: OSAllocatedUnfairLock<MusicHapticsEngine.SharedRuntimeState>
+    private let queue: DispatchQueue
+    private let emit: @Sendable ([Float]?, Float, Bool, HapticFFTAnalyzer.PulseKind, Float, Bool) -> Void
+    private var scratch = [Float](repeating: 0, count: 1024)
+    private var timer: DispatchSourceTimer?
+
+    init(
+        ringBuffer: SPSCAudioRingBuffer,
+        analyzer: HapticFFTAnalyzer,
+        runtimeLock: OSAllocatedUnfairLock<MusicHapticsEngine.SharedRuntimeState>,
+        queue: DispatchQueue,
+        emit: @escaping @Sendable ([Float]?, Float, Bool, HapticFFTAnalyzer.PulseKind, Float, Bool) -> Void
+    ) {
+        self.ringBuffer = ringBuffer
+        self.analyzer = analyzer
+        self.runtimeLock = runtimeLock
+        self.queue = queue
+        self.emit = emit
+    }
+
+    func setActive(_ active: Bool) {
+        ringBuffer.setEnabled(active)
+        queue.async { [weak self] in
+            guard let self else { return }
+            if active {
+                if self.timer == nil {
+                    self.ringBuffer.reset()
+                    let t = DispatchSource.makeTimerSource(queue: self.queue)
+                    t.schedule(deadline: .now() + .milliseconds(20), repeating: .milliseconds(20), leeway: .milliseconds(4))
+                    t.setEventHandler { [weak self] in
+                        self?.drainOnce()
+                    }
+                    self.timer = t
+                    t.resume()
+                }
+            } else if let existing = self.timer {
+                existing.cancel()
+                self.timer = nil
+                self.ringBuffer.reset()
+            }
+        }
+    }
+
+    private func drainOnce() {
+        var sampleRate: Double = 48_000
+        var iterations = 0
+        while iterations < 3 {
+            iterations += 1
+            let popped: (read: Int, sampleRate: Double) = scratch.withUnsafeMutableBufferPointer { buf in
+                guard let base = buf.baseAddress else { return (0, 0) }
+                return ringBuffer.popWindow(into: base, count: 1024)
+            }
+            guard popped.read == 1024 else { break }
+            sampleRate = popped.sampleRate
+            let snapshot = runtimeLock.withLock { $0 }
+            let result = scratch.withUnsafeBufferPointer { buf -> HapticFFTAnalyzer.Result? in
+                guard let base = buf.baseAddress else { return nil }
+                return analyzer.analyze(
+                    samples: base,
+                    frameCount: popped.read,
+                    sampleRate: sampleRate,
+                    config: snapshot.config,
+                    highRefreshSpectrum: snapshot.highRefreshSpectrum
+                )
+            }
+            guard let result else { continue }
+            let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
+            let shouldPulse = snapshot.isPlaying
+                && snapshot.config.enabled
+                && !blockedByBluetooth
+                && result.kind != .none
+                && !(snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled)
+            if result.spectrum32 != nil || shouldPulse {
+                let scaled = min(1.0, result.drive * MusicHapticsEngine.effectiveAmplitudeScale(for: snapshot.config.preset))
+                emit(result.spectrum32, result.bassEnergy, shouldPulse, result.kind, scaled, result.isSharp)
+            }
+        }
+    }
+}
+
 @MainActor
 public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     public static let shared = MusicHapticsEngine()
 
     public let state = MusicHapticsState()
     public private(set) var activeBackendLabel: String = "CoreHaptics (Auto)"
+    public var onTapRequirementChanged: (@MainActor @Sendable (Bool) -> Void)?
+
+    public var needsAudioTap: Bool {
+        let snapshot = runtimeLock.withLock { $0 }
+        return Self.computeNeedsTap(snapshot)
+    }
 
     fileprivate struct SharedRuntimeState: Sendable {
         var config = MusicHapticsConfig()
@@ -345,53 +511,43 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     }
 
     public final class HapticsTapBridge: Sendable {
-        private let analyzer: HapticFFTAnalyzer
-        private let runtimeLock: OSAllocatedUnfairLock<SharedRuntimeState>
-        private let emit: @Sendable ([Float]?, Float, Bool, HapticFFTAnalyzer.PulseKind, Float, Bool) -> Void
+        private let ringBuffer: SPSCAudioRingBuffer
 
-        fileprivate init(
-            analyzer: HapticFFTAnalyzer,
-            runtimeLock: OSAllocatedUnfairLock<SharedRuntimeState>,
-            emit: @escaping @Sendable ([Float]?, Float, Bool, HapticFFTAnalyzer.PulseKind, Float, Bool) -> Void
-        ) {
-            self.analyzer = analyzer
-            self.runtimeLock = runtimeLock
-            self.emit = emit
+        fileprivate init(ringBuffer: SPSCAudioRingBuffer) {
+            self.ringBuffer = ringBuffer
+        }
+
+        public var isEnabled: Bool {
+            ringBuffer.isEnabled
         }
 
         public func processPCM(samples: UnsafePointer<Float>, frameCount: Int, sampleRate: Double) {
-            let snapshot = runtimeLock.withLock { $0 }
-            guard let result = analyzer.analyze(
-                samples: samples,
-                frameCount: frameCount,
-                sampleRate: sampleRate,
-                config: snapshot.config,
-                highRefreshSpectrum: snapshot.highRefreshSpectrum
-            ) else { return }
-
-            let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
-            let shouldPulse = snapshot.isPlaying
-                && snapshot.config.enabled
-                && !blockedByBluetooth
-                && result.kind != .none
-                && !(snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled)
-
-            if result.spectrum32 != nil || shouldPulse {
-                let scaled = min(1.0, result.drive * MusicHapticsEngine.effectiveAmplitudeScale(for: snapshot.config.preset))
-                emit(result.spectrum32, result.bassEnergy, shouldPulse, result.kind, scaled, result.isSharp)
-            }
+            ringBuffer.push(samples: samples, count: frameCount, sampleRate: sampleRate)
         }
     }
 
     private let analyzer = HapticFFTAnalyzer()
+    private let ringBuffer = SPSCAudioRingBuffer()
     private let runtimeLock = OSAllocatedUnfairLock(initialState: SharedRuntimeState())
     private let workQueue = DispatchQueue(label: "com.lastwave.ios.haptics", qos: .userInteractive)
+    private var drainWorker: HapticDrainWorker?
+    private var lastPublishedNeedsTap = false
     private var engine: CHHapticEngine?
     private var engineStarted = false
     private var onSpectrumUpdate: (@MainActor @Sendable ([Float]) -> Void)?
     private var powerObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
+
+    private nonisolated static func computeNeedsTap(_ snapshot: SharedRuntimeState) -> Bool {
+        let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
+        let pausedByPower = snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled
+        return snapshot.isPlaying
+            && snapshot.config.enabled
+            && !blockedByBluetooth
+            && !pausedByPower
+            && snapshot.config.engineMode != .iosMusicHaptics
+    }
 
     public init(onSpectrumUpdate: (@MainActor @Sendable ([Float]) -> Void)? = nil) {
         self.onSpectrumUpdate = onSpectrumUpdate
@@ -489,10 +645,12 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
 
     public func stop() {
         runtimeLock.withLock { $0.isPlaying = false }
+        drainWorker?.setActive(false)
         engineStarted = false
         state.isActive = false
         state.currentBassEnergy = 0
         engine?.stop(completionHandler: nil)
+        publishTapRequirement(false)
     }
 
     public func triggerPreviewPulse() {
@@ -619,15 +777,32 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
     }
 
     public func makeTapBridge() -> HapticsTapBridge {
-        Self.makeTapBridgeNonisolated(analyzer: analyzer, runtimeLock: runtimeLock, owner: self)
+        if drainWorker == nil {
+            drainWorker = Self.makeDrainWorker(
+                ringBuffer: ringBuffer,
+                analyzer: analyzer,
+                runtimeLock: runtimeLock,
+                queue: workQueue,
+                owner: self
+            )
+            drainWorker?.setActive(needsAudioTap)
+        }
+        return HapticsTapBridge(ringBuffer: ringBuffer)
     }
 
-    private nonisolated static func makeTapBridgeNonisolated(
+    private nonisolated static func makeDrainWorker(
+        ringBuffer: SPSCAudioRingBuffer,
         analyzer: HapticFFTAnalyzer,
         runtimeLock: OSAllocatedUnfairLock<SharedRuntimeState>,
+        queue: DispatchQueue,
         owner: MusicHapticsEngine
-    ) -> HapticsTapBridge {
-        HapticsTapBridge(analyzer: analyzer, runtimeLock: runtimeLock) { [weak owner] spectrum, bass, shouldPulse, kind, strength, isSharp in
+    ) -> HapticDrainWorker {
+        HapticDrainWorker(
+            ringBuffer: ringBuffer,
+            analyzer: analyzer,
+            runtimeLock: runtimeLock,
+            queue: queue
+        ) { [weak owner] spectrum, bass, shouldPulse, kind, strength, isSharp in
             Task { @MainActor [weak owner] in
                 guard let owner else { return }
                 if let spectrum {
@@ -640,6 +815,12 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
                 }
             }
         }
+    }
+
+    private func publishTapRequirement(_ needed: Bool) {
+        guard lastPublishedNeedsTap != needed else { return }
+        lastPublishedNeedsTap = needed
+        onTapRequirementChanged?(needed)
     }
 
     fileprivate nonisolated static func effectiveAmplitudeScale(for preset: MusicHapticsPreset) -> Float {
@@ -741,6 +922,10 @@ public final class MusicHapticsEngine: MusicHapticsEngineProtocol {
 
     private func reconcileEngine() {
         let snapshot = runtimeLock.withLock { $0 }
+        let needsTap = Self.computeNeedsTap(snapshot)
+        drainWorker?.setActive(needsTap)
+        publishTapRequirement(needsTap)
+
         let blockedByBluetooth = snapshot.config.disableOnBluetoothHeadphones && snapshot.isBluetoothHeadphonesConnected
         let shouldRun = snapshot.isPlaying && snapshot.config.enabled && !blockedByBluetooth
         if !shouldRun || (snapshot.config.pauseInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled) {

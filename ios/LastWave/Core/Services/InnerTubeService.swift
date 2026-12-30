@@ -25,12 +25,32 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         let params: String?
     }
 
+    private struct SearchCandidate: Sendable {
+        let track: PlayableTrack
+        let isTopResult: Bool
+        let isSong: Bool
+        let apiRank: Int
+    }
+
     private static let maxHomePlaylistResolutions = 4
     private static let maxMoodResolutions = 6
     private static let maxTracksPerSection = 25
     private static let preferredMoodNames = [
         "chill", "focus", "workout", "feel good", "party", "sleep", "romance", "commute"
     ]
+    private static let nonTrackTypes: Set<String> = [
+        "artist", "album", "playlist", "podcast", "episode", "profile", "radio", "station"
+    ]
+    private static let mediaTypePrefixes: Set<String> = [
+        "song", "video", "single", "ep", "album", "playlist", "podcast", "episode", "artist", "profile", "radio", "station", "audio"
+    ]
+    private static let skippedShelfTitles: Set<String> = [
+        "artists", "albums", "playlists", "podcasts", "episodes", "profiles", "community playlists", "featured playlists", "singles", "eps"
+    ]
+    private static let noisePenaltyTokens: [String] = [
+        "karaoke", "instrumental", "cover", "tribute", "8d", "slowed", "reverb", "nightcore", "sped up", "reaction", "tutorial", "piano", "ringtone", "remix", "live"
+    ]
+    private static let searchResultLimit = 30
 
     private static let musicBaseURL = "https://music.youtube.com/youtubei/v1"
     private static let youtubeBaseURL = "https://www.youtube.com/youtubei/v1"
@@ -130,22 +150,63 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
     public func search(query: String) async throws -> [PlayableTrack] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let body: [String: Any] = [
-            "context": makeContext(for: Self.webRemixProfile),
-            "query": trimmed,
-            "params": "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
+        let region = Locale.current.region?.identifier ?? "US"
+
+        async let songsFetch = fetchSearchResult(query: trimmed, params: "EgWKAQIIAWoKEAMQBBAJEAoQBQ==", regionCode: region)
+        async let topFetch = fetchSearchResult(query: trimmed, params: nil, regionCode: region)
+
+        var candidates: [SearchCandidate] = []
+        var firstError: Error?
+
+        switch await topFetch {
+        case .success(let data):
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                captureVisitorData(from: root)
+                candidates.append(contentsOf: extractSearchCandidates(from: root, forceSong: false))
+            }
+        case .failure(let error):
+            if isCancellation(error) { throw error }
+            firstError = error
+        }
+
+        switch await songsFetch {
+        case .success(let data):
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                captureVisitorData(from: root)
+                candidates.append(contentsOf: extractSearchCandidates(from: root, forceSong: true))
+            }
+        case .failure(let error):
+            if isCancellation(error) { throw error }
+            if firstError == nil { firstError = error }
+        }
+
+        if candidates.isEmpty, let firstError {
+            throw firstError
+        }
+        return rankAndMergeSearchCandidates(candidates, query: trimmed)
+    }
+
+    private func fetchSearchResult(query: String, params: String?, regionCode: String) async -> Result<Data, Error> {
+        var body: [String: Any] = [
+            "context": makeContext(for: Self.webRemixProfile, regionCode: regionCode),
+            "query": query
         ]
-        let data = try await post(
-            base: Self.musicBaseURL,
-            endpoint: "search",
-            body: body,
-            profile: Self.webRemixProfile,
-            apiKey: Self.fallbackWebKey,
-            allowAnonymousRetry: true
-        )
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        captureVisitorData(from: root)
-        return extractTracksRecursively(from: root)
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        do {
+            let data = try await post(
+                base: Self.musicBaseURL,
+                endpoint: "search",
+                body: body,
+                profile: Self.webRemixProfile,
+                apiKey: Self.fallbackWebKey,
+                allowAnonymousRetry: true
+            )
+            return .success(data)
+        } catch {
+            return .failure(error)
+        }
     }
 
     public func fetchQuickPicks() async throws -> [BrowseSection] {
@@ -497,8 +558,13 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         let mime = (fmt["mimeType"] as? String ?? "").lowercased()
         let itag = (fmt["itag"] as? Int) ?? (fmt["itag"] as? NSNumber)?.intValue ?? 0
         let bitrate = (fmt["bitrate"] as? Int) ?? (fmt["bitrate"] as? NSNumber)?.intValue ?? 0
+        let isLowBitrate = (itag == 139 || itag == 599 || mime.contains("mp4a.40.5") || (bitrate > 0 && bitrate < 64_000))
         var score = bitrate / 1000
-        if mime.contains("mp4a") || mime.contains("audio/mp4") { score += 1000 }
+        if isLowBitrate {
+            score -= 800
+        } else if mime.contains("mp4a") || mime.contains("audio/mp4") {
+            score += 1000
+        }
         if itag == 141 { score += 400 }
         if itag == 140 { score += 300 }
         if itag == 251 { score += 150 }
@@ -562,12 +628,13 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         return resp.data
     }
 
-    private func makeContext(for profile: ClientProfile) -> [String: Any] {
+    private func makeContext(for profile: ClientProfile, regionCode: String = "US") -> [String: Any] {
+        let safeRegion = regionCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         var client: [String: Any] = [
             "clientName": profile.name,
             "clientVersion": profile.version,
             "hl": "en",
-            "gl": "US"
+            "gl": safeRegion.count == 2 ? safeRegion : "US"
         ]
         if let visitorData, !visitorData.isEmpty {
             client["visitorData"] = visitorData
@@ -695,6 +762,331 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         return picked
     }
 
+    private func extractSearchCandidates(from root: [String: Any], forceSong: Bool) -> [SearchCandidate] {
+        var result: [SearchCandidate] = []
+        var nextRank = 0
+
+        if let sections = extractSearchSectionContents(from: root) {
+            for entry in sections {
+                if let card = entry["musicCardShelfRenderer"] as? [String: Any] {
+                    if let parsed = parseCardShelfTrack(card) {
+                        result.append(SearchCandidate(
+                            track: parsed.track,
+                            isTopResult: true,
+                            isSong: forceSong || parsed.isSong,
+                            apiRank: nextRank
+                        ))
+                        nextRank += 1
+                    }
+                    let nested = card["contents"] as? [[String: Any]] ?? []
+                    for nestedEntry in nested {
+                        if let item = nestedEntry["musicResponsiveListItemRenderer"] as? [String: Any],
+                           let parsed = parseResponsiveTrackWithKind(item, defaultIsSong: forceSong) {
+                            result.append(SearchCandidate(
+                                track: parsed.track,
+                                isTopResult: false,
+                                isSong: forceSong || parsed.isSong,
+                                apiRank: nextRank
+                            ))
+                            nextRank += 1
+                        }
+                    }
+                } else if let shelf = entry["musicShelfRenderer"] as? [String: Any] {
+                    let shelfTitle = (textRuns(shelf["title"]) ?? "").lowercased()
+                    if Self.skippedShelfTitles.contains(shelfTitle) {
+                        continue
+                    }
+                    let shelfIsSong = forceSong || shelfTitle.contains("song")
+                    let shelfIsVideo = shelfTitle.contains("video")
+                    let items = shelf["contents"] as? [[String: Any]] ?? []
+                    for itemEntry in items {
+                        if let item = itemEntry["musicResponsiveListItemRenderer"] as? [String: Any],
+                           let parsed = parseResponsiveTrackWithKind(item, defaultIsSong: shelfIsSong && !shelfIsVideo) {
+                            result.append(SearchCandidate(
+                                track: parsed.track,
+                                isTopResult: false,
+                                isSong: forceSong || (parsed.isSong && !shelfIsVideo),
+                                apiRank: nextRank
+                            ))
+                            nextRank += 1
+                        }
+                    }
+                } else if let itemSection = entry["itemSectionRenderer"] as? [String: Any] {
+                    let items = itemSection["contents"] as? [[String: Any]] ?? []
+                    for itemEntry in items {
+                        if let item = itemEntry["musicResponsiveListItemRenderer"] as? [String: Any],
+                           let parsed = parseResponsiveTrackWithKind(item, defaultIsSong: forceSong) {
+                            result.append(SearchCandidate(
+                                track: parsed.track,
+                                isTopResult: false,
+                                isSong: forceSong || parsed.isSong,
+                                apiRank: nextRank
+                            ))
+                            nextRank += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        if result.isEmpty {
+            let fallback = extractTracksRecursively(from: root)
+            for (idx, track) in fallback.enumerated() {
+                result.append(SearchCandidate(
+                    track: track,
+                    isTopResult: false,
+                    isSong: forceSong,
+                    apiRank: idx
+                ))
+            }
+        }
+        return result
+    }
+
+    private func extractSearchSectionContents(from root: [String: Any]) -> [[String: Any]]? {
+        guard let contents = root["contents"] as? [String: Any] else { return nil }
+        if let tabbed = contents["tabbedSearchResultsRenderer"] as? [String: Any],
+           let tabs = tabbed["tabs"] as? [[String: Any]], !tabs.isEmpty {
+            let selectedTab = tabs.first { (["tabRenderer"] as? [String: Any])?["selected"] as? Bool == true } ?? tabs[0]
+            let tabRenderer = selectedTab["tabRenderer"] as? [String: Any]
+            let tabContent = tabRenderer?["content"] as? [String: Any]
+            let sectionList = tabContent?["sectionListRenderer"] as? [String: Any]
+            return sectionList?["contents"] as? [[String: Any]]
+        }
+        if let sectionList = contents["sectionListRenderer"] as? [String: Any] {
+            return sectionList["contents"] as? [[String: Any]]
+        }
+        return nil
+    }
+
+    private func parseCardShelfTrack(_ card: [String: Any]) -> (track: PlayableTrack, isSong: Bool)? {
+        let onTap = card["onTap"] as? [String: Any]
+        var vid = (onTap?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        if vid == nil || vid?.isEmpty == true {
+            let overlay = (card["thumbnailOverlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any]
+            let playButton = (overlay?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any]
+            vid = ((playButton?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        }
+        if vid == nil || vid?.isEmpty == true {
+            if let buttons = card["buttons"] as? [[String: Any]] {
+                for btn in buttons {
+                    let renderer = (btn["buttonRenderer"] as? [String: Any]) ?? btn
+                    let cmd = renderer["command"] as? [String: Any]
+                    if let btnVid = (cmd?["watchEndpoint"] as? [String: Any])?["videoId"] as? String, !btnVid.isEmpty {
+                        vid = btnVid
+                        break
+                    }
+                }
+            }
+        }
+        guard let pid = vid, !pid.isEmpty else { return nil }
+        let title = textRuns(card["title"]) ?? ""
+        guard !title.isEmpty else { return nil }
+        let subtitle = textRuns(card["subtitle"]) ?? ""
+        let parts = splitMetadata(subtitle)
+        if let first = parts.first?.lowercased(), Self.nonTrackTypes.contains(first) {
+            return nil
+        }
+        let parsedMeta = parseTrackMetadata(parts)
+        let isSong = parts.first?.lowercased() == "song"
+        let art = thumbnailURL(from: card["thumbnail"] as? [String: Any])
+            ?? thumbnailURL(from: card["thumbnailRenderer"] as? [String: Any])
+        let track = PlayableTrack(
+            title: title,
+            artist: parsedMeta.artist,
+            album: parsedMeta.album,
+            artworkUrl: art,
+            videoId: pid,
+            durationMs: parsedMeta.durationMs
+        )
+        return (track, isSong)
+    }
+
+    private func rankAndMergeSearchCandidates(_ candidates: [SearchCandidate], query: String) -> [PlayableTrack] {
+        var mergedById: [String: SearchCandidate] = [:]
+        var orderedIds: [String] = []
+
+        for candidate in candidates {
+            guard let vid = candidate.track.videoId, !vid.isEmpty else { continue }
+            if let existing = mergedById[vid] {
+                let keepIncomingTrack = candidate.isSong && !existing.isSong
+                let baseTrack = keepIncomingTrack ? candidate.track : existing.track
+                let otherTrack = keepIncomingTrack ? existing.track : candidate.track
+                let betterArtist = (baseTrack.artist == "Unknown Artist" && otherTrack.artist != "Unknown Artist")
+                    ? otherTrack.artist : baseTrack.artist
+                let combinedTrack = PlayableTrack(
+                    title: baseTrack.title,
+                    artist: betterArtist,
+                    album: baseTrack.album ?? otherTrack.album,
+                    artworkUrl: baseTrack.artworkUrl ?? otherTrack.artworkUrl,
+                    videoId: vid,
+                    durationMs: baseTrack.durationMs ?? otherTrack.durationMs
+                )
+                mergedById[vid] = SearchCandidate(
+                    track: combinedTrack,
+                    isTopResult: existing.isTopResult || candidate.isTopResult,
+                    isSong: existing.isSong || candidate.isSong,
+                    apiRank: min(existing.apiRank, candidate.apiRank)
+                )
+            } else {
+                mergedById[vid] = candidate
+                orderedIds.append(vid)
+            }
+        }
+
+        let normQuery = normalizeSearchText(query)
+        let queryTokens = normQuery.split(separator: " ").map(String.init).filter { !.isEmpty }
+        let queryTokenSet = Set(queryTokens)
+
+        let scored: [(candidate: SearchCandidate, score: Int)] = orderedIds.compactMap { vid in
+            guard let candidate = mergedById[vid] else { return nil }
+            let score = scoreSearchCandidate(candidate, normQuery: normQuery, queryTokens: queryTokens, queryTokenSet: queryTokenSet)
+            return (candidate, score)
+        }
+
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                if lhs.candidate.isSong != rhs.candidate.isSong { return lhs.candidate.isSong }
+                return lhs.candidate.apiRank < rhs.candidate.apiRank
+            }
+            .prefix(Self.searchResultLimit)
+            .map { $0.candidate.track }
+    }
+
+    private func scoreSearchCandidate(
+        _ candidate: SearchCandidate,
+        normQuery: String,
+        queryTokens: [String],
+        queryTokenSet: Set<String>
+    ) -> Int {
+        let track = candidate.track
+        let titleNorm = normalizeSearchText(track.title)
+        let titleCore = normalizeSearchText(stripParentheticals(track.title))
+        let artistNorm = normalizeSearchText(track.artist)
+        let albumNorm = normalizeSearchText(track.album ?? "")
+        let combined = "\(titleNorm) \(artistNorm) \(albumNorm)"
+        let combinedTokens = Set(combined.split(separator: " ").map(String.init))
+
+        var score = 0
+
+        if !normQuery.isEmpty {
+            if titleNorm == normQuery {
+                score += 120
+            } else if !titleCore.isEmpty && titleCore == normQuery {
+                score += 105
+            } else if titleNorm.hasPrefix(normQuery) || (!titleCore.isEmpty && titleCore.hasPrefix(normQuery)) {
+                score += 65
+            } else if titleNorm.contains(normQuery) {
+                score += 42
+            }
+
+            if artistNorm == normQuery {
+                score += 70
+            } else if artistNorm.contains(normQuery) {
+                score += 28
+            }
+        }
+
+        if !queryTokens.isEmpty {
+            var matched = 0
+            for token in queryTokens {
+                if combinedTokens.contains(token) || (token.count >= 3 && combined.contains(token)) {
+                    matched += 1
+                }
+            }
+            if matched == queryTokens.count {
+                score += 75
+            } else {
+                score += Int((Double(matched) / Double(queryTokens.count)) * 45.0)
+            }
+        }
+
+        if candidate.isTopResult { score += 55 }
+        if candidate.isSong { score += 28 }
+        score += max(0, 20 - candidate.apiRank * 4)
+
+        if let ms = track.durationMs, ms >= 30_000 && ms <= 900_000 {
+            score += 6
+        }
+
+        let titleTokens = Set(titleNorm.split(separator: " ").map(String.init))
+        let paddedTitle = " \(titleNorm) "
+        let paddedQuery = " \(normQuery) "
+        for penaltyToken in Self.noisePenaltyTokens {
+            let isPhrase = penaltyToken.contains(" ")
+            let tokenPresentInTitle = isPhrase ? paddedTitle.contains(" \(penaltyToken) ") : titleTokens.contains(penaltyToken)
+            let tokenRequested = isPhrase ? paddedQuery.contains(" \(penaltyToken) ") : queryTokenSet.contains(penaltyToken)
+            if tokenPresentInTitle && !tokenRequested {
+                score -= 35
+                break
+            }
+        }
+        return score
+    }
+
+    private func normalizeSearchText(_ raw: String) -> String {
+        let folded = raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        var cleaned = ""
+        cleaned.reserveCapacity(folded.count)
+        var lastWasSpace = true
+        for scalar in folded.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                cleaned.unicodeScalars.append(scalar)
+                lastWasSpace = false
+            } else if !lastWasSpace {
+                cleaned.append(" ")
+                lastWasSpace = true
+            }
+        }
+        return cleaned.trimmingCharacters(in: .whitespaces)
+    }
+
+    private func stripParentheticals(_ raw: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "[\\(\\[\\{].*?[\\)\\]\\}]", options: []) else {
+            return raw
+        }
+        let range = NSRange(raw.startIndex..., in: raw)
+        return regex.stringByReplacingMatches(in: raw, options: [], range: range, withTemplate: " ")
+    }
+
+    private func parseTrackMetadata(_ parts: [String]) -> (artist: String, album: String?, durationMs: Int64?) {
+        var artist = ""
+        var album: String?
+        let duration = durationMs(in: parts)
+        var textParts: [String] = []
+
+        for (index, rawPart) in parts.enumerated() {
+            let trimmed = rawPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let lower = trimmed.lowercased()
+            if index == 0 && Self.mediaTypePrefixes.contains(lower) { continue }
+            if parseDurationMs(trimmed) != nil { continue }
+            if isStatsMetadataPart(lower) { continue }
+            if trimmed.count == 4, let year = Int(trimmed), year >= 1900 && year <= 2100 { continue }
+            textParts.append(trimmed)
+        }
+
+        if let first = textParts.first {
+            artist = first
+        }
+        if textParts.count >= 2 {
+            album = textParts[1]
+        }
+        return (artist.isEmpty ? "Unknown Artist" : artist, album, duration)
+    }
+
+    private func isStatsMetadataPart(_ lower: String) -> Bool {
+        if lower.hasPrefix("monthly audience") || lower.hasPrefix("monthly listener") {
+            return true
+        }
+        let suffixes = [" views", " view", " plays", " play", " likes", " like", " subscribers", " subscriber"]
+        guard let firstScalar = lower.unicodeScalars.first, CharacterSet.decimalDigits.contains(firstScalar) else {
+            return false
+        }
+        return suffixes.contains { lower.hasSuffix() }
+    }
+
     private func extractTracksRecursively(from node: Any) -> [PlayableTrack] {
         var tracks: [PlayableTrack] = []
         var seen = Set<String>()
@@ -709,7 +1101,9 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
                           let vid = track.videoId, seen.insert(vid).inserted {
                     tracks.append(track)
                 }
-                for child in dict.values { walk(child) }
+                for key in dict.keys.sorted() {
+                    if let child = dict[key] { walk(child) }
+                }
             } else if let arr = value as? [Any] {
                 for el in arr { walk(el) }
             }
@@ -719,23 +1113,31 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
     }
 
     private func parseResponsiveTrack(_ item: [String: Any]) -> PlayableTrack? {
+        parseResponsiveTrackWithKind(item, defaultIsSong: false)?.track
+    }
+
+    private func parseResponsiveTrackWithKind(_ item: [String: Any], defaultIsSong: Bool) -> (track: PlayableTrack, isSong: Bool)? {
         guard let pid = videoId(from: item) else { return nil }
         let flex = item["flexColumns"] as? [[String: Any]] ?? []
         let title = columnText(flex.first) ?? "Unknown"
         let meta = flex.count > 1 ? (columnText(flex[1]) ?? "") : ""
         let parts = splitMetadata(meta)
-        let artist = parts.first ?? "Unknown Artist"
-        let album = parts.count >= 3 ? parts[1] : nil
-        let duration = durationMs(in: parts) ?? durationMs(fromColumns: flex)
+        if let first = parts.first?.lowercased(), Self.nonTrackTypes.contains(first) {
+            return nil
+        }
+        let parsedMeta = parseTrackMetadata(parts)
+        let duration = parsedMeta.durationMs ?? durationMs(fromColumns: flex)
         let art = thumbnailURL(from: item["thumbnail"] as? [String: Any])
-        return PlayableTrack(
+        let isSong = defaultIsSong || parts.first?.lowercased() == "song"
+        let track = PlayableTrack(
             title: title,
-            artist: artist.isEmpty ? "Unknown Artist" : artist,
-            album: album,
+            artist: parsedMeta.artist,
+            album: parsedMeta.album,
             artworkUrl: art,
             videoId: pid,
             durationMs: duration
         )
+        return (track, isSong)
     }
 
     private func parseTwoRowTrack(_ card: [String: Any]) -> PlayableTrack? {
@@ -750,17 +1152,16 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         let title = textRuns(card["title"]) ?? "Unknown"
         let subtitle = textRuns(card["subtitle"]) ?? ""
         let parts = splitMetadata(subtitle)
-        let artist = parts.first ?? subtitle
-        let album = parts.count >= 3 ? parts[1] : nil
+        let parsedMeta = parseTrackMetadata(parts)
         let art = thumbnailURL(from: card["thumbnailRenderer"] as? [String: Any])
             ?? thumbnailURL(from: card["thumbnail"] as? [String: Any])
         return PlayableTrack(
             title: title,
-            artist: artist.isEmpty ? "Unknown Artist" : artist,
-            album: album,
+            artist: parsedMeta.artist,
+            album: parsedMeta.album,
             artworkUrl: art,
             videoId: vid,
-            durationMs: durationMs(in: parts)
+            durationMs: parsedMeta.durationMs
         )
     }
 

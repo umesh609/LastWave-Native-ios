@@ -8,10 +8,19 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
     private static let webRemixVersion = "1.20260707.12.00"
     private static let webApiKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
     private static let webUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
-    private static let maxPlaylistTrackFetches = 24
+    private static let maxPlaylistTrackFetches = 120
+    private static let maxBrowsePages = 60
+    private static let maxHistoryPages = 15
+    private static let maxPlaylistListPages = 15
     private static let playlistFetchConcurrency = 4
     private static let cookieAttributeNames: Set<String> = [
         "path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority", "partitioned"
+    ]
+    private static let nonTrackTypes: Set<String> = [
+        "artist", "album", "playlist", "podcast", "episode", "profile", "radio", "station"
+    ]
+    private static let mediaTypePrefixes: Set<String> = [
+        "song", "video", "single", "ep", "album", "playlist", "podcast", "episode", "artist", "profile", "radio", "station", "audio"
     ]
 
     private struct PlaylistShell: Sendable {
@@ -94,13 +103,13 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         var firstError: Error?
 
         do {
-            liked = try await browseTracks(browseId: "VLLM")
+            liked = try await browseTracks(browseId: "VLLM", maxPages: Self.maxBrowsePages)
             succeeded += 1
         } catch {
             firstError = firstError ?? error
         }
         do {
-            history = try await browseTracks(browseId: "FEmusic_history")
+            history = try await browseTracks(browseId: "FEmusic_history", maxPages: Self.maxHistoryPages)
             succeeded += 1
         } catch {
             firstError = firstError ?? error
@@ -132,38 +141,124 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
             ["action": "ACTION_ADD_VIDEO", "addedVideoId": vid, "dedupeOption": "DEDUPE_OPTION_SKIP"]
         }
         guard !actions.isEmpty else { return }
-        let body: [String: Any] = [
-            "context": clientContext(),
-            "playlistId": playlistId.replacingOccurrences(of: "VL", with: ""),
-            "actions": actions
-        ]
-        _ = try await postAuthenticated(endpoint: "browse/edit_playlist", body: body)
+        let normalizedId = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
+        var start = 0
+        while start < actions.count {
+            let end = min(start + 100, actions.count)
+            let chunk = Array(actions[start..<end])
+            let body: [String: Any] = [
+                "context": clientContext(),
+                "playlistId": normalizedId,
+                "actions": chunk
+            ]
+            _ = try await postAuthenticated(endpoint: "browse/edit_playlist", body: body)
+            start = end
+        }
     }
 
 
-    private func browseTracks(browseId: String) async throws -> [PlayableTrack] {
-        let data = try await postAuthenticated(endpoint: "browse", body: [
-            "context": clientContext(),
-            "browseId": browseId
-        ])
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LastWaveError.decodingFailure("YouTube Music returned an unreadable browse response.")
+    private func browseTracks(browseId: String, maxPages: Int = maxBrowsePages) async throws -> [PlayableTrack] {
+        var tracks: [PlayableTrack] = []
+        var seenVideoIds = Set<String>()
+        var seenTokens = Set<String>()
+        var continuation: String?
+        var page = 0
+
+        while page < maxPages {
+            let data: Data
+            if let token = continuation {
+                data = try await postAuthenticated(
+                    endpoint: "browse",
+                    body: ["context": clientContext(), "continuation": token],
+                    extraQueryItems: [
+                        URLQueryItem(name: "ctoken", value: token),
+                        URLQueryItem(name: "continuation", value: token),
+                        URLQueryItem(name: "type", value: "next")
+                    ]
+                )
+            } else {
+                data = try await postAuthenticated(endpoint: "browse", body: [
+                    "context": clientContext(),
+                    "browseId": browseId
+                ])
+            }
+            guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                if page == 0 {
+                    throw LastWaveError.decodingFailure("YouTube Music returned an unreadable browse response.")
+                }
+                break
+            }
+            if page == 0 {
+                try ensureSignedIn(root)
+            }
+            let pageTracks = extractTracks(from: root)
+            var addedCount = 0
+            for track in pageTracks {
+                if let vid = track.videoId, seenVideoIds.insert(vid).inserted {
+                    tracks.append(track)
+                    addedCount += 1
+                }
+            }
+            page += 1
+            if page > 1 && addedCount == 0 { break }
+            guard let nextToken = extractContinuationToken(from: root),
+                  seenTokens.insert(nextToken).inserted else { break }
+            continuation = nextToken
         }
-        try ensureSignedIn(root)
-        return extractTracks(from: root)
+        return tracks
     }
 
     private func browsePlaylists() async throws -> [SyncedPlaylist] {
-        let data = try await postAuthenticated(endpoint: "browse", body: [
-            "context": clientContext(),
-            "browseId": "FEmusic_liked_playlists"
-        ])
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LastWaveError.decodingFailure("YouTube Music returned an unreadable playlists response.")
-        }
-        try ensureSignedIn(root)
+        var shells: [PlaylistShell] = []
+        var seenIds = Set<String>()
+        var seenTokens = Set<String>()
+        var continuation: String?
+        var page = 0
 
-        let shells = Array(collectPlaylistShells(in: root).prefix(Self.maxPlaylistTrackFetches))
+        while page < Self.maxPlaylistListPages && shells.count < Self.maxPlaylistTrackFetches {
+            let data: Data
+            if let token = continuation {
+                data = try await postAuthenticated(
+                    endpoint: "browse",
+                    body: ["context": clientContext(), "continuation": token],
+                    extraQueryItems: [
+                        URLQueryItem(name: "ctoken", value: token),
+                        URLQueryItem(name: "continuation", value: token),
+                        URLQueryItem(name: "type", value: "next")
+                    ]
+                )
+            } else {
+                data = try await postAuthenticated(endpoint: "browse", body: [
+                    "context": clientContext(),
+                    "browseId": "FEmusic_liked_playlists"
+                ])
+            }
+            guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                if page == 0 {
+                    throw LastWaveError.decodingFailure("YouTube Music returned an unreadable playlists response.")
+                }
+                break
+            }
+            if page == 0 {
+                try ensureSignedIn(root)
+            }
+            var addedCount = 0
+            for shell in collectPlaylistShells(in: root) {
+                let normalizedId = shell.id.hasPrefix("VL") ? shell.id : "VL\(shell.id)"
+                if normalizedId == "VLLM" || normalizedId == "VLSE" { continue }
+                if seenIds.insert(normalizedId).inserted {
+                    shells.append(shell)
+                    addedCount += 1
+                    if shells.count >= Self.maxPlaylistTrackFetches { break }
+                }
+            }
+            page += 1
+            if page > 1 && addedCount == 0 { break }
+            guard let nextToken = extractContinuationToken(from: root),
+                  seenTokens.insert(nextToken).inserted else { break }
+            continuation = nextToken
+        }
+
         guard !shells.isEmpty else { return [] }
 
         var tracksByPlaylist: [String: [PlayableTrack]] = [:]
@@ -176,7 +271,7 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
                     let playlistId = shell.id
                     group.addTask {
                         let browseId = playlistId.hasPrefix("VL") ? playlistId : "VL\(playlistId)"
-                        let tracks = try? await self.browseTracks(browseId: browseId)
+                        let tracks = try? await self.browseTracks(browseId: browseId, maxPages: Self.maxBrowsePages)
                         return (playlistId, tracks)
                     }
                 }
@@ -204,7 +299,11 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         return fetched
     }
 
-    private func postAuthenticated(endpoint: String, body: [String: Any]) async throws -> Data {
+    private func postAuthenticated(
+        endpoint: String,
+        body: [String: Any],
+        extraQueryItems: [URLQueryItem] = []
+    ) async throws -> Data {
         guard let storedCookie = await keychain.string(forKey: CredentialKeys.youtubeCookie),
               let sapisid = await keychain.string(forKey: CredentialKeys.youtubeSapisid) else {
             throw LastWaveError.unauthorized("Sign in to YouTube Music first.")
@@ -219,10 +318,12 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         guard var components = URLComponents(string: "\(Self.baseURL)/\(endpoint)") else {
             throw LastWaveError.invalidURL(endpoint)
         }
-        components.queryItems = [
+        var items = [
             URLQueryItem(name: "key", value: Self.webApiKey),
             URLQueryItem(name: "prettyPrint", value: "false")
         ]
+        items.append(contentsOf: extraQueryItems)
+        components.queryItems = items
         guard let url = components.url else {
             throw LastWaveError.invalidURL(endpoint)
         }
@@ -332,29 +433,148 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
     }
 
 
+    private func extractContinuationToken(from node: Any) -> String? {
+        if let dict = node as? [String: Any] {
+            if let continuations = dict["continuations"] as? [[String: Any]] {
+                for entry in continuations {
+                    if let nextData = entry["nextContinuationData"] as? [String: Any],
+                       let token = nextData["continuation"] as? String,
+                       !token.isEmpty {
+                        return token
+                    }
+                }
+            }
+            if let contItem = dict["continuationItemRenderer"] as? [String: Any],
+               let endpoint = contItem["continuationEndpoint"] as? [String: Any],
+               let command = endpoint["continuationCommand"] as? [String: Any],
+               let token = command["token"] as? String,
+               !token.isEmpty {
+                return token
+            }
+            let preferredKeys = [
+                "continuationContents", "musicPlaylistShelfContinuation", "musicShelfContinuation",
+                "gridContinuation", "sectionListContinuation", "onResponseReceivedActions",
+                "appendContinuationItemsAction", "continuationItems", "contents", "tabs",
+                "tabRenderer", "content", "sectionListRenderer", "musicPlaylistShelfRenderer",
+                "musicShelfRenderer", "gridRenderer", "items"
+            ]
+            for key in preferredKeys {
+                if let child = dict[key], let token = extractContinuationToken(from: child) {
+                    return token
+                }
+            }
+            for key in dict.keys.sorted() where !preferredKeys.contains(key) {
+                if let child = dict[key], let token = extractContinuationToken(from: child) {
+                    return token
+                }
+            }
+        } else if let arr = node as? [Any] {
+            for el in arr {
+                if let token = extractContinuationToken(from: el) {
+                    return token
+                }
+            }
+        }
+        return nil
+    }
+
     private func extractTracks(from node: Any) -> [PlayableTrack] {
         var result: [PlayableTrack] = []
         var seen = Set<String>()
-        func walk(_ value: Any) {
-            if let dict = value as? [String: Any] {
-                if let item = dict["musicResponsiveListItemRenderer"] as? [String: Any] {
-                    if let parsed = parseResponsiveItem(item),
-                       let vid = parsed.videoId, seen.insert(vid).inserted {
-                        result.append(parsed)
-                    }
-                } else if let card = dict["musicTwoRowItemRenderer"] as? [String: Any] {
-                    if let parsed = parseTwoRowItem(card),
-                       let vid = parsed.videoId, seen.insert(vid).inserted {
-                        result.append(parsed)
-                    }
+
+        func appendList(_ items: [[String: Any]]) {
+            for entry in items {
+                if let item = entry["musicResponsiveListItemRenderer"] as? [String: Any],
+                   let parsed = parseResponsiveItem(item),
+                   let vid = parsed.videoId,
+                   seen.insert(vid).inserted {
+                    result.append(parsed)
+                } else if let card = entry["musicTwoRowItemRenderer"] as? [String: Any],
+                          let parsed = parseTwoRowItem(card),
+                          let vid = parsed.videoId,
+                          seen.insert(vid).inserted {
+                    result.append(parsed)
                 }
-                for child in dict.values { walk(child) }
-            } else if let arr = value as? [Any] {
-                for el in arr { walk(el) }
             }
         }
-        walk(node)
+
+        func walkContainers(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                for key in [
+                    "musicPlaylistShelfRenderer", "musicPlaylistShelfContinuation",
+                    "musicShelfRenderer", "musicShelfContinuation"
+                ] {
+                    if let shelf = dict[key] as? [String: Any],
+                       let contents = shelf["contents"] as? [[String: Any]] {
+                        appendList(contents)
+                        return
+                    }
+                }
+                if let action = dict["appendContinuationItemsAction"] as? [String: Any],
+                   let items = action["continuationItems"] as? [[String: Any]] {
+                    appendList(items)
+                    return
+                }
+                for key in dict.keys.sorted() {
+                    if let child = dict[key] { walkContainers(child) }
+                }
+            } else if let arr = value as? [Any] {
+                for el in arr { walkContainers(el) }
+            }
+        }
+
+        walkContainers(node)
+        if !result.isEmpty { return result }
+
+        func walkFallback(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                if let item = dict["musicResponsiveListItemRenderer"] as? [String: Any],
+                   let parsed = parseResponsiveItem(item),
+                   let vid = parsed.videoId, seen.insert(vid).inserted {
+                    result.append(parsed)
+                } else if let card = dict["musicTwoRowItemRenderer"] as? [String: Any],
+                          let parsed = parseTwoRowItem(card),
+                          let vid = parsed.videoId, seen.insert(vid).inserted {
+                    result.append(parsed)
+                }
+                for key in dict.keys.sorted() {
+                    if let child = dict[key] { walkFallback(child) }
+                }
+            } else if let arr = value as? [Any] {
+                for el in arr { walkFallback(el) }
+            }
+        }
+        walkFallback(node)
         return result
+    }
+
+    private func parseTrackMetadata(_ parts: [String]) -> (artist: String, album: String?, durationMs: Int64?) {
+        let duration = Self.durationMs(in: parts)
+        var textParts: [String] = []
+        for (index, rawPart) in parts.enumerated() {
+            let trimmed = rawPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let lower = trimmed.lowercased()
+            if index == 0 && Self.mediaTypePrefixes.contains(lower) { continue }
+            if Self.parseDurationMs(trimmed) != nil { continue }
+            if Self.isStatsMetadataPart(lower) { continue }
+            if trimmed.count == 4, let year = Int(trimmed), year >= 1900 && year <= 2100 { continue }
+            textParts.append(trimmed)
+        }
+        let artist = textParts.first ?? "Unknown Artist"
+        let album = textParts.count >= 2 ? textParts[1] : nil
+        return (artist.isEmpty ? "Unknown Artist" : artist, album, duration)
+    }
+
+    private static func isStatsMetadataPart(_ lower: String) -> Bool {
+        if lower.hasPrefix("monthly audience") || lower.hasPrefix("monthly listener") {
+            return true
+        }
+        let suffixes = [" views", " view", " plays", " play", " likes", " like", " subscribers", " subscriber"]
+        guard let firstScalar = lower.unicodeScalars.first, CharacterSet.decimalDigits.contains(firstScalar) else {
+            return false
+        }
+        return suffixes.contains { lower.hasSuffix() }
     }
 
     private func parseResponsiveItem(_ item: [String: Any]) -> PlayableTrack? {
@@ -363,14 +583,16 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         let title = Self.columnText(flex.first) ?? "Unknown Title"
         let meta = flex.count > 1 ? (Self.columnText(flex[1]) ?? "") : ""
         let parts = Self.splitMetadata(meta)
-        let artist = parts.first ?? "Unknown Artist"
-        let album = parts.count >= 3 ? parts[1] : nil
-        let duration = Self.durationMs(in: parts) ?? Self.durationMs(fromColumns: flex)
+        if let first = parts.first?.lowercased(), Self.nonTrackTypes.contains(first) {
+            return nil
+        }
+        let parsed = parseTrackMetadata(parts)
+        let duration = parsed.durationMs ?? Self.durationMs(fromColumns: flex)
         let thumb = Self.thumbnailURL(from: item["thumbnail"] as? [String: Any])
         return PlayableTrack(
             title: title,
-            artist: artist,
-            album: album,
+            artist: parsed.artist,
+            album: parsed.album,
             artworkUrl: thumb,
             videoId: videoId,
             durationMs: duration
@@ -385,17 +607,19 @@ public actor YouTubeMusicSyncService: YouTubeMusicSyncProtocol {
         let title = Self.textRuns(card["title"]) ?? "Unknown Title"
         let subtitle = Self.textRuns(card["subtitle"]) ?? ""
         let parts = Self.splitMetadata(subtitle)
-        let artist = parts.first ?? "Unknown Artist"
-        let album = parts.count >= 3 ? parts[1] : nil
+        if let first = parts.first?.lowercased(), Self.nonTrackTypes.contains(first) {
+            return nil
+        }
+        let parsed = parseTrackMetadata(parts)
         let art = Self.thumbnailURL(from: card["thumbnailRenderer"] as? [String: Any])
             ?? Self.thumbnailURL(from: card["thumbnail"] as? [String: Any])
         return PlayableTrack(
             title: title,
-            artist: artist,
-            album: album,
+            artist: parsed.artist,
+            album: parsed.album,
             artworkUrl: art,
             videoId: videoId,
-            durationMs: Self.durationMs(in: parts)
+            durationMs: parsed.durationMs
         )
     }
 

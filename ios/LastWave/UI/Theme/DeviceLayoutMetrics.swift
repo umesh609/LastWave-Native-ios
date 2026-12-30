@@ -242,7 +242,7 @@ public final class LayoutPreferences {
             let shortSide = min(liveScreenSize.width, liveScreenSize.height)
             let longSide = max(liveScreenSize.width, liveScreenSize.height)
             let r = longSide / shortSide
-            if shortSide >= 700 || r < 1.55 { return .tablet }
+            if shortSide >= 700 { return .tablet }
             if r < 1.85 { return .compact }
             if r < 2.10 { return .standard }
             if r < 2.20 { return .tall }
@@ -253,6 +253,13 @@ public final class LayoutPreferences {
 
     public func syncLiveScreen(size: CGSize, store: DevicePreferencesStore) {
         guard size.width > 100, size.height > 100 else { return }
+        let incomingShort = min(size.width, size.height)
+        if incomingShort < 700,
+           liveScreenSize.width > 1,
+           abs(liveScreenSize.width - size.width) <= 2,
+           size.height < liveScreenSize.height {
+            return
+        }
         guard abs(liveScreenSize.width - size.width) > 1 || abs(liveScreenSize.height - size.height) > 1 else { return }
         liveScreenSize = size
         if aspectPreset == .automatic {

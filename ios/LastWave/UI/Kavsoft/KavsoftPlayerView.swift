@@ -115,16 +115,15 @@ struct KavsoftPlayerView: View {
                             .frame(width: geo.size.width, height: geo.size.height)
                     }
                 }
-                .scaleEffect(dragScale)
-                .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
-                .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
                 .onChange(of: isSplit, initial: true) { _, val in
                     if isSplitStage != val { isSplitStage = val }
                 }
             }
         }
+        .scaleEffect(dragScale)
+        .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
         .foregroundStyle(.white)
-        .presentationBackground(.clear)
+        .presentationBackground(Color.black)
         .task(id: currentTrack?.id) {
             isCanvasReady = false
             guard let track = currentTrack else { return }
@@ -155,6 +154,9 @@ struct KavsoftPlayerView: View {
                         withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { dismissDragY = 0 }
                         return
                     }
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { dismissDragY = 0 }
                     appModel.isNowPlayingPresented = false
                 }
         )

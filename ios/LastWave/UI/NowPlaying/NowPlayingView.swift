@@ -62,7 +62,6 @@ struct NowPlayingView: View {
 
             stageBackground(isSplit: false)
                 .ignoresSafeArea(.all)
-                .compositingGroup()
 
             GeometryReader { geo in
                 let isSplit = geo.size.width > geo.size.height && (layout.metrics.isTablet || geo.size.width >= 540)
@@ -84,13 +83,12 @@ struct NowPlayingView: View {
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
-                .scaleEffect(dragScale)
-                .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
-                .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: dismissDragY == 0)
             }
         }
+        .scaleEffect(dragScale)
+        .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
         .foregroundStyle(.white)
-        .presentationBackground(.clear)
+        .presentationBackground(Color.black)
         .task(id: currentTrack?.id) {
             guard let track = currentTrack else { return }
             let fallback = theme.meshColors(alpha: 0.95)
@@ -120,6 +118,9 @@ struct NowPlayingView: View {
                         }
                         return
                     }
+                    var tx = Transaction(animation: nil)
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { dismissDragY = 0 }
                     appModel.isNowPlayingPresented = false
                 }
         )

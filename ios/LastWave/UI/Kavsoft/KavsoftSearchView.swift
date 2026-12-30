@@ -159,7 +159,7 @@ struct KavsoftSearchView: View {
 
             SectionHeader(title: "Browse Vibes", subtitle: "Instant visual stations")
 
-            let cols = Array(repeating: GridItem(.flexible(), spacing: 12), count: layout.metrics.gridColumns)
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, layout.metrics.gridColumns))
             LazyVGrid(columns: cols, spacing: 12) {
                 ForEach(categories) { cat in
                     Button {
@@ -181,6 +181,10 @@ struct KavsoftSearchView: View {
                             Text(cat.title)
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                                .allowsTightening(true)
+                                .multilineTextAlignment(.leading)
                                 .padding(14)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))

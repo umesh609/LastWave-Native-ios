@@ -6,6 +6,7 @@ import Foundation
 import MediaPlayer
 import MediaToolbox
 import Observation
+import Synchronization
 import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
@@ -281,7 +282,13 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
             if payload.isEmpty { break }
             offset += Int64(payload.count)
 
-            if resp.statusCode == 200 { break }
+            if resp.statusCode == 200 {
+                if offset > Int64(payload.count) {
+                    finishWithError(box: box, error: LastWaveError.httpError(statusCode: 200, message: "Stream server ignored byte range."))
+                    return
+                }
+                break
+            }
             if let totalLength, offset >= totalLength { break }
             if let requestedEnd = plan.endOffset, offset > requestedEnd { break }
             let expected = Int(chunkEnd - (offset - Int64(payload.count)) + 1)
@@ -346,6 +353,22 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
     }
 }
 
+private final class AtomicFlagBox: @unchecked Sendable {
+    private let flag: Atomic<Bool>
+
+    init(_ initial: Bool = false) {
+        self.flag = Atomic<Bool>(initial)
+    }
+
+    func set(_ value: Bool) {
+        flag.store(value, ordering: .relaxed)
+    }
+
+    func get() -> Bool {
+        flag.load(ordering: .relaxed)
+    }
+}
+
 private final class HapticsTapBridgeBox: @unchecked Sendable {
     typealias Bridge = MusicHapticsEngine.HapticsTapBridge
 
@@ -362,8 +385,15 @@ private final class HapticsTapBridgeBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    func isEnabled() -> Bool {
+        guard lock.try() else { return false }
+        let enabled = bridge?.isEnabled ?? false
+        lock.unlock()
+        return enabled
+    }
+
     func process(samples: UnsafePointer<Float>, frameCount: Int, sampleRate: Double) {
-        lock.lock()
+        guard lock.try() else { return }
         let current = bridge
         lock.unlock()
         current?.processPCM(samples: samples, frameCount: frameCount, sampleRate: sampleRate)
@@ -431,10 +461,14 @@ private func lwTapProcess(
     _ flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
 ) {
     let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut)
-    guard status == noErr else { return }
+    guard status == noErr else {
+        numberFramesOut.pointee = 0
+        return
+    }
     let frames = Int(numberFramesOut.pointee)
     guard frames > 0 else { return }
     let ctx = Unmanaged<RemoteTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    guard ctx.bridgeBox.isEnabled() else { return }
     let abl = UnsafeMutableAudioBufferListPointer(bufferListInOut)
     guard let first = abl.first, let mData = first.mData else { return }
     let isFloat = (ctx.formatFlags & kAudioFormatFlagIsFloat) != 0
@@ -469,7 +503,12 @@ private func lwTapProcess(
         let ptr = mData.assumingMemoryBound(to: Int16.self)
         let inv: Float = 1.0 / 32768.0
         if ctx.isNonInterleaved {
-            for i in 0..<count { ctx.monoScratch[i] = Float(ptr[i]) * inv }
+            if abl.count > 1, let rightData = abl[1].mData {
+                let rPtr = rightData.assumingMemoryBound(to: Int16.self)
+                for i in 0..<count { ctx.monoScratch[i] = 0.5 * (Float(ptr[i]) + Float(rPtr[i])) * inv }
+            } else {
+                for i in 0..<count { ctx.monoScratch[i] = Float(ptr[i]) * inv }
+            }
         } else {
             for i in 0..<count {
                 var sum: Float = 0
@@ -487,7 +526,12 @@ private func lwTapProcess(
         let ptr = mData.assumingMemoryBound(to: Int32.self)
         let inv: Float = 1.0 / 2147483648.0
         if ctx.isNonInterleaved {
-            for i in 0..<count { ctx.monoScratch[i] = Float(ptr[i]) * inv }
+            if abl.count > 1, let rightData = abl[1].mData {
+                let rPtr = rightData.assumingMemoryBound(to: Int32.self)
+                for i in 0..<count { ctx.monoScratch[i] = 0.5 * (Float(ptr[i]) + Float(rPtr[i])) * inv }
+            } else {
+                for i in 0..<count { ctx.monoScratch[i] = Float(ptr[i]) * inv }
+            }
         } else {
             for i in 0..<count {
                 var sum: Float = 0
@@ -521,7 +565,7 @@ private enum RemoteAudioTapBuilder {
             MTAudioProcessingTapCreate(
                 kCFAllocatorDefault,
                 &callbacks,
-                kMTAudioProcessingTapCreationFlag_PostEffects,
+                kMTAudioProcessingTapCreationFlag_PreEffects,
                 &tapOut
             )
         }
@@ -620,6 +664,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var positionTimer: Task<Void, Never>?
     private var hapticsEngine: MusicHapticsEngine?
     private let tapBridgeBox: HapticsTapBridgeBox = HapticsTapBridgeBox(nil)
+    private let skipSilenceFlag = AtomicFlagBox(false)
     private var isConfigured = false
     private static let effectsDefaultsKey = "audio.effects.v1"
 
@@ -652,6 +697,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         tapBridgeBox.set(haptics.makeTapBridge())
         haptics.setSpectrumHandler { [weak self] bars in
             self?.spectrumLevels = bars
+        }
+        haptics.onTapRequirementChanged = { [weak self] needed in
+            self?.syncRemoteAudioTap(enabled: needed)
         }
         haptics.setBluetoothHeadphonesConnected(Self.isBluetoothOutputActive())
     }
@@ -712,11 +760,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         audioEngine.attach(limiter)
         audioEngine.attach(masterMixer)
 
-        limiter.bypass = false
+        limiter.bypass = !effects.eqEnabled
         if let tree = limiter.auAudioUnit.parameterTree {
-            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_AttackTime))?.value = 0.004
-            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_DecayTime))?.value = 0.040
-            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_PreGain))?.value = -1.0
+            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_AttackTime))?.value = 0.012
+            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_DecayTime))?.value = 0.080
+            tree.parameter(withAddress: AUParameterAddress(kLimiterParam_PreGain))?.value = 0.0
         }
 
         audioEngine.connect(deckAMixer, to: masterMixer, fromBus: 0, toBus: 0, format: format)
@@ -760,9 +808,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private func installAnalysisTap() {
         guard !analysisTapInstalled else { return }
         guard let format = canonicalFormat, format.sampleRate > 0, format.channelCount > 0 else { return }
+        skipSilenceFlag.set(effects.skipSilenceEnabled)
         let block = Self.makeRealtimeTapBlock(
             sampleRate: format.sampleRate,
             bridgeBox: tapBridgeBox,
+            skipSilenceFlag: skipSilenceFlag,
             owner: self
         )
         masterMixer.removeTap(onBus: 0)
@@ -773,6 +823,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private nonisolated static func makeRealtimeTapBlock(
         sampleRate: Double,
         bridgeBox: HapticsTapBridgeBox,
+        skipSilenceFlag: AtomicFlagBox,
         owner: LastWaveAudioEngine
     ) -> AVAudioNodeTapBlock {
         { [weak owner] buffer, _ in
@@ -781,14 +832,17 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             let frameCount = Int(buffer.frameLength)
             guard frameCount > 0 else { return }
 
-            var rms: Float = 0
-            vDSP_rmsqv(channelData, 1, &rms, vDSP_Length(frameCount))
-            let db = 20.0 * log10(max(rms, 0.000_01))
+            if bridgeBox.isEnabled() {
+                bridgeBox.process(samples: channelData, frameCount: frameCount, sampleRate: sampleRate)
+            }
 
-            bridgeBox.process(samples: channelData, frameCount: frameCount, sampleRate: sampleRate)
-
-            Task { @MainActor [weak owner] in
-                owner?.evaluateSkipSilence(rmsDb: db)
+            if skipSilenceFlag.get() {
+                var rms: Float = 0
+                vDSP_rmsqv(channelData, 1, &rms, vDSP_Length(frameCount))
+                let db = 20.0 * log10(max(rms, 0.000_01))
+                Task { @MainActor [weak owner] in
+                    owner?.evaluateSkipSilence(rmsDb: db)
+                }
             }
         }
     }
@@ -833,6 +887,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
         if isPlaying {
             hapticsEngine?.start()
+            if isUsingStreamingPlayer {
+                syncRemoteAudioTap(enabled: hapticsEngine?.needsAudioTap == true)
+            }
         }
         updateNowPlaying(track: track, stream: stream)
         startPositionTicker()
@@ -870,6 +927,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             standbyResourceLoader?.cancelAll()
             let (asset, loader) = makeRemoteAsset(for: stream)
             let item = AVPlayerItem(asset: asset)
+            item.audioTimePitchAlgorithm = .spectral
             let player = AVPlayer(playerItem: item)
             player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
             player.volume = 0
@@ -1033,16 +1091,17 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         let (asset, loader) = makeRemoteAsset(for: stream)
         activeResourceLoader = loader
         let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .spectral
         let player = AVPlayer(playerItem: item)
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.volume = max(0, min(1.0, userVolume * min(1.0, replayGainLinear)))
         player.automaticallyWaitsToMinimizeStalling = true
-        player.defaultRate = clampedRate(effects.rate)
+        let rate = clampedRate(effects.rate)
+        player.defaultRate = rate
         self.streamingPlayer = player
         let token = UUID()
         remotePlayerToken = token
         observeRemoteItem(item, token: token)
-        attachRemoteAudioTap(to: item, asset: asset, token: token)
 
         durationMs = currentTrack?.durationMs ?? 0
         let startMs = max(0, startPositionMs)
@@ -1052,7 +1111,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         }
         isPlaying = true
-        player.playImmediately(atRate: clampedRate(effects.rate))
+        player.play()
+        if abs(rate - 1.0) >= 0.001 {
+            player.rate = rate
+        }
     }
 
     private func makeRemoteAsset(for stream: ResolvedAudioStream) -> (AVURLAsset, ChunkedStreamingLoader?) {
@@ -1073,16 +1135,37 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         return (asset, nil)
     }
 
+    private func syncRemoteAudioTap(enabled: Bool) {
+        guard isUsingStreamingPlayer, let item = streamingPlayer?.currentItem else { return }
+        if !enabled {
+            remoteTapTask?.cancel()
+            remoteTapTask = nil
+            activeRemoteTap = nil
+            if item.audioMix != nil {
+                item.audioMix = nil
+            }
+            return
+        }
+        guard activeRemoteTap == nil, remoteTapTask == nil, let asset = item.asset as? AVURLAsset else { return }
+        attachRemoteAudioTap(to: item, asset: asset, token: remotePlayerToken)
+    }
+
     private func attachRemoteAudioTap(to item: AVPlayerItem, asset: AVURLAsset, token: UUID) {
         remoteTapTask?.cancel()
         activeRemoteTap = nil
         let bridgeBox = tapBridgeBox
         remoteTapTask = Task { @MainActor [weak self] in
+            defer {
+                if !Task.isCancelled, self?.remotePlayerToken == token {
+                    self?.remoteTapTask = nil
+                }
+            }
             guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
                   !Task.isCancelled,
                   let self,
                   self.remotePlayerToken == token,
                   self.isUsingStreamingPlayer,
+                  self.hapticsEngine?.needsAudioTap == true,
                   self.streamingPlayer?.currentItem === item else { return }
             guard let (mix, tap) = RemoteAudioTapBuilder.buildAudioMix(for: track, bridgeBox: bridgeBox) else { return }
             self.activeRemoteTap = tap
@@ -1179,7 +1262,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             guard let player = streamingPlayer, !remotePlaybackFailed else { return }
             playbackErrorMessage = nil
             isPlaying = true
-            player.playImmediately(atRate: clampedRate(effects.rate))
+            let rate = clampedRate(effects.rate)
+            player.play()
+            if abs(rate - 1.0) >= 0.001 {
+                player.rate = rate
+            }
         } else {
             guard let file = activeFile else { return }
             let deck = activeDeckIsA ? deckA : deckB
@@ -1271,10 +1358,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 maxPositiveGain = clampedGain
             }
         }
-        let autoHeadroom = maxPositiveGain > 0 ? -(maxPositiveGain * 0.75) : 0
+        let autoHeadroom = maxPositiveGain > 0 ? -maxPositiveGain : 0
         let safePreamp = min(preampDb, autoHeadroom)
         eq.globalGain = enabled ? max(-24, min(0, safePreamp)) : 0
         eq.bypass = !enabled
+        limiter.bypass = !enabled
     }
 
     public func importAutoEQ(parametricText: String, name: String) throws -> AutoEQProfile {
@@ -1318,7 +1406,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             self.standbyToken = nil
         } else if let incoming = standbyPlayer {
             let outgoing = streamingPlayer
-            incoming.playImmediately(atRate: clampedRate(effects.rate))
+            let rate = clampedRate(effects.rate)
+            incoming.play()
+            if abs(rate - 1.0) >= 0.001 {
+                incoming.rate = rate
+            }
             for step in 1...steps {
                 let progress = Float(step) / Float(steps)
                 outgoing?.volume = cos(progress * .pi * 0.5) * userVolume * replayGainLinear
@@ -1337,10 +1429,8 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             remotePlayerToken = token
             if let item = standbyItem {
                 observeRemoteItem(item, token: token)
-                if let asset = item.asset as? AVURLAsset {
-                    attachRemoteAudioTap(to: item, asset: asset, token: token)
-                }
                 standbyItem = nil
+                syncRemoteAudioTap(enabled: hapticsEngine?.needsAudioTap == true)
             }
             activeFile = nil
             activeDeckScheduled = false
@@ -1409,6 +1499,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     private func applyEffectsSettings() {
+        skipSilenceFlag.set(effects.skipSilenceEnabled)
         guard isConfigured else { return }
         let rate = clampedRate(effects.rate)
         let isUnitySpeedPitch = abs(rate - 1.0) < 0.001 && abs(effects.pitchCents) < 1.0
@@ -1416,6 +1507,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         timePitch.rate = rate
         timePitch.pitch = effects.pitchCents
         if let player = streamingPlayer {
+            player.defaultRate = rate
             player.rate = isPlaying ? rate : 0
         }
         applyEQBands(effects.eqBands, preampDb: effects.preampDb, enabled: effects.eqEnabled)

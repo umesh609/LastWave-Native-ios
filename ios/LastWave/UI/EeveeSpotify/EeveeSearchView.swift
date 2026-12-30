@@ -172,6 +172,10 @@ struct EeveeSearchView: View {
                                         Text(cat.title)
                                             .font(.subheadline.weight(.bold))
                                             .foregroundStyle(.white)
+                                            .lineLimit(2)
+                                            .minimumScaleFactor(0.8)
+                                            .allowsTightening(true)
+                                            .multilineTextAlignment(.leading)
                                         Spacer()
                                     }
                                     Spacer()

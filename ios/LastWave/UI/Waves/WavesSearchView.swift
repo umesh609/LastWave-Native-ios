@@ -180,14 +180,23 @@ struct WavesSearchView: View {
                             ZStack(alignment: .bottomLeading) {
                                 WavesQuietField(color: mood.color)
                                     .frame(height: 84)
-                                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                                HStack {
-                                    Text(mood.name).wavesFont(.section).foregroundStyle(colors.primary)
-                                    Spacer()
-                                    Image(systemName: mood.symbol).font(.title3.weight(.semibold)).foregroundStyle(colors.primary.opacity(0.72))
+                                HStack(spacing: 6) {
+                                    Text(mood.name)
+                                        .wavesFont(.section)
+                                        .foregroundStyle(colors.primary)
+                                        .lineLimit(2)
+                                        .minimumScaleFactor(0.75)
+                                        .allowsTightening(true)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: mood.symbol)
+                                        .font(.title3.weight(.semibold))
+                                        .foregroundStyle(colors.primary.opacity(0.72))
                                 }
                                 .padding(14)
                             }
+                            .frame(height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }

@@ -22,14 +22,35 @@ public actor AppleMusicImporter: AppleMusicImportProtocol {
             throw LastWaveError.unauthorized("Apple Music access was not granted.")
         }
 
-        var request = MusicLibraryRequest<Playlist>()
-        request.limit = 100
-        let response = try await request.response()
+        var allPlaylists: [Playlist] = []
+        var offset = 0
+        let pageSize = 100
+        while offset < 500 {
+            var request = MusicLibraryRequest<Playlist>()
+            request.limit = pageSize
+            request.offset = offset
+            let response = try await request.response()
+            if response.items.isEmpty { break }
+            allPlaylists.append(contentsOf: response.items)
+            if response.items.count < pageSize { break }
+            offset += response.items.count
+        }
         var results: [SyncedPlaylist] = []
 
-        for playlist in response.items {
+        for playlist in allPlaylists {
             let detailed = try? await playlist.with([.tracks])
-            let tracks: [PlayableTrack] = (detailed?.tracks ?? []).compactMap { entry in
+            var entries: [Playlist.Entry] = []
+            if var batch = detailed?.tracks {
+                entries.append(contentsOf: batch)
+                var guardPages = 0
+                while batch.hasNextBatch, guardPages < 100 {
+                    guardPages += 1
+                    guard let next = try? await batch.nextBatch() else { break }
+                    entries.append(contentsOf: next)
+                    batch = next
+                }
+            }
+            let tracks: [PlayableTrack] = entries.compactMap { entry in
                 switch entry {
                 case .song(let song):
                     let artwork = song.artwork?.url(width: 600, height: 600)?.absoluteString

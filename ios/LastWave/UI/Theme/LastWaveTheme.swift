@@ -227,7 +227,7 @@ public enum UIExperienceStyle: String, CaseIterable, Identifiable, Codable, Send
         case .appleMusic: return "Apple Music"
         case .kavsoft: return "Liquid Glass"
         case .waves: return "Waves"
-        case .eeveeSpotify: return "EeveeSpotify"
+        case .eeveeSpotify: return "Spotify"
         }
     }
 

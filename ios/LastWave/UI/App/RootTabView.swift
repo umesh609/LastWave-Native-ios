@@ -118,17 +118,21 @@ struct RootTabView: View {
                 .transition(.opacity)
             }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-            layout.syncLiveScreen(size: newSize, store: devicePrefs)
-        }
         .background {
-            GeometryReader { geo in
+            ZStack {
                 Color.clear
-                    .onChange(of: geo.safeAreaInsets.top, initial: true) { _, val in
-                        if val > 0 && rootTopSafeInset != val {
-                            rootTopSafeInset = val
-                        }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+                        layout.syncLiveScreen(size: newSize, store: devicePrefs)
                     }
+                    .ignoresSafeArea(.keyboard)
+                GeometryReader { geo in
+                    Color.clear
+                        .onChange(of: geo.safeAreaInsets.top, initial: true) { _, val in
+                            if val > 0 && rootTopSafeInset != val {
+                                rootTopSafeInset = val
+                            }
+                        }
+                }
             }
         }
         .environment(\.lastWaveRootTopInset, rootTopSafeInset)

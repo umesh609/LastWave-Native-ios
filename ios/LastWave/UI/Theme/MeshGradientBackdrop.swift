@@ -320,7 +320,7 @@ struct NowPlayingBackdrop: View {
                             x: shouldBreathe ? (breathePhase ? 10 : -10) : 0,
                             y: shouldBreathe ? (breathePhase ? -8 : 8) : 0
                         )
-                        .blur(radius: 70, opaque: true)
+                        .blur(radius: 70)
                         .saturation(1.35)
                         .opacity(0.72)
                 }
@@ -345,6 +345,7 @@ struct NowPlayingBackdrop: View {
             )
         }
         .ignoresSafeArea()
+        .clipped()
         .onAppear {
             guard shouldBreathe else { return }
             withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) {
