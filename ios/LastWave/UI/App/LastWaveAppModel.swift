@@ -32,6 +32,31 @@ public enum AppTab: String, CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 
+public struct ArtistNavigationRequest: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let browseId: String?
+    public let artworkUrl: String?
+
+    public init(id: String? = nil, name: String, browseId: String? = nil, artworkUrl: String? = nil) {
+        let trimmedBrowseId = browseId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedBrowseId = (trimmedBrowseId?.isEmpty == false) ? trimmedBrowseId : nil
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = trimmedName.isEmpty ? "Artist" : trimmedName
+        if let id, !id.isEmpty {
+            self.id = id
+        } else if let resolvedBrowseId {
+            self.id = resolvedBrowseId
+        } else {
+            self.id = "artist:\(fallbackName.lowercased())"
+        }
+        self.name = fallbackName
+        self.browseId = resolvedBrowseId
+        self.artworkUrl = artworkUrl
+    }
+}
+
+
 @MainActor
 @Observable
 public final class LastWaveAppModel {
@@ -74,6 +99,8 @@ public final class LastWaveAppModel {
 
     public var searchQuery = ""
     public var searchResults: [PlayableTrack] = []
+    public var artistResults: [ArtistSummary] = []
+    public var presentedArtistRequest: ArtistNavigationRequest?
     public var isSearching = false
     public var searchError: String?
     public var hasSearched = false
@@ -439,10 +466,44 @@ public final class LastWaveAppModel {
         }
     }
 
+    private var pendingArtistAfterDismiss: ArtistNavigationRequest?
+
+    public func openArtist(name: String, browseId: String? = nil, artworkUrl: String? = nil) {
+        let trimmedBrowseId = browseId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty || (trimmedBrowseId?.isEmpty == false) else { return }
+        let request = ArtistNavigationRequest(
+            name: trimmedName,
+            browseId: trimmedBrowseId,
+            artworkUrl: artworkUrl
+        )
+        if isNowPlayingPresented {
+            pendingArtistAfterDismiss = request
+            isNowPlayingPresented = false
+        } else {
+            presentedArtistRequest = request
+        }
+    }
+
+    public func flushPendingArtistRequest() {
+        guard let pending = pendingArtistAfterDismiss else { return }
+        pendingArtistAfterDismiss = nil
+        presentedArtistRequest = pending
+    }
+
+    public func openArtist(for track: PlayableTrack) {
+        openArtist(
+            name: track.artist,
+            browseId: track.artistBrowseId,
+            artworkUrl: track.artworkUrl
+        )
+    }
+
     public func clearSearchState(resetQuery: Bool = true) {
         searchGeneration += 1
         isSearching = false
         searchResults = []
+        artistResults = []
         searchError = nil
         hasSearched = false
         if resetQuery { searchQuery = "" }
@@ -455,19 +516,25 @@ public final class LastWaveAppModel {
         searchError = nil
         hasSearched = true
         recordRecentSearch(query)
+        async let tracksTask = innerTube.search(query: query)
+        async let artistsTask: [ArtistSummary] = (try? await innerTube.searchArtists(query: query)) ?? []
         do {
-            let results = try await innerTube.search(query: query)
+            let results = try await tracksTask
+            let artists = await artistsTask
             guard generation == searchGeneration else { return }
             searchResults = results
+            artistResults = artists
             searchError = nil
             isSearching = false
         } catch {
+            _ = await artistsTask
             guard generation == searchGeneration else { return }
             if Task.isCancelled || Self.isCancellation(error) {
                 isSearching = false
                 return
             }
             searchResults = []
+            artistResults = []
             searchError = Self.friendlyNetworkMessage(for: error)
             isSearching = false
         }

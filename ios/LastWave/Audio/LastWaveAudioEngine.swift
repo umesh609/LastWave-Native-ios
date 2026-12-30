@@ -73,6 +73,7 @@ public enum AutoEQParser {
 private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     static let customScheme = "lastwave-chunked"
     private static let chunkBytes = HTTPClient.youtubeRangeChunkBytes
+    private static let initialChunkBytes = min(128 * 1024, chunkBytes)
 
     private final class RequestBox: @unchecked Sendable {
         let value: AVAssetResourceLoadingRequest
@@ -200,7 +201,7 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
                 do {
                     var reqHeaders = baseHeaders
                     reqHeaders["Range"] = "bytes=0-1"
-                    let resp = try await HTTPClient.shared.send(url: url, headers: reqHeaders, timeout: 15)
+                    let resp = try await HTTPClient.shared.send(url: url, headers: reqHeaders, timeout: 8)
                     guard resp.statusCode == 206 || resp.isSuccess else {
                         throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Audio probe failed (HTTP \(resp.statusCode))")
                     }
@@ -221,23 +222,24 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
         }
 
         while !Task.isCancelled {
+            let maxChunk = Int64(offset == 0 ? Self.initialChunkBytes : Self.chunkBytes)
             let chunkEnd: Int64
             if let requestedEnd = plan.endOffset {
                 if offset > requestedEnd { break }
-                chunkEnd = min(requestedEnd, offset + Int64(Self.chunkBytes) - 1)
+                chunkEnd = min(requestedEnd, offset + maxChunk - 1)
             } else if let totalLength {
                 if offset >= totalLength { break }
-                chunkEnd = min(totalLength - 1, offset + Int64(Self.chunkBytes) - 1)
+                chunkEnd = min(totalLength - 1, offset + maxChunk - 1)
             } else {
-                chunkEnd = offset + Int64(Self.chunkBytes) - 1
+                chunkEnd = offset + maxChunk - 1
             }
 
             var reqHeaders = baseHeaders
             reqHeaders["Range"] = "bytes=\(offset)-\(chunkEnd)"
             let resp: HTTPResponse
             do {
-                resp = try await HTTPClient.shared.send(url: url, headers: reqHeaders, timeout: 15)
-                guard resp.statusCode == 206 || resp.isSuccess else {
+                resp = try await HTTPClient.shared.send(url: url, headers: reqHeaders, timeout: 10)
+                guard resp.statusCode == 206 || resp.isSuccess || (resp.statusCode == 416 && offset > 0) else {
                     throw LastWaveError.httpError(statusCode: resp.statusCode, message: "Stream chunk HTTP \(resp.statusCode)")
                 }
             } catch {
@@ -247,6 +249,7 @@ private final class ChunkedStreamingLoader: NSObject, AVAssetResourceLoaderDeleg
             }
 
             if Task.isCancelled { return }
+            if resp.statusCode == 416 { break }
 
             if totalLength == nil, let parsed = Self.parseTotalLength(from: resp) {
                 totalLength = parsed
@@ -655,6 +658,11 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private var remotePlaybackFailed = false
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
+    private var stallObserver: NSObjectProtocol?
+    private var remoteEndedToken: UUID?
+    private var remoteStartOrSeekAt: Date = Date()
+    private var lastRemoteProgressMs: Int64 = 0
+    private var lastRemoteProgressAt: Date = Date()
     private var routeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var configurationObserver: NSObjectProtocol?
@@ -928,6 +936,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
             let (asset, loader) = makeRemoteAsset(for: stream)
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .spectral
+            item.preferredForwardBufferDuration = 3.0
             let player = AVPlayer(playerItem: item)
             player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
             player.volume = 0
@@ -992,6 +1001,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                 guard let owner, owner.activeToken == token, owner.isPlaying, !owner.isUsingStreamingPlayer else { return }
                 owner.activeDeckScheduled = false
                 owner.isPlaying = false
+                if owner.durationMs > 0 { owner.currentPositionMs = owner.durationMs }
                 await owner.onTrackEnded?()
             }
         }
@@ -1012,6 +1022,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                       owner.activeDeckScheduled else { return }
                 owner.activeDeckScheduled = false
                 owner.isPlaying = false
+                if owner.durationMs > 0 { owner.currentPositionMs = owner.durationMs }
                 await owner.onTrackEnded?()
             }
         }
@@ -1092,20 +1103,20 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         activeResourceLoader = loader
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .spectral
+        item.preferredForwardBufferDuration = 3.0
         let player = AVPlayer(playerItem: item)
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.volume = max(0, min(1.0, userVolume * min(1.0, replayGainLinear)))
         player.automaticallyWaitsToMinimizeStalling = true
         let rate = clampedRate(effects.rate)
         player.defaultRate = rate
+        durationMs = stream.durationMs ?? currentTrack?.durationMs ?? 0
+        let startMs = max(0, startPositionMs)
+        currentPositionMs = startMs
         self.streamingPlayer = player
         let token = UUID()
         remotePlayerToken = token
         observeRemoteItem(item, token: token)
-
-        durationMs = currentTrack?.durationMs ?? 0
-        let startMs = max(0, startPositionMs)
-        currentPositionMs = startMs
         if startMs > 0 {
             let target = CMTime(seconds: Double(startMs) / 1000.0, preferredTimescale: 1000)
             player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -1175,8 +1186,21 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private func observeRemoteItem(_ item: AVPlayerItem, token: UUID) {
         removeRemoteObservers()
+        remoteEndedToken = nil
+        remoteStartOrSeekAt = Date()
+        lastRemoteProgressMs = currentPositionMs
+        lastRemoteProgressAt = Date()
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.finishRemoteTrackIfNeeded(token: token)
+            }
+        }
+        stallObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
             object: item,
             queue: .main
         ) { [weak self] _ in
@@ -1185,8 +1209,10 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                       self.remotePlayerToken == token,
                       self.isUsingStreamingPlayer,
                       self.isPlaying else { return }
-                self.isPlaying = false
-                await self.onTrackEnded?()
+                let effectiveDuration = self.effectiveRemoteDurationMs()
+                if effectiveDuration > 1_000, self.currentPositionMs >= effectiveDuration - 800 {
+                    await self.finishRemoteTrackIfNeeded(token: token)
+                }
             }
         }
         failureObserver = NotificationCenter.default.addObserver(
@@ -1202,10 +1228,35 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         }
     }
 
+    private func effectiveRemoteDurationMs() -> Int64 {
+        if durationMs > 0 { return durationMs }
+        return activeStream?.durationMs ?? currentTrack?.durationMs ?? 0
+    }
+
+    private func finishRemoteTrackIfNeeded(token: UUID) async {
+        guard remotePlayerToken == token,
+              isUsingStreamingPlayer,
+              remoteEndedToken != token,
+              isPlaying else { return }
+        remoteEndedToken = token
+        isPlaying = false
+        let effectiveDuration = effectiveRemoteDurationMs()
+        if effectiveDuration > 0 {
+            currentPositionMs = effectiveDuration
+        }
+        streamingPlayer?.pause()
+        hapticsEngine?.stop()
+        await onTrackEnded?()
+    }
+
     private func removeRemoteObservers() {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
+        }
+        if let stallObserver {
+            NotificationCenter.default.removeObserver(stallObserver)
+            self.stallObserver = nil
         }
         if let failureObserver {
             NotificationCenter.default.removeObserver(failureObserver)
@@ -1261,6 +1312,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         if isUsingStreamingPlayer {
             guard let player = streamingPlayer, !remotePlaybackFailed else { return }
             playbackErrorMessage = nil
+            remoteStartOrSeekAt = Date()
+            lastRemoteProgressMs = currentPositionMs
+            lastRemoteProgressAt = Date()
             isPlaying = true
             let rate = clampedRate(effects.rate)
             player.play()
@@ -1299,6 +1353,12 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         currentPositionMs = clamped
 
         if isUsingStreamingPlayer {
+            remoteStartOrSeekAt = Date()
+            lastRemoteProgressMs = clamped
+            lastRemoteProgressAt = Date()
+            if durationMs <= 0 || clamped < max(0, durationMs - 1_000) {
+                remoteEndedToken = nil
+            }
             let cmTime = CMTime(seconds: Double(clamped) / 1000.0, preferredTimescale: 1000)
             streamingPlayer?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
         } else if let file = activeFile {
@@ -1539,6 +1599,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         standbyResourceLoader = nil
         standbyItem = nil
         removeRemoteObservers()
+        remoteEndedToken = nil
         remotePlayerToken = UUID()
         activeFile = nil
         standbyFile = nil
@@ -1562,19 +1623,45 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                             let message = item.error?.localizedDescription ?? "The audio stream could not be played."
                             await self.handleRemoteFailure(message, token: self.remotePlayerToken)
                         } else {
-                            let seconds = CMTimeGetSeconds(player.currentTime())
-                            if seconds.isFinite && seconds >= 0 {
-                                let ms = Int64(seconds * 1000)
-                                if ms != self.currentPositionMs {
-                                    self.currentPositionMs = ms
-                                }
-                            }
                             if let duration = player.currentItem?.duration {
                                 let durationSeconds = CMTimeGetSeconds(duration)
                                 if durationSeconds.isFinite && durationSeconds > 0 {
-                                    let ms = Int64(durationSeconds * 1000)
-                                    if abs(ms - self.durationMs) > 250 {
-                                        self.durationMs = ms
+                                    var resolvedMs = Int64(durationSeconds * 1000)
+                                    if let streamMs = self.activeStream?.durationMs,
+                                       streamMs > 0,
+                                       resolvedMs > streamMs + 10_000 {
+                                        resolvedMs = streamMs
+                                    }
+                                    if abs(resolvedMs - self.durationMs) > 250 {
+                                        self.durationMs = resolvedMs
+                                    }
+                                }
+                            }
+                            let effectiveDuration = self.effectiveRemoteDurationMs()
+                            let seconds = CMTimeGetSeconds(player.currentTime())
+                            if seconds.isFinite && seconds >= 0 {
+                                let rawMs = Int64(seconds * 1000)
+                                let now = Date()
+                                if rawMs >= self.lastRemoteProgressMs + 40 || rawMs < self.lastRemoteProgressMs - 250 {
+                                    self.lastRemoteProgressMs = rawMs
+                                    self.lastRemoteProgressAt = now
+                                }
+                                let clampedMs = effectiveDuration > 0 ? min(effectiveDuration, rawMs) : rawMs
+                                if clampedMs != self.currentPositionMs {
+                                    self.currentPositionMs = clampedMs
+                                }
+                                if effectiveDuration > 1_000 {
+                                    let sinceStartOrSeek = now.timeIntervalSince(self.remoteStartOrSeekAt)
+                                    let stalledFor = now.timeIntervalSince(self.lastRemoteProgressAt)
+                                    let passedEnd = rawMs >= effectiveDuration + 250
+                                    let pausedAtEnd = rawMs >= effectiveDuration - 800
+                                        && player.timeControlStatus == .paused
+                                        && sinceStartOrSeek >= 0.6
+                                    let hungAtEnd = rawMs >= effectiveDuration - 600
+                                        && stalledFor >= 1.2
+                                        && sinceStartOrSeek >= 1.2
+                                    if passedEnd || pausedAtEnd || hungAtEnd {
+                                        await self.finishRemoteTrackIfNeeded(token: self.remotePlayerToken)
                                     }
                                 }
                             }
@@ -1588,14 +1675,28 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                             let frame = self.activeStartFrame + playerTime.sampleTime
                             let sampleRate = file.processingFormat.sampleRate
                             if sampleRate > 0 {
-                                self.currentPositionMs = Int64((Double(max(0, frame)) / sampleRate) * 1000.0)
+                                let rawMs = Int64((Double(max(0, frame)) / sampleRate) * 1000.0)
+                                let clampedMs = self.durationMs > 0 ? min(self.durationMs, rawMs) : rawMs
+                                if clampedMs != self.currentPositionMs {
+                                    self.currentPositionMs = clampedMs
+                                }
+                                let graceFrames = Int64(sampleRate * 0.35)
+                                if frame >= file.length + graceFrames {
+                                    self.activeDeckScheduled = false
+                                    self.isPlaying = false
+                                    if self.durationMs > 0 { self.currentPositionMs = self.durationMs }
+                                    self.hapticsEngine?.stop()
+                                    await self.onTrackEnded?()
+                                }
                             }
                         }
                     }
-                    self.nowPlayingElapsedCounter += 1
-                    if self.nowPlayingElapsedCounter >= 10 {
-                        self.nowPlayingElapsedCounter = 0
-                        self.updateNowPlayingElapsed()
+                    if self.isPlaying {
+                        self.nowPlayingElapsedCounter += 1
+                        if self.nowPlayingElapsedCounter >= 10 {
+                            self.nowPlayingElapsedCounter = 0
+                            self.updateNowPlayingElapsed()
+                        }
                     }
                 }
                 do {
@@ -1947,7 +2048,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private func updateNowPlaying(track: PlayableTrack, stream: ResolvedAudioStream) {
         nowPlayingTrackId = track.id
-        let totalMs = max(durationMs, track.durationMs ?? 0)
+        let totalMs = durationMs > 0 ? durationMs : (track.durationMs ?? 0)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
@@ -2102,6 +2203,9 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     private func updateNowPlayingElapsed() {
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
+        if durationMs > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = Double(durationMs) / 1000.0
+        }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(currentPositionMs) / 1000.0
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(clampedRate(effects.rate)) : 0.0
         center.nowPlayingInfo = info

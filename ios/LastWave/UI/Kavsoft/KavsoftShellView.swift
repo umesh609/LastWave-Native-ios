@@ -102,7 +102,9 @@ struct KavsoftShellView: View {
         }
         .environment(\.lastWaveBottomClearance, bottomClearance)
         .sensoryFeedback(.selection, trigger: appModel.selectedTab)
-        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
+            appModel.flushPendingArtistRequest()
+        }) {
             KavsoftPlayerView(namespace: namespace)
         }
     }

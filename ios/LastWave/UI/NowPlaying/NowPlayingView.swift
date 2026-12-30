@@ -290,7 +290,13 @@ struct NowPlayingView: View {
                     Label("Up Next Queue", systemImage: "list.bullet")
                 }
 
-                if currentTrack != nil {
+                if let track = currentTrack {
+                    Button {
+                        appModel.openArtist(for: track)
+                    } label: {
+                        Label("View Artist", systemImage: "person.crop.circle")
+                    }
+
                     Button {
                         showTagEditorSheet = true
                     } label: {
@@ -502,10 +508,31 @@ struct NowPlayingView: View {
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.82)
-                Text(currentTrack?.artist ?? "Pick a song to start listening")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(1)
+                if let track = currentTrack {
+                    Button {
+                        appModel.openArtist(for: track)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(track.artist)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.50))
+                        }
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pressScaleFeedback(scale: 0.97)
+                    .accessibilityLabel("View artist \(track.artist)")
+                } else {
+                    Text("Pick a song to start listening")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 

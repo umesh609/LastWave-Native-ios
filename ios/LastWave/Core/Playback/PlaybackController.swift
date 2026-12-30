@@ -472,19 +472,14 @@ public final class PlaybackController: PlaybackControllerProtocol {
         lyricsState.current = nil
         lyricsState.activeLineIndex = nil
         resetCanvasForTrackChange()
-        if canvasState.isEnabled {
-            Task { @MainActor [weak self] in
-                guard let self, self.playRequestToken == token, self.state.currentTrack?.id == track.id else { return }
-                await self.prepareCanvasArtwork(for: track, reuseResolvedCanvas: false)
-            }
-        }
 
         if let cacheStore {
-            let fav = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
-            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
-            state.isFavorite = fav
-            try? await cacheStore.upsertTrack(track, markPlayed: true)
-            guard playRequestToken == token, state.currentTrack?.id == track.id else { return }
+            Task { @MainActor [weak self] in
+                let fav = (try? await cacheStore.isFavorite(trackId: track.id)) ?? false
+                guard let self, self.playRequestToken == token, self.state.currentTrack?.id == track.id else { return }
+                self.state.isFavorite = fav
+                try? await cacheStore.upsertTrack(track, markPlayed: true)
+            }
         }
 
         do {
@@ -498,6 +493,18 @@ public final class PlaybackController: PlaybackControllerProtocol {
             state.audioSpecs = audioEngine.buildSpecs(for: stream)
             state.outputRouteName = audioEngine.activeRoute?.name ?? "Speaker"
 
+            if canvasState.isEnabled {
+                Task { @MainActor [weak self] in
+                    guard let self, self.playRequestToken == token, self.state.currentTrack?.id == track.id else { return }
+                    await self.prepareCanvasArtwork(for: track, reuseResolvedCanvas: false)
+                }
+            }
+            if let nextTrack = nextQueuedTrack(), let nextVideoId = nextTrack.videoId, !nextVideoId.isEmpty {
+                let service = innerTube
+                Task(priority: .utility) {
+                    await service.prewarmStream(videoId: nextVideoId)
+                }
+            }
             Task { await scrobbler.updateNowPlaying(track) }
             Task { await fetchSidecarMetadata(for: track, requestToken: token) }
             await broadcastExternalPresence()
@@ -536,9 +543,19 @@ public final class PlaybackController: PlaybackControllerProtocol {
             }
         }
 
-        if preferredQuality != .youtube,
-           let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
-            return lossless
+        if preferredQuality != .youtube {
+            if let videoId = track.videoId, !videoId.isEmpty {
+                let service = innerTube
+                async let addonTask = addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality)
+                async let ytTask = Self.resolveYouTubeStreamResult(innerTube: service, videoId: videoId)
+                if let lossless = await addonTask {
+                    return lossless
+                }
+                return try (await ytTask).get()
+            }
+            if let lossless = await addonRegistry.resolveLosslessStream(for: track, preferredQuality: preferredQuality) {
+                return lossless
+            }
         }
 
         if let videoId = track.videoId, !videoId.isEmpty {
@@ -562,6 +579,40 @@ public final class PlaybackController: PlaybackControllerProtocol {
         throw lastError ?? LastWaveError.notFound("No stream found for \(track.title).")
     }
 
+
+    private nonisolated static func resolveYouTubeStreamResult(
+        innerTube: InnerTubeService,
+        videoId: String
+    ) async -> Result<ResolvedAudioStream, Error> {
+        do {
+            return .success(try await innerTube.resolveStream(videoId: videoId))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func nextQueuedTrack() -> PlayableTrack? {
+        let items = state.queue.items
+        guard !items.isEmpty, state.queue.repeatMode != .one else { return nil }
+        let current = state.queue.currentIndex
+        if state.queue.shuffleEnabled {
+            let order = state.queue.shuffleOrder
+            guard order.count == items.count, let pos = order.firstIndex(of: current) else { return nil }
+            if pos + 1 < order.count {
+                let nextIndex = order[pos + 1]
+                return items.indices.contains(nextIndex) ? items[nextIndex] : nil
+            }
+            return nil
+        }
+        let nextIndex = current + 1
+        if items.indices.contains(nextIndex) {
+            return items[nextIndex]
+        }
+        if state.queue.repeatMode == .all {
+            return items.first
+        }
+        return nil
+    }
 
     private static func rankSearchHits(_ hits: [PlayableTrack], title: String, artist: String) -> [PlayableTrack] {
         let wantedTitle = normalizeForMatch(title)

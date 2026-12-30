@@ -202,26 +202,33 @@ struct KavsoftSearchView: View {
                 ForEach(0..<6, id: \.self) { _ in LoadingShimmerCard(height: 64) }
             }
         } else if let error = appModel.searchError, appModel.searchResults.isEmpty {
-            ErrorBanner(
-                message: error,
-                title: "Couldn’t search YouTube Music",
-                systemImage: "wifi.slash",
-                retryTitle: "Retry"
-            ) {
-                Task { @MainActor in await appModel.submitSearch() }
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                ErrorBanner(
+                    message: error,
+                    title: "Couldn’t search YouTube Music",
+                    systemImage: "wifi.slash",
+                    retryTitle: "Retry"
+                ) {
+                    Task { @MainActor in await appModel.submitSearch() }
+                }
             }
         } else if appModel.searchResults.isEmpty {
-            EmptyStateCard(
-                symbol: "magnifyingglass",
-                title: "No results",
-                message: "Try another artist, title or browse card.",
-                actionTitle: "Clear"
-            ) {
-                appModel.clearSearchState()
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                EmptyStateCard(
+                    symbol: "magnifyingglass",
+                    title: "No results",
+                    message: "Try another artist, title or browse card.",
+                    actionTitle: "Clear"
+                ) {
+                    appModel.clearSearchState()
+                }
             }
         } else {
             let visible = filteredResults
             VStack(alignment: .leading, spacing: 12) {
+                ArtistResultsStrip()
                 GlassSegmentedControl(
                     options: SearchResultFilter.allCases,
                     selection: $resultFilter,

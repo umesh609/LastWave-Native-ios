@@ -226,6 +226,7 @@ struct WavesPlayerView: View {
                                 Label(appModel.playback.canvasState.isEnabled ? "Canvas Enabled" : "Enable Canvas", systemImage: "play.rectangle")
                             }
                         }
+                        Button { appModel.openArtist(for: track) } label: { Label("View Artist", systemImage: "person.crop.circle") }
                         Button { showEqualizerSheet = true } label: { Label("Equalizer & Effects", systemImage: "slider.vertical.3") }
                         Button { showListenTogetherSheet = true } label: { Label("Listen Together", systemImage: "person.2.wave.2") }
                         Menu("Speed") {
@@ -448,10 +449,24 @@ struct WavesPlayerView: View {
                             .background(Color.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: 3))
                     }
                 }
-                Text(track.artist)
-                    .font(.body)
-                    .foregroundStyle(Color.primary.opacity(0.70))
-                    .lineLimit(1)
+                Button {
+                    appModel.openArtist(for: track)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(track.artist)
+                            .font(.body)
+                            .foregroundStyle(Color.primary.opacity(0.70))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.45))
+                    }
+                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pressScaleFeedback(scale: 0.97)
+                .accessibilityLabel("View artist \(track.artist)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 

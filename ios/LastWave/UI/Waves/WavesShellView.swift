@@ -41,7 +41,9 @@ struct WavesShellView: View {
                 fallbackShell
             }
         }
-        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
+            appModel.flushPendingArtistRequest()
+        }) {
             WavesPlayerView(namespace: namespace)
         }
         .sheet(isPresented: $showStatsSheet) {

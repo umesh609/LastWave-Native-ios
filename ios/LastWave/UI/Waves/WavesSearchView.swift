@@ -222,15 +222,24 @@ struct WavesSearchView: View {
         if appModel.isSearching {
             VStack(spacing: 10) { ForEach(0..<4, id: \.self) { _ in LoadingShimmerCard(height: 66) } }
         } else if let error = appModel.searchError {
-            ErrorBanner(message: error, title: "Search unavailable", systemImage: "wifi.slash", retryTitle: "Retry") {
-                Task { @MainActor in await appModel.submitSearch() }
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                ErrorBanner(message: error, title: "Search unavailable", systemImage: "wifi.slash", retryTitle: "Retry") {
+                    Task { @MainActor in await appModel.submitSearch() }
+                }
             }
         } else if appModel.searchResults.isEmpty {
-            EmptyStateCard(symbol: "magnifyingglass", title: "Nothing Found", message: "Try a different song, artist, or keyword.", actionTitle: "Clear") {
-                appModel.clearSearchState(resetQuery: true)
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                EmptyStateCard(symbol: "magnifyingglass", title: "Nothing Found", message: "Try a different song, artist, or keyword.", actionTitle: "Clear") {
+                    appModel.clearSearchState(resetQuery: true)
+                }
             }
         } else {
-            trackList(appModel.searchResults, source: "Search: \(appModel.searchQuery)")
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                trackList(appModel.searchResults, source: "Search: \(appModel.searchQuery)")
+            }
         }
     }
 

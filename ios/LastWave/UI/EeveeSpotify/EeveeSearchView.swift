@@ -197,15 +197,23 @@ struct EeveeSearchView: View {
         if appModel.isSearching {
             VStack(spacing: 10) { ForEach(0..<4, id: \.self) { _ in LoadingShimmerCard(height: 64) } }
         } else if let error = appModel.searchError {
-            ErrorBanner(message: error, title: "Search failed", retryTitle: "Retry") {
-                Task { @MainActor in await appModel.submitSearch() }
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                ErrorBanner(message: error, title: "Search failed", retryTitle: "Retry") {
+                    Task { @MainActor in await appModel.submitSearch() }
+                }
             }
         } else if appModel.searchResults.isEmpty {
-            EmptyStateCard(symbol: "magnifyingglass", title: "No results found", message: "Try checking spelling or searching another artist.", actionTitle: "Clear") {
-                appModel.clearSearchState(resetQuery: true)
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                EmptyStateCard(symbol: "magnifyingglass", title: "No results found", message: "Try checking spelling or searching another artist.", actionTitle: "Clear") {
+                    appModel.clearSearchState(resetQuery: true)
+                }
             }
         } else {
-            LazyVStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                LazyVStack(spacing: 6) {
                 ForEach(Array(appModel.searchResults.enumerated()), id: \.element.id) { idx, track in
                     let isCurrent = appModel.playback.state.currentTrack?.id == track.id
                     TrackRow(
@@ -230,6 +238,7 @@ struct EeveeSearchView: View {
                             Button { appModel.downloadTrack(track) } label: { Label("Download", systemImage: "arrow.down.circle") }
                         }
                     }
+                }
                 }
             }
         }

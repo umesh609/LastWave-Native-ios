@@ -121,6 +121,7 @@ public struct PlayableTrack: Identifiable, Codable, Sendable, Equatable, Hashabl
     public let showId: String?
     public let trackNumber: Int?
     public let isExplicit: Bool
+    public let artistBrowseId: String?
 
     public init(
         title: String,
@@ -135,7 +136,8 @@ public struct PlayableTrack: Identifiable, Codable, Sendable, Equatable, Hashabl
         mediaType: MediaType = .song,
         showId: String? = nil,
         trackNumber: Int? = nil,
-        isExplicit: Bool = false
+        isExplicit: Bool = false,
+        artistBrowseId: String? = nil
     ) {
         self.title = title
         self.artist = artist
@@ -150,6 +152,83 @@ public struct PlayableTrack: Identifiable, Codable, Sendable, Equatable, Hashabl
         self.showId = showId
         self.trackNumber = trackNumber
         self.isExplicit = isExplicit
+        self.artistBrowseId = artistBrowseId
+    }
+}
+
+public struct ArtistSummary: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let name: String
+    public let subtitle: String?
+    public let artworkUrl: String?
+
+    public init(id: String, name: String, subtitle: String? = nil, artworkUrl: String? = nil) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.artworkUrl = artworkUrl
+    }
+}
+
+public struct ArtistRelease: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let subtitle: String?
+    public let year: String?
+    public let artworkUrl: String?
+    public let isSingle: Bool
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        year: String? = nil,
+        artworkUrl: String? = nil,
+        isSingle: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.year = year
+        self.artworkUrl = artworkUrl
+        self.isSingle = isSingle
+    }
+}
+
+public struct ArtistDetail: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let name: String
+    public let description: String?
+    public let subscriberText: String?
+    public let artworkUrl: String?
+    public let bannerUrl: String?
+    public let topTracks: [PlayableTrack]
+    public let albums: [ArtistRelease]
+    public let singles: [ArtistRelease]
+    public let relatedArtists: [ArtistSummary]
+
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        subscriberText: String? = nil,
+        artworkUrl: String? = nil,
+        bannerUrl: String? = nil,
+        topTracks: [PlayableTrack] = [],
+        albums: [ArtistRelease] = [],
+        singles: [ArtistRelease] = [],
+        relatedArtists: [ArtistSummary] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.subscriberText = subscriberText
+        self.artworkUrl = artworkUrl
+        self.bannerUrl = bannerUrl
+        self.topTracks = topTracks
+        self.albums = albums
+        self.singles = singles
+        self.relatedArtists = relatedArtists
     }
 }
 
@@ -168,6 +247,7 @@ public struct ResolvedAudioStream: Codable, Sendable, Equatable {
     public let loudnessDb: Double?
     public let expiresAt: Date?
     public let isChunkedRangeRequired: Bool
+    public let durationMs: Int64?
 
     public init(
         url: URL,
@@ -183,7 +263,8 @@ public struct ResolvedAudioStream: Codable, Sendable, Equatable {
         isDolbyAtmos: Bool = false,
         loudnessDb: Double? = nil,
         expiresAt: Date? = nil,
-        isChunkedRangeRequired: Bool = false
+        isChunkedRangeRequired: Bool = false,
+        durationMs: Int64? = nil
     ) {
         self.url = url
         self.mimeType = mimeType
@@ -199,6 +280,7 @@ public struct ResolvedAudioStream: Codable, Sendable, Equatable {
         self.loudnessDb = loudnessDb
         self.expiresAt = expiresAt
         self.isChunkedRangeRequired = isChunkedRangeRequired
+        self.durationMs = durationMs
     }
 
     public var isExpired: Bool {
@@ -1187,6 +1269,10 @@ public struct LocalAudioTag: Codable, Sendable, Equatable {
 
 public protocol InnerTubeServiceProtocol: Sendable {
     func search(query: String) async throws -> [PlayableTrack]
+    func searchArtists(query: String) async throws -> [ArtistSummary]
+    func fetchArtistDetail(browseId: String) async throws -> ArtistDetail
+    func fetchArtistDetail(name: String) async throws -> ArtistDetail
+    func fetchReleaseTracks(browseId: String) async throws -> [PlayableTrack]
     func fetchQuickPicks() async throws -> [BrowseSection]
     func fetchMoodRadios() async throws -> [BrowseSection]
     func resolveStream(videoId: String) async throws -> ResolvedAudioStream

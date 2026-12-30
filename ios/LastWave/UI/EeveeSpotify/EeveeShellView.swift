@@ -39,7 +39,9 @@ struct EeveeShellView: View {
                 floatingGlassShell
             }
         }
-        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
+            appModel.flushPendingArtistRequest()
+        }) {
             EeveePlayerView(namespace: namespace)
         }
     }

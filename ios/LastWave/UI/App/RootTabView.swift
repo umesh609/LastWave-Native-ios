@@ -72,7 +72,8 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        @Bindable var model = appModel
+        return ZStack(alignment: .bottom) {
             switch theme.uiStyle {
             case .waves:
                 WavesShellView(
@@ -148,6 +149,9 @@ struct RootTabView: View {
         }) { prompt in
             DesktopPlaybackSyncSheet(prompt: prompt, coordinator: syncCoordinator)
         }
+        .sheet(item: $model.presentedArtistRequest) { request in
+            ArtistDetailSheet(initialRequest: request)
+        }
         .task {
             syncCoordinator.bind(appModel: appModel)
             RemoteDesktopManager.shared.startMonitoring()
@@ -189,7 +193,9 @@ struct RootTabView: View {
                 appleMusicFloatingShell
             }
         }
-        .fullScreenCover(isPresented: $model.isNowPlayingPresented) {
+        .fullScreenCover(isPresented: $model.isNowPlayingPresented, onDismiss: {
+            appModel.flushPendingArtistRequest()
+        }) {
             NowPlayingView(namespace: playerNS)
         }
     }

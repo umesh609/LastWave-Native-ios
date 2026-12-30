@@ -261,6 +261,7 @@ struct EeveePlayerView: View {
                         } label: {
                             Label(appModel.playback.canvasState.isEnabled ? "Disable Canvas" : "Enable Canvas", systemImage: "play.rectangle")
                         }
+                        Button { appModel.openArtist(for: track) } label: { Label("View Artist", systemImage: "person.crop.circle") }
                         Button { showEqualizerSheet = true } label: { Label("Equalizer", systemImage: "slider.vertical.3") }
                         Button { showQueueSheet = true } label: { Label("Queue", systemImage: "list.bullet") }
                         Button { showListenTogetherSheet = true } label: { Label("Listen Together", systemImage: "person.2.wave.2") }
@@ -350,10 +351,31 @@ struct EeveePlayerView: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.90)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(currentTrack?.artist ?? "Choose a track")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(1)
+                if let track = currentTrack {
+                    Button {
+                        appModel.openArtist(for: track)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(track.artist)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.50))
+                        }
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pressScaleFeedback(scale: 0.97)
+                    .accessibilityLabel("View artist \(track.artist)")
+                } else {
+                    Text("Choose a track")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 

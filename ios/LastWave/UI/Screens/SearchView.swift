@@ -201,26 +201,33 @@ struct SearchView: View {
             }
             .padding(.top, 22)
         } else if let error = appModel.searchError, appModel.searchResults.isEmpty {
-            ErrorBanner(
-                message: error,
-                title: "Couldn’t search YouTube Music",
-                systemImage: "wifi.slash",
-                retryTitle: "Retry"
-            ) {
-                Task { @MainActor in await appModel.submitSearch() }
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                ErrorBanner(
+                    message: error,
+                    title: "Couldn’t search YouTube Music",
+                    systemImage: "wifi.slash",
+                    retryTitle: "Retry"
+                ) {
+                    Task { @MainActor in await appModel.submitSearch() }
+                }
             }
         } else if appModel.searchResults.isEmpty {
-            EmptyStateCard(
-                symbol: "magnifyingglass",
-                title: "No results",
-                message: "Try a different spelling, an artist name, or one of the suggestions.",
-                actionTitle: "Clear Search"
-            ) {
-                appModel.clearSearchState()
+            VStack(alignment: .leading, spacing: 14) {
+                ArtistResultsStrip()
+                EmptyStateCard(
+                    symbol: "magnifyingglass",
+                    title: "No results",
+                    message: "Try a different spelling, an artist name, or one of the suggestions.",
+                    actionTitle: "Clear Search"
+                ) {
+                    appModel.clearSearchState()
+                }
             }
         } else {
             let visibleTracks = filteredResults
             VStack(alignment: .leading, spacing: 12) {
+                ArtistResultsStrip()
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Top Results")

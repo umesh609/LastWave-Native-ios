@@ -172,8 +172,13 @@ public actor AddonRegistry: AddonRegistryProtocol {
         track: PlayableTrack,
         preferredQuality: AudioQualityTier
     ) async -> ResolvedAudioStream? {
-        let qualityOrder = preferredQuality.attemptOrder
+        var seenPairs = Set<String>()
+        let qualityOrder = preferredQuality.attemptOrder.filter { tier in
+            let atmos = tier == .dolbyAtmos ? "auto" : "none"
+            return seenPairs.insert("\(tier.addonQueryParameter)|\(atmos)").inserted
+        }
         for tier in qualityOrder {
+            if Task.isCancelled { return nil }
             guard var searchComps = URLComponents(string: "\(addon.baseURL.absoluteString)/search") else { continue }
             let atmosParam = tier == .dolbyAtmos ? "auto" : "none"
             searchComps.queryItems = [
@@ -181,9 +186,14 @@ public actor AddonRegistry: AddonRegistryProtocol {
                 URLQueryItem(name: "quality", value: tier.addonQueryParameter),
                 URLQueryItem(name: "atmos", value: atmosParam)
             ]
-            guard let searchURL = searchComps.url,
-                  let resp = try? await http.send(url: searchURL, headers: ["User-Agent": "LastWave-Player/1.0"], timeout: 10),
-                  resp.isSuccess,
+            guard let searchURL = searchComps.url else { continue }
+            let resp: HTTPResponse
+            do {
+                resp = try await http.send(url: searchURL, headers: ["User-Agent": "LastWave-Player/1.0"], timeout: 3.5)
+            } catch {
+                return nil
+            }
+            guard resp.isSuccess,
                   let json = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
                   let tracks = json["tracks"] as? [[String: Any]] else { continue }
 
@@ -221,13 +231,23 @@ public actor AddonRegistry: AddonRegistryProtocol {
                 "X-LW-Intent": "stream",
                 "User-Agent": "LastWave-Player/1.0"
             ]
-            var streamResp = try? await http.send(url: streamURLReq, headers: streamHeaders, timeout: 10)
-            if streamResp?.statusCode == 429 {
-                let retryAfter = min(2.0, max(1.0, streamResp?.headers["retry-after"].flatMap(Double.init) ?? 1.0))
-                try? await Task.sleep(for: .seconds(retryAfter))
-                streamResp = try? await http.send(url: streamURLReq, headers: streamHeaders, timeout: 10)
+            var streamResp: HTTPResponse
+            do {
+                streamResp = try await http.send(url: streamURLReq, headers: streamHeaders, timeout: 3.5)
+            } catch {
+                return nil
             }
-            guard let streamResp, streamResp.isSuccess,
+            if streamResp.statusCode == 429 {
+                let retryAfter = min(1.0, max(0.5, streamResp.headers["retry-after"].flatMap(Double.init) ?? 0.5))
+                try? await Task.sleep(for: .seconds(retryAfter))
+                if Task.isCancelled { return nil }
+                do {
+                    streamResp = try await http.send(url: streamURLReq, headers: streamHeaders, timeout: 3.5)
+                } catch {
+                    return nil
+                }
+            }
+            guard streamResp.isSuccess,
                   let streamJSON = try? JSONSerialization.jsonObject(with: streamResp.data) as? [String: Any] else {
                 continue
             }

@@ -303,7 +303,8 @@ struct KavsoftPlayerView: View {
                     Menu {
                         Button { showEqualizerSheet = true } label: { Label("Audio Studio & EQ", systemImage: "slider.horizontal.3") }
                         Button { showQueueSheet = true } label: { Label("Up Next Queue", systemImage: "list.bullet") }
-                        if currentTrack != nil {
+                        if let track = currentTrack {
+                            Button { appModel.openArtist(for: track) } label: { Label("View Artist", systemImage: "person.crop.circle") }
                             Button { showShareCardSheet = true } label: { Label("Share Lyric Card", systemImage: "quote.bubble") }
                             Button { showTagEditorSheet = true } label: { Label("Edit Audio Tags", systemImage: "tag") }
                             downloadMenuItems
@@ -427,10 +428,31 @@ struct KavsoftPlayerView: View {
                     .foregroundStyle(.white)
                     .lineLimit(2)
                     .minimumScaleFactor(0.84)
-                Text(currentTrack?.artist ?? "Pick a track to listen")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(1)
+                if let track = currentTrack {
+                    Button {
+                        appModel.openArtist(for: track)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(track.artist)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.50))
+                        }
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pressScaleFeedback(scale: 0.97)
+                    .accessibilityLabel("View artist \(track.artist)")
+                } else {
+                    Text("Pick a track to listen")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
