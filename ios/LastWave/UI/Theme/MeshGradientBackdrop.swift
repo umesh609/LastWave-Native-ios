@@ -210,17 +210,35 @@ struct MeshBackdropLayer: View {
     var colors: [Color]
     var showsBleed: Bool = true
 
-    private static let points: [SIMD2<Float>] = [
-        SIMD2<Float>(0.0, 0.0), SIMD2<Float>(0.5, 0.0), SIMD2<Float>(1.0, 0.0),
-        SIMD2<Float>(0.0, 0.5), SIMD2<Float>(0.5, 0.5), SIMD2<Float>(1.0, 0.5),
-        SIMD2<Float>(0.0, 1.0), SIMD2<Float>(0.5, 1.0), SIMD2<Float>(1.0, 1.0)
-    ]
-
     @Environment(ThemeController.self) private var theme
 
     var body: some View {
         let safe = colors.count == 9 ? colors : theme.meshColors()
-        MeshGradient(width: 3, height: 3, points: Self.points, colors: safe)
+        ZStack {
+            LinearGradient(
+                colors: [safe[0], safe[3], safe[8]],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            RadialGradient(
+                colors: [safe[1].opacity(0.85), .clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 420
+            )
+            RadialGradient(
+                colors: [safe[4].opacity(0.80), .clear],
+                center: .center,
+                startRadius: 16,
+                endRadius: 380
+            )
+            RadialGradient(
+                colors: [safe[5].opacity(0.70), .clear],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 420
+            )
+        }
     }
 }
 

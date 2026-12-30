@@ -275,9 +275,11 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
         return token
     }
 
+    private static let pathfinderV2Endpoint = "https://api-partner.spotify.com/pathfinder/v2/query"
     private static let pathfinderEndpoint = "https://api-partner.spotify.com/pathfinder/v1/query"
     private static let hashLibraryV3 = "390c78e5b951029bad359785e69b07b536a509c581cbcd0aded5e5067f187455"
     private static let hashFetchLibraryTracks = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240"
+    private static let hashFetchPlaylist = "7982b11e21535cd2594badc40030b745671b61a1fa66766e569d45e6364f3422"
     private static let maxLikedSongs = 10_000
     private static let maxPlaylists = 500
     private static let maxPlaylistTracks = 10_000
@@ -292,13 +294,23 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
     }
 
     private func sendSpotifyGET(url: URL, token: String) async throws -> HTTPResponse {
-        let headers = ["Authorization": "Bearer \(token)"]
-        let resp = try await http.send(url: url, headers: headers)
+        var activeToken = token
+        var resp = try await http.send(url: url, headers: ["Authorization": "Bearer \(activeToken)"])
+        if resp.statusCode == 401,
+           let spdc = await keychain.string(forKey: CredentialKeys.spotifySpDcCookie),
+           !spdc.isEmpty {
+            await keychain.removeValue(forKey: Self.keyWebToken)
+            await keychain.removeValue(forKey: Self.keyWebExpires)
+            if let refreshed = await refreshSpDcPersonalToken(spdc: spdc), !refreshed.isEmpty {
+                activeToken = refreshed
+                resp = try await http.send(url: url, headers: ["Authorization": "Bearer \(activeToken)"])
+            }
+        }
         if resp.statusCode == 429 {
             let retryRaw = resp.headers["retry-after"].flatMap(Double.init) ?? 1.5
             let waitSec = max(0.5, min(3.0, retryRaw))
             try? await Task.sleep(for: .seconds(waitSec))
-            return try await http.send(url: url, headers: headers)
+            return try await http.send(url: url, headers: ["Authorization": "Bearer \(activeToken)"])
         }
         return resp
     }
@@ -321,7 +333,7 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
                       let items = json["items"] as? [[String: Any]], !items.isEmpty else { break }
 
                 for item in items {
-                    if let trackObj = item["track"] as? [String: Any],
+                    if let trackObj = (item["item"] as? [String: Any]) ?? (item["track"] as? [String: Any]),
                        let parsed = parseSpotifyTrack(trackObj) {
                         let key = parsed.internalTrackId ?? "\(parsed.title.lowercased())|\(parsed.artist.lowercased())"
                         if seenTrackKeys.insert(key).inserted {
@@ -373,7 +385,9 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
                       seenIds.insert(id).inserted else { continue }
                 let images = item["images"] as? [[String: Any]] ?? []
                 let art = (images.first?["url"] as? String).flatMap(URL.init(string:))
-                let total = (item["tracks"] as? [String: Any])?["total"] as? Int ?? 0
+                let total = ((item["items"] as? [String: Any])?["total"] as? Int)
+                    ?? ((item["tracks"] as? [String: Any])?["total"] as? Int)
+                    ?? 0
                 shells.append(SpotifyPlaylistShell(
                     id: id,
                     title: name,
@@ -424,6 +438,37 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
     }
 
     private func pathfinderQuery(operation: String, hash: String, variables: [String: Any], token: String) async -> [String: Any]? {
+        var baseHeaders: [String: String] = [
+            "Authorization": "Bearer \(token)",
+            "User-Agent": Self.webUA,
+            "Accept": "application/json",
+            "App-Platform": "WebPlayer",
+            "Spotify-App-Version": Self.spotifyAppVersion,
+            "Origin": "https://open.spotify.com",
+            "Referer": "https://open.spotify.com/"
+        ]
+        if let clientToken = await webClientToken(), !clientToken.isEmpty {
+            baseHeaders["Client-Token"] = clientToken
+        }
+
+        if let v2URL = URL(string: Self.pathfinderV2Endpoint) {
+            let payload: [String: Any] = [
+                "variables": variables,
+                "operationName": operation,
+                "extensions": ["persistedQuery": ["version": 1, "sha256Hash": hash]]
+            ]
+            if let body = try? JSONSerialization.data(withJSONObject: payload) {
+                var v2Headers = baseHeaders
+                v2Headers["Content-Type"] = "application/json;charset=UTF-8"
+                if let resp = try? await http.send(url: v2URL, method: "POST", headers: v2Headers, body: body),
+                   resp.isSuccess,
+                   let root = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+                   root["data"] != nil {
+                    return root
+                }
+            }
+        }
+
         guard let varsData = try? JSONSerialization.data(withJSONObject: variables),
               let varsStr = String(data: varsData, encoding: .utf8),
               var comps = URLComponents(string: Self.pathfinderEndpoint) else { return nil }
@@ -432,18 +477,79 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
             URLQueryItem(name: "variables", value: varsStr),
             URLQueryItem(name: "extensions", value: "{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"\(hash)\"}}")
         ]
-        var headers: [String: String] = [
-            "Authorization": "Bearer \(token)",
-            "User-Agent": Self.webUA,
-            "Accept": "application/json"
-        ]
-        if let clientToken = await webClientToken(), !clientToken.isEmpty {
-            headers["Client-Token"] = clientToken
-        }
         guard let url = comps.url,
-              let resp = try? await http.send(url: url, headers: headers),
-              resp.isSuccess else { return nil }
-        return try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any]
+              let resp = try? await http.send(url: url, headers: baseHeaders),
+              resp.isSuccess,
+              let root = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+              root["data"] != nil else { return nil }
+        return root
+    }
+
+    private func fetchPlaylistTracksPathfinder(playlistId: String, token: String) async -> [PlayableTrack] {
+        var tracks: [PlayableTrack] = []
+        var offset = 0
+        let pageSize = 100
+        var totalCount: Int?
+
+        while offset < Self.maxPlaylistTracks {
+            guard let root = await pathfinderQuery(
+                operation: "fetchPlaylist",
+                hash: Self.hashFetchPlaylist,
+                variables: [
+                    "uri": "spotify:playlist:\(playlistId)",
+                    "offset": offset,
+                    "limit": pageSize,
+                    "enableWatchFeedEntrypoint": false
+                ],
+                token: token
+            ),
+            let content = (((root["data"] as? [String: Any])?["playlistV2"] as? [String: Any])?["content"] as? [String: Any]),
+            let items = content["items"] as? [[String: Any]] else {
+                break
+            }
+            if totalCount == nil {
+                totalCount = (content["totalCount"] as? NSNumber)?.intValue
+            }
+            guard !items.isEmpty else { break }
+
+            for entry in items {
+                if let parsed = parsePathfinderTrackEntry(entry["itemV2"] as? [String: Any])
+                    ?? parsePathfinderTrackEntry(entry["item"] as? [String: Any]) {
+                    tracks.append(parsed)
+                }
+            }
+            offset += items.count
+            if let totalCount, offset >= totalCount { break }
+            if items.count < pageSize { break }
+        }
+        return tracks
+    }
+
+    private func parsePathfinderTrackEntry(_ container: [String: Any]?) -> PlayableTrack? {
+        guard let data = (container?["data"] as? [String: Any]) ?? container,
+              let name = data["name"] as? String else { return nil }
+        let uri = (data["_uri"] as? String) ?? (data["uri"] as? String) ?? ""
+        if !uri.isEmpty && !uri.hasPrefix("spotify:track:") && !uri.hasPrefix("spotify:local:") {
+            return nil
+        }
+        let id = uri.hasPrefix("spotify:track:") ? uri.replacingOccurrences(of: "spotify:track:", with: "") : nil
+        let artistItems = ((data["artists"] as? [String: Any])?["items"] as? [[String: Any]]) ?? []
+        let artist = artistItems.compactMap { ($0["profile"] as? [String: Any])?["name"] as? String }.joined(separator: ", ")
+        let albumObj = data["albumOfTrack"] as? [String: Any]
+        let album = albumObj?["name"] as? String
+        let artSources = ((albumObj?["coverArt"] as? [String: Any])?["sources"] as? [[String: Any]]) ?? []
+        let artwork = artSources.last?["url"] as? String
+        let durationMs = ((data["trackDuration"] as? [String: Any])?["totalMilliseconds"] as? NSNumber)?.int64Value
+            ?? ((data["duration"] as? [String: Any])?["totalMilliseconds"] as? NSNumber)?.int64Value
+        return PlayableTrack(
+            title: name,
+            artist: artist,
+            album: album,
+            artworkUrl: artwork,
+            internalTrackId: id.map { "sp:\($0)" },
+            durationMs: durationMs,
+            mediaType: .song
+        )
     }
 
     private func fetchLikedSongsPathfinder(token: String) async -> [PlayableTrack]? {
@@ -691,26 +797,47 @@ public actor SpotifyAuthService: SpotifyAuthProtocol {
 
 
     private func fetchPlaylistTracks(playlistId: String, token: String) async throws -> [PlayableTrack] {
-        var tracks: [PlayableTrack] = []
-        var seenURLs = Set<String>()
-        var nextURL: URL? = URL(string: "\(Self.apiBase)/playlists/\(playlistId)/tracks?limit=100")
+        let restEndpoints = [
+            "\(Self.apiBase)/playlists/\(playlistId)/items?limit=100",
+            "\(Self.apiBase)/playlists/\(playlistId)/tracks?limit=100"
+        ]
+        var bestTracks: [PlayableTrack] = []
 
-        while let url = nextURL, tracks.count < Self.maxPlaylistTracks {
-            guard seenURLs.insert(url.absoluteString).inserted else { break }
-            let resp = try await sendSpotifyGET(url: url, token: token)
-            guard resp.isSuccess,
-                  let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
-                  let items = json["items"] as? [[String: Any]], !items.isEmpty else { break }
+        for initial in restEndpoints {
+            var tracks: [PlayableTrack] = []
+            var seenURLs = Set<String>()
+            var nextURL: URL? = URL(string: initial)
+            var didSucceed = false
 
-            for item in items {
-                if let trackObj = item["track"] as? [String: Any],
-                   let parsed = parseSpotifyTrack(trackObj) {
-                    tracks.append(parsed)
+            while let url = nextURL, tracks.count < Self.maxPlaylistTracks {
+                guard seenURLs.insert(url.absoluteString).inserted else { break }
+                let resp = try await sendSpotifyGET(url: url, token: token)
+                guard resp.isSuccess,
+                      let json = try JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+                      let items = json["items"] as? [[String: Any]] else {
+                    break
                 }
+                didSucceed = true
+                if items.isEmpty { break }
+
+                for entry in items {
+                    if let trackObj = (entry["item"] as? [String: Any]) ?? (entry["track"] as? [String: Any]),
+                       let parsed = parseSpotifyTrack(trackObj) {
+                        tracks.append(parsed)
+                    }
+                }
+                nextURL = (json["next"] as? String).flatMap(URL.init(string:))
             }
-            nextURL = (json["next"] as? String).flatMap(URL.init(string:))
+            if tracks.count > bestTracks.count {
+                bestTracks = tracks
+            }
+            if didSucceed && !bestTracks.isEmpty {
+                return bestTracks
+            }
         }
-        return tracks
+
+        let pfTracks = await fetchPlaylistTracksPathfinder(playlistId: playlistId, token: token)
+        return pfTracks.count > bestTracks.count ? pfTracks : bestTracks
     }
 
     private func fetchCurrentProfile(tokenOverride: String? = nil) async throws -> AuthAccount {

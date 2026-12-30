@@ -181,6 +181,7 @@ final class SpotifyCookieWebAuthController: NSObject, WKNavigationDelegate, WKUI
     private var webView: WKWebView?
     private var didFinish = false
     private var isCheckingCookies = false
+    private var pollTask: Task<Void, Never>?
 
     static func signIn() async throws -> String {
         activeController?.cancel()
@@ -244,6 +245,13 @@ final class SpotifyCookieWebAuthController: NSObject, WKNavigationDelegate, WKUI
 
         presenter.present(nav, animated: true)
         wv.load(URLRequest(url: url))
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let self, !Task.isCancelled, !self.didFinish else { break }
+                self.captureSpDcCookie(failIfMissing: false)
+            }
+        }
     }
 
     @objc private func cancelTapped() {
@@ -281,6 +289,8 @@ final class SpotifyCookieWebAuthController: NSObject, WKNavigationDelegate, WKUI
     private func finish(_ result: Result<String, any Error>) {
         guard !didFinish else { return }
         didFinish = true
+        pollTask?.cancel()
+        pollTask = nil
         let cont = continuation
         continuation = nil
         webView?.stopLoading()
@@ -311,6 +321,16 @@ final class SpotifyCookieWebAuthController: NSObject, WKNavigationDelegate, WKUI
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        guard let host = webView.url?.host?.lowercased(), host.contains("spotify.com") else { return }
+        captureSpDcCookie(failIfMissing: false)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let host = webView.url?.host?.lowercased(), host.contains("spotify.com") else { return }
+        captureSpDcCookie(failIfMissing: false)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

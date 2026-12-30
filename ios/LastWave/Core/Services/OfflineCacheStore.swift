@@ -352,10 +352,59 @@ public actor OfflineCacheStore {
         return total
     }
 
-    public func savePlaylist(_ playlist: SyncedPlaylist) throws {
-        for track in playlist.tracks {
-            try upsertTrack(track)
+    public func upsertTracks(_ tracks: [PlayableTrack], isFavorite: Bool? = nil) throws {
+        guard !tracks.isEmpty else { return }
+        let existingEntities = try modelContext.fetch(FetchDescriptor<CachedTrackEntity>())
+        var lookup: [String: CachedTrackEntity] = [:]
+        lookup.reserveCapacity(existingEntities.count + tracks.count)
+        for entity in existingEntities {
+            lookup[entity.trackId] = entity
         }
+        let now = Date()
+        for track in tracks {
+            let trackId = track.id
+            if let existing = lookup[trackId] {
+                existing.title = track.title
+                existing.artist = track.artist
+                existing.album = track.album ?? existing.album
+                existing.artworkUrl = track.artworkUrl ?? existing.artworkUrl
+                existing.videoId = track.videoId ?? existing.videoId
+                existing.internalTrackId = track.internalTrackId ?? existing.internalTrackId
+                existing.durationMs = track.durationMs ?? existing.durationMs
+                existing.playbackUrl = track.playbackUrl ?? existing.playbackUrl
+                existing.playbackMimeType = track.playbackMimeType ?? existing.playbackMimeType
+                existing.isExplicit = track.isExplicit
+                if let isFavorite { existing.isFavorite = isFavorite }
+                existing.cachedAt = now
+            } else {
+                let entity = CachedTrackEntity(
+                    trackId: trackId,
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    artworkUrl: track.artworkUrl,
+                    videoId: track.videoId,
+                    internalTrackId: track.internalTrackId,
+                    playbackUrl: track.playbackUrl,
+                    playbackMimeType: track.playbackMimeType,
+                    durationMs: track.durationMs,
+                    mediaTypeRaw: track.mediaType.rawValue,
+                    showId: track.showId,
+                    trackNumber: track.trackNumber,
+                    isExplicit: track.isExplicit,
+                    isFavorite: isFavorite ?? false,
+                    lastPlayedAt: nil,
+                    playCount: 0
+                )
+                modelContext.insert(entity)
+                lookup[trackId] = entity
+            }
+        }
+        try modelContext.save()
+    }
+
+    public func savePlaylist(_ playlist: SyncedPlaylist) throws {
+        try upsertTracks(playlist.tracks)
         let idsJSON = try JSONEncoder().encode(playlist.tracks.map(\.id))
         let pid = playlist.id
         var descriptor = FetchDescriptor<CachedPlaylistEntity>(predicate: #Predicate { $0.playlistId == pid })

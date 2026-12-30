@@ -758,10 +758,8 @@ public final class LastWaveAppModel {
         }
 
         if let cache {
-            if let liked {
-                for track in liked {
-                    try? await cache.upsertTrack(track, isFavorite: true)
-                }
+            if let liked, !liked.isEmpty {
+                try? await cache.upsertTracks(liked, isFavorite: true)
             }
             if let playlists {
                 for playlist in playlists {
@@ -786,11 +784,14 @@ public final class LastWaveAppModel {
             mergeSyncedPlaylists(playlists)
         }
         await refreshLibrary()
+        let likedCount = liked?.count ?? 0
+        let playlistCount = playlists?.count ?? 0
+        let playlistTrackTotal = playlists?.reduce(0) { $0 + $1.tracks.count } ?? 0
         if let firstError {
             playback.authState.lastSyncError = firstError.localizedDescription
-            showToast("Spotify partially synced")
+            showToast("Partial sync: \(likedCount) liked, \(playlistTrackTotal) in \(playlistCount) playlists")
         } else {
-            showToast("Spotify library synced")
+            showToast("Synced \(likedCount) liked, \(playlistTrackTotal) in \(playlistCount) playlists")
         }
         playback.authState.isSyncing = false
     }
@@ -872,7 +873,8 @@ public final class LastWaveAppModel {
         do {
             let result = try await ytMusic.syncLibraryAndHistory()
             await applyYouTubeSyncResult(result)
-            showToast("YouTube Music synced")
+            let plTracks = result.playlists.reduce(0) { $0 + $1.tracks.count }
+            showToast("Synced \(result.liked.count) liked, \(plTracks) in \(result.playlists.count) playlists")
         } catch {
             playback.authState.lastSyncError = error.localizedDescription
         }
@@ -883,8 +885,8 @@ public final class LastWaveAppModel {
         _ result: (liked: [PlayableTrack], playlists: [SyncedPlaylist], history: [PlayableTrack])
     ) async {
         if let cache {
-            for track in result.liked {
-                try? await cache.upsertTrack(track, isFavorite: true)
+            if !result.liked.isEmpty {
+                try? await cache.upsertTracks(result.liked, isFavorite: true)
             }
             for playlist in result.playlists {
                 try? await cache.savePlaylist(playlist)

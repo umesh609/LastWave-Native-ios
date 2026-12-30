@@ -11,6 +11,7 @@ struct AccountsView: View {
     @State private var expanded: Set<String> = []
     @State private var busyAction: String?
     @State private var appleMusicBusy = false
+    @State private var showSpotifyAdvanced = false
 
     var body: some View {
         let metrics = layout.metrics
@@ -114,48 +115,58 @@ struct AccountsView: View {
                     .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760), prominent: true))
                     .disabled(appModel.playback.authState.isSyncing)
 
-                    Text("Signs in on spotify.com and captures your session cookie automatically. No developer account or Client ID needed.")
+                    Text("One-time sign-in — saves your session securely in Keychain until you disconnect. Enables playlists, Liked Songs & Spotify Canvas without a developer account.")
                         .font(.system(.caption2))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 8) {
-                        Rectangle().fill(theme.hairline).frame(height: 0.6)
-                        Text("or import session")
-                            .font(.system(.caption2, weight: .semibold))
-                            .foregroundStyle(theme.secondaryText)
-                            .fixedSize()
-                        Rectangle().fill(theme.hairline).frame(height: 0.6)
-                    }
-
-                    InputField(
-                        title: "Bearer token or sp_dc cookie",
-                        placeholder: "BQB… access token or sp_dc=…",
-                        isSecure: true,
-                        text: binding(\.spotifyTokenInput)
-                    )
                     Button {
-                        run("spotify-import") { await appModel.importSpotifyToken() }
+                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) {
+                            showSpotifyAdvanced.toggle()
+                        }
                     } label: {
-                        Label("Import Token & Sync Library", systemImage: "key.fill")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 6) {
+                            Image(systemName: showSpotifyAdvanced ? "chevron.up" : "wrench.and.screwdriver")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(showSpotifyAdvanced ? "Hide Advanced Options" : "Advanced: Token / Cookie / PKCE")
+                                .font(.system(.caption, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760)))
-                    .disabled(appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.playback.authState.isSyncing)
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText, prominent: false))
 
-                    InputField(
-                        title: "Optional: Spotify Client ID (OAuth PKCE)",
-                        placeholder: "Client ID from developer.spotify.com",
-                        text: binding(\.spotifyClientId)
-                    )
-                    Button {
-                        run("spotify-pkce") { await appModel.connectSpotifyWithPKCE() }
-                    } label: {
-                        Label("Sign In with PKCE", systemImage: "lock.shield")
-                            .frame(maxWidth: .infinity)
+                    if showSpotifyAdvanced {
+                        VStack(alignment: .leading, spacing: 12) {
+                            InputField(
+                                title: "Bearer token or sp_dc cookie",
+                                placeholder: "BQB… access token or sp_dc=…",
+                                isSecure: true,
+                                text: binding(\.spotifyTokenInput)
+                            )
+                            Button {
+                                run("spotify-import") { await appModel.importSpotifyToken() }
+                            } label: {
+                                Label("Import Token & Sync Library", systemImage: "key.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color(hex: 0x1ED760)))
+                            .disabled(appModel.spotifyTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.playback.authState.isSyncing)
+
+                            InputField(
+                                title: "Optional: Spotify Client ID (OAuth PKCE)",
+                                placeholder: "Client ID from developer.spotify.com",
+                                text: binding(\.spotifyClientId)
+                            )
+                            Button {
+                                run("spotify-pkce") { await appModel.connectSpotifyWithPKCE() }
+                            } label: {
+                                Label("Sign In with PKCE", systemImage: "lock.shield")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
+                            .disabled(appModel.spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.playback.authState.isSyncing)
+                        }
                     }
-                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
-                    .disabled(appModel.spotifyClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appModel.playback.authState.isSyncing)
                 }
             }
         }

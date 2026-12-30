@@ -20,7 +20,6 @@ struct KavsoftPlayerView: View {
     @State private var isCanvasReady = false
     @State private var showLyrics = false
     @State private var isUtilityExpanded = false
-    @State private var dismissDragY: CGFloat = 0
     @State private var isSplitStage = false
     @State private var showQueueSheet = false
     @State private var showEqualizerSheet = false
@@ -51,8 +50,6 @@ struct KavsoftPlayerView: View {
         let tallCandidate = canvas?.localTallVideoURL ?? canvas?.tallURL
 
         let showTallBackdrop = canvasOn && !isSplitStage && !showLyrics && tallCandidate != nil
-        let dragProgress = min(max(dismissDragY / 260, 0), 1)
-        let dragScale: CGFloat = reduceMotion ? 1.0 : (dismissDragY > 0 ? max(0.95, 1.0 - dragProgress * 0.04) : 1.0)
 
         ZStack {
             Color.black
@@ -120,9 +117,8 @@ struct KavsoftPlayerView: View {
                 }
             }
         }
-        .scaleEffect(dragScale)
-        .offset(y: dismissDragY > 0 ? dismissDragY * 0.65 : 0)
         .foregroundStyle(.white)
+        .background(Color.black.ignoresSafeArea(.all))
         .presentationBackground(Color.black)
         .task(id: currentTrack?.id) {
             isCanvasReady = false
@@ -134,29 +130,15 @@ struct KavsoftPlayerView: View {
             if !active { isCanvasReady = false }
         }
         .onDisappear {
-            dismissDragY = 0
             seekFlashTask?.cancel()
             seekFlashTask = nil
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    guard !isScrubbing,
-                          value.translation.height > 0,
-                          abs(value.translation.height) > abs(value.translation.width) * 1.15 else { return }
-                    dismissDragY = value.translation.height
-                }
+            DragGesture(minimumDistance: 36)
                 .onEnded { value in
-                    let dy = value.translation.height
-                    let predictedY = value.predictedEndTranslation.height
-                    let isVertical = abs(dy) > abs(value.translation.width) * 1.15
-                    guard !isScrubbing, isVertical, (dy > 110 || predictedY > 240) else {
-                        withAnimation(reduceMotion ? nil : ExpressiveMotion.spring) { dismissDragY = 0 }
-                        return
-                    }
-                    var tx = Transaction(animation: nil)
-                    tx.disablesAnimations = true
-                    withTransaction(tx) { dismissDragY = 0 }
+                    guard !isScrubbing,
+                          (value.translation.height > 110 || value.predictedEndTranslation.height > 240),
+                          abs(value.translation.height) > abs(value.translation.width) * 1.15 else { return }
                     appModel.isNowPlayingPresented = false
                 }
         )

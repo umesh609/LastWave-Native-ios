@@ -699,7 +699,7 @@ struct OnboardingView: View {
                     .buttonStyle(SurfaceCapsuleButtonStyle(tint: Color.green, prominent: true))
                     .disabled(isWorking || appModel.playback.authState.isSyncing)
 
-                    Text("Captures your session cookie automatically after login — enables playlists, Liked Songs & Spotify looping Canvas without a developer account.")
+                    Text("One-time sign-in · stays saved in Keychain until you disconnect. Unlocks playlists, Liked Songs & Spotify Canvas without a developer account.")
                         .font(.system(.caption2))
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

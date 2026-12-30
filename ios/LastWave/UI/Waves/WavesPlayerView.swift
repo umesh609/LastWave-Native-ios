@@ -142,21 +142,25 @@ struct WavesPlayerView: View {
     }
 
 
+    @ViewBuilder
     private func frostedCover(url: String?) -> some View {
-        GeometryReader { proxy in
-            let side = max(proxy.size.width, proxy.size.height) * 1.18
-            ArtworkImage(url: url, cornerRadius: 0, symbol: "music.note", size: 240)
-                .aspectRatio(contentMode: .fill)
-                .frame(width: side, height: side)
-                .saturation(1.45)
-                .blur(radius: 46, opaque: true)
-                .overlay { (scheme == .dark ? Color.black : Color.white).opacity(WavesCoverFrost.veil) }
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
-                .clipped()
+        if let url, !url.isEmpty {
+            GeometryReader { proxy in
+                let side = max(proxy.size.width, proxy.size.height) * 1.18
+                ArtworkImage(url: url, cornerRadius: 0, symbol: "music.note", size: nil)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: side, height: side)
+                    .clipped()
+                    .saturation(1.45)
+                    .blur(radius: 46, opaque: true)
+                    .overlay { (scheme == .dark ? Color.black : Color.white).opacity(WavesCoverFrost.veil) }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                    .clipped()
+            }
+            .opacity(WavesCoverFrost.strength)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .opacity(WavesCoverFrost.strength)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private func tallCanvasLayer(url: URL, fallback: URL?, shade: Color) -> some View {
@@ -285,7 +289,8 @@ struct WavesPlayerView: View {
                     withAnimation(reduceMotion ? nil : .smooth) { showLyrics = false }
                 }
                 .frame(maxHeight: .infinity)
-                .padding(.top, 12)
+                .clipped()
+                .padding(.top, 8)
                 .transition(.opacity)
             } else {
                 VStack(spacing: 20) {
@@ -305,8 +310,8 @@ struct WavesPlayerView: View {
             }
 
             Group {
-                Spacer(minLength: 10)
-                    .frame(maxHeight: isWide ? 28 : 44)
+                Spacer(minLength: isCompact ? 6 : 10)
+                    .frame(maxHeight: isCompact ? 10 : (isWide ? 28 : 44))
                 WavesRippleSeekBar(
                     positionMs: playbackState.positionMs,
                     durationMs: playbackState.durationMs,
@@ -322,14 +327,14 @@ struct WavesPlayerView: View {
                         }
                     }
                 )
-                Spacer(minLength: 12)
-                    .frame(maxHeight: isWide ? 18 : 22)
+                Spacer(minLength: isCompact ? 8 : 12)
+                    .frame(maxHeight: isCompact ? 12 : (isWide ? 18 : 22))
                 transportRow(track: track)
-                Spacer(minLength: 10)
-                    .frame(maxHeight: isWide ? 16 : 20)
+                Spacer(minLength: isCompact ? 6 : 10)
+                    .frame(maxHeight: isCompact ? 10 : (isWide ? 16 : 20))
                 bottomRow
                 Spacer(minLength: 4)
-                    .frame(maxHeight: 10)
+                    .frame(maxHeight: isCompact ? 4 : 10)
             }
             .padding(.horizontal, WavesMetrics.margin)
         }
@@ -550,7 +555,9 @@ struct WavesPlayerView: View {
 
             HStack(spacing: 0) {
                 WavesAirPlayRouteButton(accent: c.accent)
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .clipped()
                 Color.primary.opacity(0.14).frame(width: 1, height: 22)
                 Button {
                     showQueueSheet = true
@@ -558,14 +565,16 @@ struct WavesPlayerView: View {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Color.primary)
-                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Playing Queue")
             }
             .background(Color.primary.opacity(0.10), in: Capsule(style: .continuous))
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
 
             Button {
                 appModel.playback.cycleRepeatMode()
@@ -631,6 +640,8 @@ private struct WavesAirPlayRouteButton: UIViewRepresentable {
         picker.tintColor = .label
         picker.activeTintColor = UIColor(accent)
         picker.tintAdjustmentMode = .normal
+        picker.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        picker.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return picker
     }
 

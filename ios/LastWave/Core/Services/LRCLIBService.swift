@@ -3,7 +3,11 @@ import Foundation
 public actor LRCLIBService: LyricsServiceProtocol {
     public static let shared = LRCLIBService()
 
-    private static let baseURL = "https://lrclib.net/api"
+    private static let endpoints: [(name: String, baseURL: String)] = [
+        ("ClashGram", "https://clashgram.org/api"),
+        ("LRCLIB", "https://lrclib.net/api")
+    ]
+    private static let userAgent = "LastWave-iOS/1.0 (https://github.com/umesh609/LastWave-Native-ios)"
     private let http: HTTPClient
     private let cacheStore: OfflineCacheStore?
 
@@ -228,54 +232,71 @@ public actor LRCLIBService: LyricsServiceProtocol {
 
 
     private func fetchExact(track: PlayableTrack) async -> LyricsResult? {
-        guard var comps = URLComponents(string: "\(Self.baseURL)/get") else { return nil }
-        var items = [
-            URLQueryItem(name: "track_name", value: track.title),
-            URLQueryItem(name: "artist_name", value: track.artist)
-        ]
-        if let album = track.album, !album.isEmpty {
-            items.append(URLQueryItem(name: "album_name", value: album))
+        var plainFallback: LyricsResult?
+        for endpoint in Self.endpoints {
+            guard var comps = URLComponents(string: "\(endpoint.baseURL)/get") else { continue }
+            var items = [
+                URLQueryItem(name: "track_name", value: track.title),
+                URLQueryItem(name: "artist_name", value: track.artist)
+            ]
+            if let album = track.album, !album.isEmpty {
+                items.append(URLQueryItem(name: "album_name", value: album))
+            }
+            if let dur = track.durationMs, dur > 0 {
+                items.append(URLQueryItem(name: "duration", value: "\(Int(dur / 1000))"))
+            }
+            comps.queryItems = items
+            guard let url = comps.url,
+                  let resp = try? await http.send(url: url, headers: ["User-Agent": Self.userAgent], timeout: 6),
+                  resp.isSuccess,
+                  let obj = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+                  let decoded = decodeLRCLIBItem(obj, trackKey: track.id, providerName: endpoint.name) else {
+                continue
+            }
+            if decoded.syncType != .plain {
+                return decoded
+            }
+            if plainFallback == nil {
+                plainFallback = decoded
+            }
         }
-        if let dur = track.durationMs, dur > 0 {
-            items.append(URLQueryItem(name: "duration", value: "\(Int(dur / 1000))"))
-        }
-        comps.queryItems = items
-        guard let url = comps.url,
-              let resp = try? await http.send(url: url, headers: ["User-Agent": "LastWave-iOS/1.0"], timeout: 8),
-              resp.isSuccess,
-              let obj = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any] else {
-            return nil
-        }
-        return decodeLRCLIBItem(obj, trackKey: track.id)
+        return plainFallback
     }
 
     private func fetchSearch(track: PlayableTrack) async -> LyricsResult? {
-        guard var comps = URLComponents(string: "\(Self.baseURL)/search") else { return nil }
-        comps.queryItems = [
-            URLQueryItem(name: "q", value: "\(track.title) \(track.artist)")
-        ]
-        guard let url = comps.url,
-              let resp = try? await http.send(url: url, headers: ["User-Agent": "LastWave-iOS/1.0"], timeout: 8),
-              resp.isSuccess,
-              let list = try? JSONSerialization.jsonObject(with: resp.data) as? [[String: Any]] else {
-            return nil
+        var plainFallback: LyricsResult?
+        for endpoint in Self.endpoints {
+            guard var comps = URLComponents(string: "\(endpoint.baseURL)/search") else { continue }
+            comps.queryItems = [
+                URLQueryItem(name: "q", value: "\(track.title) \(track.artist)")
+            ]
+            guard let url = comps.url,
+                  let resp = try? await http.send(url: url, headers: ["User-Agent": Self.userAgent], timeout: 6),
+                  resp.isSuccess,
+                  let list = try? JSONSerialization.jsonObject(with: resp.data) as? [[String: Any]] else {
+                continue
+            }
+            if let synced = list.first(where: { ($0["syncedLyrics"] as? String)?.isEmpty == false }),
+               let parsed = decodeLRCLIBItem(synced, trackKey: track.id, providerName: endpoint.name) {
+                return parsed
+            }
+            if plainFallback == nil,
+               let firstPlain = list.first.flatMap({ decodeLRCLIBItem($0, trackKey: track.id, providerName: endpoint.name) }) {
+                plainFallback = firstPlain
+            }
         }
-        if let synced = list.first(where: { ($0["syncedLyrics"] as? String)?.isEmpty == false }),
-           let parsed = decodeLRCLIBItem(synced, trackKey: track.id) {
-            return parsed
-        }
-        return list.first.flatMap { decodeLRCLIBItem($0, trackKey: track.id) }
+        return plainFallback
     }
 
-    private func decodeLRCLIBItem(_ obj: [String: Any], trackKey: String) -> LyricsResult? {
+    private func decodeLRCLIBItem(_ obj: [String: Any], trackKey: String, providerName: String) -> LyricsResult? {
         if let synced = obj["syncedLyrics"] as? String, !synced.isEmpty {
-            return parseLRC(synced, trackKey: trackKey, providerName: "LRCLIB")
+            return parseLRC(synced, trackKey: trackKey, providerName: providerName)
         }
         if let plain = obj["plainLyrics"] as? String, !plain.isEmpty {
             let lines = plain.components(separatedBy: .newlines).enumerated().map {
                 LyricLine(startMs: Int64($0.offset * 1000), text: $0.element)
             }
-            return LyricsResult(trackKey: trackKey, providerName: "LRCLIB", syncType: .plain, lines: lines, rawLrc: plain)
+            return LyricsResult(trackKey: trackKey, providerName: providerName, syncType: .plain, lines: lines, rawLrc: plain)
         }
         return nil
     }
