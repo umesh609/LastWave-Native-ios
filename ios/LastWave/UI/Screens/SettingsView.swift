@@ -44,6 +44,7 @@ struct SettingsView: View {
     @State private var backupDocument: BackupFileDocument?
     @State private var showBackupExporter = false
     @State private var showBackupImporter = false
+    @State private var showTakeoutImporter = false
     @State private var backupAlertMessage: String?
 
     var body: some View {
@@ -1055,7 +1056,18 @@ struct SettingsView: View {
                 subtitle: "Restore settings, favorites and playlists from a LastWave backup",
                 action: { showBackupImporter = true }
             )
+            if theme.uiStyle == .waves {
+                rowDivider()
+                settingsRow(
+                    symbol: "tray.and.arrow.down",
+                    tint: .orange,
+                    title: "Import Google Takeout",
+                    subtitle: "Import YouTube Music watch-history.json into listening history",
+                    action: { showTakeoutImporter = true }
+                )
+            }
         }
+        .googleTakeoutImporter(isPresented: $showTakeoutImporter)
     }
 
     private var backupFilename: String {

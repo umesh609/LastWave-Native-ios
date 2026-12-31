@@ -11,6 +11,8 @@ struct WavesHomeView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
 
+    @State private var playPulse = 0
+
     private var colors: WavesColors { WavesColors(theme: theme) }
 
     private var infiniteSeeds: [PlayableTrack] {
@@ -33,6 +35,8 @@ struct WavesHomeView: View {
                     infiniteRadioCard(seeds: infiniteSeeds)
                         .padding(.horizontal, WavesMetrics.margin)
                 }
+
+                QuickDialSection(playPulse: $playPulse, horizontalInset: WavesMetrics.margin)
 
                 quickAccessSection
 
@@ -58,10 +62,6 @@ struct WavesHomeView: View {
 
                 ForEach(Array(appModel.quickPicks.prefix(3))) { section in
                     connectedSongsShelf(section)
-                }
-
-                ForEach(Array(appModel.moodRadios.prefix(3))) { section in
-                    cardsShelf(section)
                 }
 
                 if appModel.quickPicks.isEmpty, appModel.moodRadios.isEmpty, !appModel.isHomeLoading, appModel.homeError == nil {
@@ -135,11 +135,14 @@ struct WavesHomeView: View {
     }
 
     private func greetingText(for date: Date) -> String {
+        let base: String
         switch Calendar.current.component(.hour, from: date) {
-        case 5..<12: return "Good morning"
-        case 12..<17: return "Good afternoon"
-        default: return "Good evening"
+        case 5..<12: base = "Good morning"
+        case 12..<17: base = "Good afternoon"
+        default: base = "Good evening"
         }
+        let name = appModel.userDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? base : "\(base), \(name)"
     }
 
 
@@ -332,10 +335,15 @@ struct WavesHomeView: View {
                                     symbol: "music.note",
                                     size: WavesMetrics.cardArtwork
                                 )
-                                Text(track.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(colors.primary)
-                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(track.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(colors.primary)
+                                        .lineLimit(1)
+                                    if track.isExplicit {
+                                        ExplicitBadge()
+                                    }
+                                }
                                 Text(track.artist)
                                     .font(.caption)
                                     .foregroundStyle(colors.secondary)

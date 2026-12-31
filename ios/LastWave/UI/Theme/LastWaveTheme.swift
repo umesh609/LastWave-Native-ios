@@ -285,7 +285,12 @@ public final class ThemeController {
     }
 
     public var uiStyle: UIExperienceStyle {
-        didSet { defaults.set(uiStyle.rawValue, forKey: Self.uiStyleKey) }
+        didSet {
+            defaults.set(uiStyle.rawValue, forKey: Self.uiStyleKey)
+            if oldValue != uiStyle {
+                AppGroupSync.shared.refreshUIStyleInSnapshot(uiStyle.rawValue)
+            }
+        }
     }
 
     public var autoAlbumArtColor: Bool {
@@ -300,8 +305,12 @@ public final class ThemeController {
         self.mode = ThemeMode(rawValue: defaults.string(forKey: Self.modeKey) ?? "") ?? .dark
         self.palette = LastWavePalette(rawValue: defaults.integer(forKey: Self.paletteKey)) ?? .cobalt
         self.animatedBackdrop = defaults.object(forKey: Self.backdropKey) as? Bool ?? true
-        self.uiStyle = UIExperienceStyle.fromStored(defaults.string(forKey: Self.uiStyleKey))
+        let initialStyle = UIExperienceStyle.fromStored(defaults.string(forKey: Self.uiStyleKey))
+        self.uiStyle = initialStyle
         self.autoAlbumArtColor = defaults.object(forKey: Self.autoAlbumColorKey) as? Bool ?? false
+        if defaults.string(forKey: Self.uiStyleKey) == nil {
+            defaults.set(initialStyle.rawValue, forKey: Self.uiStyleKey)
+        }
     }
 
     public var colorScheme: ColorScheme { mode.colorScheme }

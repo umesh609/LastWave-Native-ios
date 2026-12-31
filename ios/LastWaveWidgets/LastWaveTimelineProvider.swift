@@ -231,3 +231,49 @@ public struct LastWaveTimelineProvider: TimelineProvider, Sendable {
         return String(raw.prefix(12))
     }
 }
+
+extension WidgetAmbientPalette {
+    var wavesAccentColor: Color {
+        let maxC = max(top.r, max(top.g, top.b))
+        let minC = min(top.r, min(top.g, top.b))
+        let spread = maxC - minC
+        if spread < 0.05 && maxC < 0.22 {
+            return Color(.sRGB, red: 0.48, green: 0.64, blue: 1.0, opacity: 1.0)
+        }
+        let scale = maxC > 0.01 ? min(2.4, 0.90 / maxC) : 1.0
+        let avg = (top.r + top.g + top.b) / 3.0
+        func boost(_ c: Double) -> Double {
+            let lifted = (avg + (c - avg) * 1.28) * scale
+            return min(1.0, max(0.18, lifted))
+        }
+        return Color(.sRGB, red: boost(top.r), green: boost(top.g), blue: boost(top.b), opacity: 1.0)
+    }
+
+    var wavesOnAccentColor: Color {
+        let maxC = max(top.r, max(top.g, top.b))
+        let scale = maxC > 0.01 ? min(2.4, 0.90 / maxC) : 1.0
+        let avg = (top.r + top.g + top.b) / 3.0
+        func boost(_ c: Double) -> Double {
+            min(1.0, max(0.18, (avg + (c - avg) * 1.28) * scale))
+        }
+        let lum = 0.2126 * boost(top.r) + 0.7152 * boost(top.g) + 0.0722 * boost(top.b)
+        return lum > 0.56 ? Color.black : Color.white
+    }
+
+    var wavesTonalBackdrop: Color {
+        Color(.sRGB, red: max(0.06, bottom.r * 0.65), green: max(0.06, bottom.g * 0.65), blue: max(0.08, bottom.b * 0.72), opacity: 1.0)
+    }
+
+    var wavesTonalSurface: Color {
+        Color(.sRGB, red: min(0.22, mid.r * 0.72 + 0.06), green: min(0.22, mid.g * 0.72 + 0.06), blue: min(0.26, mid.b * 0.74 + 0.08), opacity: 1.0)
+    }
+}
+
+extension WidgetSnapshot {
+    func normalizedProgress(at date: Date) -> Double {
+        guard durationMs > 0 else { return 0 }
+        let base = Double(min(max(0, positionMs), durationMs))
+        let elapsed = isPlaying ? max(0, date.timeIntervalSince(updatedAt) * 1000.0) : 0
+        return min(1.0, max(0.0, (base + elapsed) / Double(durationMs)))
+    }
+}

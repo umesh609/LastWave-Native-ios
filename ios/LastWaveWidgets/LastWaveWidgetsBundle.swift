@@ -5,6 +5,7 @@ import WidgetKit
 struct LastWaveWidgetsBundle: WidgetBundle {
     var body: some Widget {
         LastWaveHomeWidget()
+        LastWaveKaraokeWidget()
         LastWaveLockWidget()
         #if canImport(ActivityKit)
         LastWaveLiveActivityWidget()

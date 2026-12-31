@@ -165,11 +165,14 @@ struct RootTabView: View {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase != .active {
+            if newPhase == .active {
+                Task { await appModel.loadHome() }
+            } else {
                 appModel.persistSessionSnapshot()
             }
         }
         .task(id: currentTrack?.id) {
+            appModel.recordTrackPlayback(currentTrack)
             if let track = currentTrack {
                 await appModel.refreshArtworkColors(for: track, fallback: theme.meshColors(alpha: 0.92))
                 theme.updateArtworkAccent(from: appModel.artworkMeshColors, hasTrack: true)

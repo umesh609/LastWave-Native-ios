@@ -153,11 +153,22 @@ struct LyricsView: View {
     }
 
 
+    private func resolvedLines(for result: LyricsResult) -> [LyricLine] {
+        guard theme.uiStyle == .waves, result.syncType != .plain, result.lines.contains(where: { $0.syllables.isEmpty }) else {
+            return result.lines
+        }
+        let estimated = appModel.lyricsService.estimateWordSyllables(for: result.lines)
+        return zip(result.lines, estimated).map { original, est in
+            original.syllables.isEmpty ? est : original
+        }
+    }
+
     private func lyricsList(result: LyricsResult) -> some View {
-        ScrollViewReader { proxy in
+        let linesToShow = resolvedLines(for: result)
+        return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    ForEach(Array(result.lines.enumerated()), id: \.element.id) { index, line in
+                    ForEach(Array(linesToShow.enumerated()), id: \.element.id) { index, line in
                         let isActive = lyricsState.activeLineIndex == index
 
                         LineRow(
@@ -235,7 +246,7 @@ private struct LineRow: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                if syncType == .wordSynced && !line.syllables.isEmpty {
+                if (syncType == .wordSynced || (theme.uiStyle == .waves && syncType != .plain)) && !line.syllables.isEmpty {
                     wordSyncedLine
                 } else {
                     plainLine

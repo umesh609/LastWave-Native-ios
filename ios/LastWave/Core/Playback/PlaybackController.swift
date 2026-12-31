@@ -322,6 +322,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         } else {
             state.queue.shuffleOrder = Array(0..<count)
         }
+        publishWidgetSnapshot()
     }
 
     public func cycleRepeatMode() {
@@ -951,6 +952,16 @@ public final class PlaybackController: PlaybackControllerProtocol {
     }
 
     private func publishWidgetSnapshot() {
+        let lyricLines = lyricsState.current?.lines ?? []
+        let activeLyric: String?
+        let nextLyric: String?
+        if let index = lyricsState.activeLineIndex, lyricLines.indices.contains(index) {
+            activeLyric = lyricLines[index].text
+            nextLyric = lyricLines.indices.contains(index + 1) ? lyricLines[index + 1].text : nil
+        } else {
+            activeLyric = nil
+            nextLyric = nil
+        }
         let snapshot = WidgetSnapshot(
             trackId: state.currentTrack?.id,
             title: state.currentTrack?.title ?? "Not Playing",
@@ -963,7 +974,10 @@ public final class PlaybackController: PlaybackControllerProtocol {
             isHapticsEnabled: hapticsEngine.state.config.enabled,
             positionMs: state.positionMs,
             durationMs: state.durationMs,
-            qualityBadge: state.playingQualityTier?.displayName
+            qualityBadge: state.playingQualityTier?.displayName,
+            isShuffleEnabled: state.queue.shuffleEnabled,
+            activeLyricLine: activeLyric,
+            activeLyricNextLine: nextLyric
         )
         appGroup.saveSnapshot(snapshot)
         syncLiveActivity(force: true)

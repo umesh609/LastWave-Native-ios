@@ -1,6 +1,17 @@
 import Foundation
 
+public struct VideoSearchPage: Sendable, Equatable {
+    public let items: [PlayableTrack]
+    public let continuation: String?
+
+    public init(items: [PlayableTrack], continuation: String? = nil) {
+        self.items = items
+        self.continuation = continuation
+    }
+}
+
 public actor InnerTubeService: InnerTubeServiceProtocol {
+    public static let recommendedHomeRefreshInterval: TimeInterval = 3600
     public static let shared = InnerTubeService()
 
     private struct ClientProfile: Sendable {
@@ -54,6 +65,7 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
     private static let artistResultLimit = 20
     private static let songsSearchParams = "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
     private static let artistsSearchParams = "EgWKAQIgAWoKEAMQBBAJEAoQBQ=="
+    private static let videosSearchParams = "EgWKAQIQAWoKEAMQBBAJEAoQBQ=="
     private static let strictVariantTokens: [String] = [
         "karaoke", "instrumental", "cover", "tribute", "8d", "slowed", "reverb",
         "nightcore", "sped up", "speed up", "reaction", "tutorial", "piano",
@@ -211,6 +223,117 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
             throw firstError
         }
         return rankAndMergeSearchCandidates(candidates, query: trimmed)
+    }
+
+    public func searchVideos(query: String, continuation: String? = nil) async throws -> VideoSearchPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || (continuation?.isEmpty == false) else {
+            return VideoSearchPage(items: [], continuation: nil)
+        }
+        let region = Locale.current.region?.identifier ?? "US"
+        var body: [String: Any] = [
+            "context": makeContext(for: Self.webRemixProfile, regionCode: region)
+        ]
+        if let continuation, !continuation.isEmpty {
+            body["continuation"] = continuation
+        } else {
+            body["query"] = trimmed
+            body["params"] = Self.videosSearchParams
+        }
+        let data = try await post(
+            base: Self.musicBaseURL,
+            endpoint: "search",
+            body: body,
+            profile: Self.webRemixProfile,
+            apiKey: Self.fallbackWebKey,
+            allowAnonymousRetry: true
+        )
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return VideoSearchPage(items: [], continuation: nil)
+        }
+        captureVisitorData(from: root)
+        let extracted = extractTracksRecursively(from: root)
+        var seenVideoIds = Set<String>()
+        var seenSignatures = Set<String>()
+        var uniqueItems: [PlayableTrack] = []
+        for track in extracted {
+            guard let vid = track.videoId, !vid.isEmpty else { continue }
+            guard seenVideoIds.insert(vid).inserted else { continue }
+            let sig = "\(normalizeSearchText(track.title))|\(normalizeSearchText(track.artist))"
+            guard seenSignatures.insert(sig).inserted else { continue }
+            uniqueItems.append(track)
+        }
+        let nextToken = extractContinuationToken(in: root)
+        return VideoSearchPage(items: uniqueItems, continuation: nextToken)
+    }
+
+    public func refreshVisitorDataFromSwJs() async {
+        guard let url = URL(string: "https://music.youtube.com/sw.js_data") else { return }
+        guard let resp = try? await http.send(
+            url: url,
+            headers: ["User-Agent": Self.webRemixProfile.userAgent],
+            timeout: 6
+        ), resp.isSuccess, var text = String(data: resp.data, encoding: .utf8) else {
+            return
+        }
+        if text.hasPrefix(")]}'") {
+            if let newline = text.firstIndex(of: "\n") {
+                text = String(text[text.index(after: newline)...])
+            } else {
+                text = String(text.dropFirst(4))
+            }
+        }
+        guard let cleanData = text.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: cleanData) as? [Any],
+              let parsed = findVisitorDataString(in: arr),
+              !parsed.isEmpty else {
+            return
+        }
+        visitorData = parsed
+    }
+
+    private func findVisitorDataString(in node: Any) -> String? {
+        if let str = node as? String {
+            if str.hasPrefix("Cg"), str.count >= 16, str.count <= 256 {
+                return str
+            }
+            return nil
+        }
+        if let list = node as? [Any] {
+            for item in list {
+                if let found = findVisitorDataString(in: item) {
+                    return found
+                }
+            }
+        }
+        return nil
+    }
+
+    private func extractContinuationToken(in node: Any) -> String? {
+        if let dict = node as? [String: Any] {
+            if let next = dict["nextContinuationData"] as? [String: Any],
+               let token = next["continuation"] as? String,
+               !token.isEmpty {
+                return token
+            }
+            if let cmd = dict["continuationCommand"] as? [String: Any],
+               let token = cmd["token"] as? String,
+               !token.isEmpty {
+                return token
+            }
+            for (_, value) in dict {
+                if let found = extractContinuationToken(in: value) {
+                    return found
+                }
+            }
+        } else if let list = node as? [Any] {
+            for item in list {
+                if let found = extractContinuationToken(in: item) {
+                    return found
+                }
+            }
+        }
+        return nil
     }
 
     public func searchOfficialSongs(
@@ -698,7 +821,18 @@ public actor InnerTubeService: InnerTubeServiceProtocol {
         if sections.isEmpty, let firstError {
             throw firstError
         }
-        return sections
+        var seenTrackIds = Set<String>()
+        var dedupedSections: [BrowseSection] = []
+        for section in sections {
+            let filtered = section.items.filter { track in
+                guard let vid = track.videoId, !vid.isEmpty else { return true }
+                return seenTrackIds.insert(vid).inserted
+            }
+            if !filtered.isEmpty {
+                dedupedSections.append(BrowseSection(id: section.id, title: section.title, items: filtered))
+            }
+        }
+        return dedupedSections.isEmpty ? sections : dedupedSections
     }
 
     public func fetchMoodRadios() async throws -> [BrowseSection] {

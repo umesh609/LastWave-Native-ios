@@ -20,6 +20,10 @@ private struct LockWidgetView: View {
     let entry: LastWaveWidgetEntry
     @Environment(\.widgetFamily) private var family
 
+    private var activeTheme: WidgetInterfaceTheme {
+        entry.snapshot.interfaceTheme
+    }
+
     private var isIdle: Bool {
         entry.snapshot.trackId == nil
     }
@@ -36,6 +40,10 @@ private struct LockWidgetView: View {
             return "Open LastWave"
         }
         return entry.snapshot.artist
+    }
+
+    private var spotifyGreen: Color {
+        Color(.sRGB, red: 29.0 / 255.0, green: 185.0 / 255.0, blue: 84.0 / 255.0, opacity: 1.0)
     }
 
     var body: some View {
@@ -60,24 +68,50 @@ private struct LockWidgetView: View {
         return min(max(0, entry.snapshot.positionMs), entry.snapshot.durationMs)
     }
 
+    private var lockArtworkRadius: CGFloat {
+        switch activeTheme {
+        case .appleMusic: return 9
+        case .liquidGlass: return 11
+        case .waves: return 22
+        case .spotify: return 5
+        }
+    }
+
+    private var lockProgressTint: Color {
+        switch activeTheme {
+        case .appleMusic: return .white
+        case .liquidGlass: return entry.palette.wavesAccentColor
+        case .waves: return entry.palette.wavesAccentColor
+        case .spotify: return spotifyGreen
+        }
+    }
+
     private var rectangularView: some View {
-        HStack(spacing: 9) {
+        let radius = lockArtworkRadius
+        return HStack(spacing: 9) {
             if let data = entry.artworkData ?? entry.keyframeData, let uiImage = UIImage(data: data) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(
+                                Color.white.opacity(activeTheme == .liquidGlass || activeTheme == .waves ? 0.36 : 0.22),
+                                lineWidth: activeTheme == .liquidGlass || activeTheme == .waves ? 1.1 : 0.6
+                            )
                     )
                     .widgetAccentable()
             } else {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .fill(Color.white.opacity(0.18))
                         .frame(width: 44, height: 44)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .strokeBorder(Color.white.opacity(activeTheme == .liquidGlass ? 0.34 : 0.14), lineWidth: 0.7)
+                        )
                     Image(systemName: entry.snapshot.isPlaying ? "waveform" : "music.note")
                         .font(.system(size: 18, weight: .semibold))
                         .contentTransition(.symbolEffect(.replace))
@@ -91,10 +125,17 @@ private struct LockWidgetView: View {
                     .lineLimit(1)
                     .widgetAccentable()
 
-                Text(displaySubtitle)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                    .opacity(0.82)
+                if activeTheme == .waves, let lyric = entry.snapshot.activeLyricLine, !lyric.isEmpty {
+                    Text(lyric)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .opacity(0.86)
+                } else {
+                    Text(displaySubtitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .opacity(0.82)
+                }
 
                 if entry.snapshot.durationMs > 0 {
                     if entry.snapshot.isPlaying {
@@ -106,16 +147,16 @@ private struct LockWidgetView: View {
                             } currentValueLabel: {
                                 EmptyView()
                             }
-                            .tint(.white)
+                            .tint(lockProgressTint)
                             .scaleEffect(x: 1, y: 0.7, anchor: .center)
                         } else {
                             ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
-                                .tint(.white)
+                                .tint(lockProgressTint)
                                 .scaleEffect(x: 1, y: 0.7, anchor: .center)
                         }
                     } else {
                         ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
-                            .tint(.white)
+                            .tint(lockProgressTint)
                             .scaleEffect(x: 1, y: 0.7, anchor: .center)
                     }
                 } else if let label = LastWaveTimelineProvider.shortQualityLabel(entry.snapshot.qualityBadge) {
@@ -128,30 +169,121 @@ private struct LockWidgetView: View {
         }
     }
 
+    @ViewBuilder
     private var circularView: some View {
-        ZStack {
-            if entry.snapshot.durationMs > 0 {
-                Gauge(
-                    value: Double(clampedPosition),
-                    in: 0...Double(max(1, entry.snapshot.durationMs))
-                ) {
-                    Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .widgetAccentable()
-                }
-                .gaugeStyle(.accessoryCircularCapacity)
-            } else {
-                ZStack {
-                    AccessoryWidgetBackground()
-                    Image(systemName: entry.snapshot.isPlaying ? "waveform" : "play.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .widgetAccentable()
+        switch activeTheme {
+        case .appleMusic:
+            ZStack {
+                if entry.snapshot.durationMs > 0 {
+                    Gauge(
+                        value: Double(clampedPosition),
+                        in: 0...Double(max(1, entry.snapshot.durationMs))
+                    ) {
+                        Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .widgetAccentable()
+                    }
+                    .gaugeStyle(.accessoryCircularCapacity)
+                } else {
+                    ZStack {
+                        AccessoryWidgetBackground()
+                        Image(systemName: entry.snapshot.isPlaying ? "waveform" : "play.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .widgetAccentable()
+                    }
                 }
             }
+            .invalidatableContent()
+
+        case .liquidGlass:
+            let progress = entry.snapshot.normalizedProgress(at: entry.date)
+            Button(intent: PlayPauseIntent()) {
+                ZStack {
+                    if entry.snapshot.durationMs > 0 {
+                        Gauge(value: progress, in: 0...1) {
+                            Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .offset(x: entry.snapshot.isPlaying ? 0 : 1)
+                                .contentTransition(.symbolEffect(.replace))
+                                .widgetAccentable()
+                        }
+                        .gaugeStyle(.accessoryCircularCapacity)
+                        .tint(entry.palette.wavesAccentColor)
+                    } else {
+                        ZStack {
+                            AccessoryWidgetBackground()
+                            Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 1.4)
+                            Image(systemName: entry.snapshot.isPlaying ? "waveform" : "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .widgetAccentable()
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .invalidatableContent()
+
+        case .waves:
+            let progress = entry.snapshot.normalizedProgress(at: entry.date)
+            Button(intent: PlayPauseIntent()) {
+                ZStack {
+                    if entry.snapshot.durationMs > 0 {
+                        Gauge(value: progress, in: 0...1) {
+                            Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .heavy))
+                                .offset(x: entry.snapshot.isPlaying ? 0 : 1)
+                                .contentTransition(.symbolEffect(.replace))
+                                .widgetAccentable()
+                        }
+                        .gaugeStyle(.accessoryCircularCapacity)
+                        .tint(entry.palette.wavesAccentColor)
+                    } else {
+                        ZStack {
+                            AccessoryWidgetBackground()
+                            Circle()
+                                .strokeBorder(entry.palette.wavesAccentColor.opacity(0.65), lineWidth: 2.5)
+                            Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .heavy))
+                                .offset(x: entry.snapshot.isPlaying ? 0 : 1)
+                                .contentTransition(.symbolEffect(.replace))
+                                .widgetAccentable()
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .invalidatableContent()
+
+        case .spotify:
+            let progress = entry.snapshot.normalizedProgress(at: entry.date)
+            Button(intent: PlayPauseIntent()) {
+                ZStack {
+                    if entry.snapshot.durationMs > 0 {
+                        Gauge(value: progress, in: 0...1) {
+                            Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .offset(x: entry.snapshot.isPlaying ? 0 : 1)
+                                .contentTransition(.symbolEffect(.replace))
+                                .widgetAccentable()
+                        }
+                        .gaugeStyle(.accessoryCircularCapacity)
+                        .tint(spotifyGreen)
+                    } else {
+                        ZStack {
+                            AccessoryWidgetBackground()
+                            Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .offset(x: entry.snapshot.isPlaying ? 0 : 1)
+                                .widgetAccentable()
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .invalidatableContent()
         }
-        .invalidatableContent()
     }
 
     private var inlineView: some View {

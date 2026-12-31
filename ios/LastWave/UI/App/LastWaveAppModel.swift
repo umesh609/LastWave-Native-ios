@@ -57,6 +57,21 @@ public struct ArtistNavigationRequest: Identifiable, Hashable, Sendable {
 }
 
 
+public struct TakeoutHistoryRecord: Codable, Identifiable, Equatable, Sendable {
+    public let track: PlayableTrack
+    public let playedAt: Date
+
+    public var id: String {
+        "\(track.id)_\(Int64(playedAt.timeIntervalSince1970))"
+    }
+
+    public init(track: PlayableTrack, playedAt: Date) {
+        self.track = track
+        self.playedAt = playedAt
+    }
+}
+
+
 @MainActor
 @Observable
 public final class LastWaveAppModel {
@@ -74,6 +89,11 @@ public final class LastWaveAppModel {
     public let downloadManager: DownloadManager
 
     private static let recentSearchesKey = "search.recent.v1"
+    private static let userDisplayNameKey = "onboarding.user_display_name.v1"
+    private static let preferredGenresKey = "onboarding.preferred_genres.v1"
+    private static let lastHomeRefreshKey = "home.last_refresh.v1"
+    private static let playCountsKey = "lastwave.play_counts.v1"
+    private static let takeoutHistoryKey = "lastwave.takeout_history.v1"
 
     private var modelContainer: ModelContainer?
     private var toastTask: Task<Void, Never>?
@@ -97,14 +117,36 @@ public final class LastWaveAppModel {
     public var hasLoadedHome = false
 
 
+    public var userDisplayName: String = AppGroupSync.shared.defaults.string(forKey: "onboarding.user_display_name.v1") ?? ""
+    public var preferredGenres: [String] = AppGroupSync.shared.defaults.stringArray(forKey: "onboarding.preferred_genres.v1") ?? []
+    public var lastHomeRefreshAt: Date? = {
+        let ts = AppGroupSync.shared.defaults.double(forKey: "home.last_refresh.v1")
+        return ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+    }()
+    public var trackPlayCounts: [String: Int] = (AppGroupSync.shared.defaults.dictionary(forKey: "lastwave.play_counts.v1") as? [String: Int]) ?? [:]
+    public var takeoutHistory: [TakeoutHistoryRecord] = LastWaveAppModel.loadTakeoutRecords()
+
     public var searchQuery = ""
     public var searchResults: [PlayableTrack] = []
+    public var videoSearchResults: [PlayableTrack] = []
+    public var videoSearchContinuation: String?
     public var artistResults: [ArtistSummary] = []
     public var presentedArtistRequest: ArtistNavigationRequest?
     public var isSearching = false
+    public var isSearchingVideos = false
+    public var isLoadingMoreVideos = false
     public var searchError: String?
+    public var videoSearchError: String?
+    public var lastVideoSearchQuery = ""
     public var hasSearched = false
     public var recentSearches: [String] = []
+    @ObservationIgnored private var videoSearchGeneration = 0
+    @ObservationIgnored private var lastRecordedTrackKey: String?
+    @ObservationIgnored private var lastRecordedTrackAt: Date = .distantPast
+    public var isTrackVideoMode = false
+    public var isSwitchingMediaMode = false
+    @ObservationIgnored private var cachedSongVariantByVideoId: [String: PlayableTrack] = [:]
+    @ObservationIgnored private var cachedVideoVariantBySongId: [String: PlayableTrack] = [:]
 
 
     public var favorites: [PlayableTrack] = []
@@ -388,9 +430,17 @@ public final class LastWaveAppModel {
 
     public func loadHome(force: Bool = false) async {
         if isHomeLoading { return }
-        if hasLoadedHome && !force && (!quickPicks.isEmpty || !moodRadios.isEmpty) { return }
+        let refreshAge = lastHomeRefreshAt.map { Date().timeIntervalSince($0) } ?? .greatestFiniteMagnitude
+        let isStale = refreshAge >= InnerTubeService.recommendedHomeRefreshInterval
+        if hasLoadedHome && !force && !isStale && (!quickPicks.isEmpty || !moodRadios.isEmpty) { return }
         isHomeLoading = true
         homeError = nil
+        if force || (hasLoadedHome && isStale) {
+            await innerTube.refreshVisitorDataFromSwJs()
+        }
+        let refreshedAt = Date()
+        lastHomeRefreshAt = refreshedAt
+        AppGroupSync.shared.defaults.set(refreshedAt.timeIntervalSince1970, forKey: Self.lastHomeRefreshKey)
 
         async let picksTask = innerTube.fetchQuickPicks()
         async let moodsTask = innerTube.fetchMoodRadios()
@@ -674,6 +724,8 @@ public final class LastWaveAppModel {
             try? await cache.clearHistory()
         }
         history = []
+        takeoutHistory = []
+        AppGroupSync.shared.defaults.removeObject(forKey: Self.takeoutHistoryKey)
         showToast("Listening history cleared")
     }
 
@@ -682,6 +734,8 @@ public final class LastWaveAppModel {
             try? await cache.removeHistoryEntry(trackId: track.id)
         }
         history.removeAll { $0.id == track.id }
+        takeoutHistory.removeAll { $0.track.id == track.id }
+        saveTakeoutRecords(takeoutHistory)
     }
 
     public func downloadTrack(_ track: PlayableTrack) {
@@ -1281,5 +1335,347 @@ public final class LastWaveAppModel {
             return
         }
         artworkMeshColors = ArtworkColorExtractor.meshColors(from: image, fallback: fallback)
+    }
+
+    private static func loadTakeoutRecords() -> [TakeoutHistoryRecord] {
+        guard let data = AppGroupSync.shared.defaults.data(forKey: takeoutHistoryKey),
+              let decoded = try? JSONDecoder().decode([TakeoutHistoryRecord].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private func saveTakeoutRecords(_ records: [TakeoutHistoryRecord]) {
+        let bounded = Array(records.prefix(400))
+        if let data = try? JSONEncoder().encode(bounded) {
+            AppGroupSync.shared.defaults.set(data, forKey: Self.takeoutHistoryKey)
+        }
+    }
+
+    public func setUserDisplayName(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        userDisplayName = trimmed
+        AppGroupSync.shared.defaults.set(trimmed, forKey: Self.userDisplayNameKey)
+    }
+
+    public func togglePreferredGenre(_ genre: String) {
+        var next = preferredGenres
+        if let idx = next.firstIndex(of: genre) {
+            next.remove(at: idx)
+        } else {
+            next.append(genre)
+        }
+        preferredGenres = next
+        AppGroupSync.shared.defaults.set(next, forKey: Self.preferredGenresKey)
+    }
+
+    public func setPreferredGenres(_ genres: [String]) {
+        preferredGenres = genres
+        AppGroupSync.shared.defaults.set(genres, forKey: Self.preferredGenresKey)
+    }
+
+    public func recordTrackPlayback(_ track: PlayableTrack?) {
+        guard let track else {
+            isTrackVideoMode = false
+            return
+        }
+        let key = track.videoId ?? track.id
+        let now = Date()
+        if lastRecordedTrackKey != key || now.timeIntervalSince(lastRecordedTrackAt) > 4 {
+            lastRecordedTrackKey = key
+            lastRecordedTrackAt = now
+            var counts = trackPlayCounts
+            counts[track.id, default: 0] += 1
+            if let videoId = track.videoId, videoId != track.id {
+                counts[videoId, default: 0] += 1
+            }
+            if counts.count > 600 {
+                let top = counts.sorted { $0.value > $1.value }.prefix(450)
+                counts = Dictionary(uniqueKeysWithValues: top.map { ($0.key, $0.value) })
+            }
+            trackPlayCounts = counts
+            AppGroupSync.shared.defaults.set(counts, forKey: Self.playCountsKey)
+        }
+        if let videoId = track.videoId, cachedSongVariantByVideoId[videoId] != nil {
+            isTrackVideoMode = true
+        } else {
+            isTrackVideoMode = false
+        }
+    }
+
+    public func quickDialTracks(limit: Int = 12) -> [PlayableTrack] {
+        var pool: [PlayableTrack] = []
+        var seenIds = Set<String>()
+        func appendUnique(_ tracks: [PlayableTrack]) {
+            for track in tracks {
+                let key = track.videoId ?? track.id
+                if seenIds.insert(key).inserted && seenIds.insert(track.id).inserted {
+                    pool.append(track)
+                }
+            }
+        }
+        appendUnique(favorites)
+        appendUnique(history)
+        appendUnique(takeoutHistory.map(\.track))
+        appendUnique(downloads)
+        appendUnique(quickPicks.flatMap(\.items))
+        appendUnique(syncedPlaylists.flatMap(\.tracks))
+
+        let favoriteIds = Set(favorites.map(\.id))
+        let historyOrder = Dictionary(uniqueKeysWithValues: history.enumerated().map { ($0.element.id, max(1, 20 - $0.offset)) })
+        let downloadIds = Set(downloads.map(\.id))
+
+        let scored = pool.enumerated().sorted { lhs, rhs in
+            let lScore = quickDialScore(lhs.element, favoriteIds: favoriteIds, historyOrder: historyOrder, downloadIds: downloadIds)
+            let rScore = quickDialScore(rhs.element, favoriteIds: favoriteIds, historyOrder: historyOrder, downloadIds: downloadIds)
+            if lScore != rScore { return lScore > rScore }
+            return lhs.offset < rhs.offset
+        }
+        return Array(scored.prefix(limit).map(\.element))
+    }
+
+    private func quickDialScore(
+        _ track: PlayableTrack,
+        favoriteIds: Set<String>,
+        historyOrder: [String: Int],
+        downloadIds: Set<String>
+    ) -> Int {
+        let count = max(trackPlayCounts[track.id] ?? 0, track.videoId.flatMap { trackPlayCounts[$0] } ?? 0)
+        var score = count * 12
+        if favoriteIds.contains(track.id) { score += 18 }
+        if let recency = historyOrder[track.id] { score += recency }
+        if downloadIds.contains(track.id) { score += 4 }
+        return score
+    }
+
+    public func searchVideos(query: String, force: Bool = false) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clearVideoSearchState()
+            return
+        }
+        if !force && trimmed == lastVideoSearchQuery && !videoSearchResults.isEmpty {
+            return
+        }
+        videoSearchGeneration += 1
+        let gen = videoSearchGeneration
+        lastVideoSearchQuery = trimmed
+        isSearchingVideos = true
+        videoSearchError = nil
+        do {
+            let page = try await innerTube.searchVideos(query: trimmed, continuation: nil)
+            guard !Task.isCancelled, gen == videoSearchGeneration else { return }
+            videoSearchResults = page.items
+            videoSearchContinuation = page.continuation
+        } catch is CancellationError {
+            return
+        } catch LastWaveError.cancelled {
+            return
+        } catch {
+            guard !Task.isCancelled, gen == videoSearchGeneration else { return }
+            videoSearchError = error.localizedDescription
+        }
+        if gen == videoSearchGeneration {
+            isSearchingVideos = false
+        }
+    }
+
+    public func loadMoreVideos() async {
+        guard !isLoadingMoreVideos,
+              let continuation = videoSearchContinuation,
+              !continuation.isEmpty,
+              !lastVideoSearchQuery.isEmpty else {
+            return
+        }
+        let gen = videoSearchGeneration
+        isLoadingMoreVideos = true
+        do {
+            let page = try await innerTube.searchVideos(query: lastVideoSearchQuery, continuation: continuation)
+            guard !Task.isCancelled, gen == videoSearchGeneration else {
+                isLoadingMoreVideos = false
+                return
+            }
+            var existing = Set(videoSearchResults.map(\.id))
+            let additions = page.items.filter { existing.insert($0.id).inserted }
+            videoSearchResults.append(contentsOf: additions)
+            videoSearchContinuation = page.continuation
+        } catch is CancellationError {
+            isLoadingMoreVideos = false
+            return
+        } catch LastWaveError.cancelled {
+            isLoadingMoreVideos = false
+            return
+        } catch {
+            guard gen == videoSearchGeneration else { return }
+            videoSearchError = error.localizedDescription
+        }
+        if gen == videoSearchGeneration {
+            isLoadingMoreVideos = false
+        }
+    }
+
+    public func clearVideoSearchState() {
+        videoSearchGeneration += 1
+        videoSearchResults = []
+        videoSearchContinuation = nil
+        isSearchingVideos = false
+        isLoadingMoreVideos = false
+        videoSearchError = nil
+        lastVideoSearchQuery = ""
+    }
+
+    public func shuffleAllLibrary() async {
+        var pool: [PlayableTrack] = []
+        var seen = Set<String>()
+        for track in (favorites + downloads + syncedPlaylists.flatMap(\.tracks) + history + takeoutHistory.map(\.track)) {
+            if seen.insert(track.id).inserted {
+                pool.append(track)
+            }
+        }
+        guard !pool.isEmpty else {
+            showToast("Add favorites, downloads, or playlists first")
+            return
+        }
+        let shuffled = pool.shuffled()
+        if !playback.state.queue.shuffleEnabled {
+            playback.toggleShuffle()
+        }
+        await playback.play(tracks: shuffled, startIndex: 0, sourceLabel: "Library Shuffle")
+    }
+
+    public func parseGoogleTakeout(from fileURL: URL) async throws -> [TakeoutHistoryRecord] {
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("takeout-\(UUID().uuidString).json")
+        do {
+            if accessed {
+                defer { fileURL.stopAccessingSecurityScopedResource() }
+                try Data(contentsOf: fileURL).write(to: tempURL, options: .atomic)
+            } else {
+                try Data(contentsOf: fileURL).write(to: tempURL, options: .atomic)
+            }
+        } catch {
+            throw error
+        }
+        let excluded = Set(takeoutHistory.compactMap(\.track.videoId))
+        return try await Task.detached(priority: .userInitiated) {
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            let items = try GoogleTakeoutImporter.parseWatchHistory(fileURL: tempURL, excludedVideoIds: excluded)
+            return items.map { TakeoutHistoryRecord(track: $0.toPlayableTrack(), playedAt: $0.playedAt) }
+        }.value
+    }
+
+    public func importGoogleTakeoutHistory(_ records: [TakeoutHistoryRecord]) async -> Int {
+        guard !records.isEmpty else { return 0 }
+        var byVideo: [String: TakeoutHistoryRecord] = [:]
+        for existing in takeoutHistory {
+            let key = existing.track.videoId ?? existing.track.id
+            byVideo[key] = existing
+        }
+        var importedCount = 0
+        for record in records {
+            let key = record.track.videoId ?? record.track.id
+            if let existing = byVideo[key] {
+                if record.playedAt > existing.playedAt {
+                    byVideo[key] = record
+                }
+            } else {
+                byVideo[key] = record
+                importedCount += 1
+            }
+        }
+        let merged = byVideo.values.sorted { $0.playedAt > $1.playedAt }
+        takeoutHistory = Array(merged.prefix(400))
+        saveTakeoutRecords(takeoutHistory)
+
+        let tracksToUpsert = Array(takeoutHistory.prefix(120)).map(\.track)
+        if let cache {
+            try? await cache.upsertTracks(tracksToUpsert, isFavorite: false)
+        }
+        var seenHistory = Set(history.map(\.id))
+        let newHistory = tracksToUpsert.filter { seenHistory.insert($0.id).inserted }
+        if !newHistory.isEmpty {
+            history.append(contentsOf: newHistory)
+        }
+        let totalCount = max(importedCount, records.count)
+        showToast("Imported \(totalCount) tracks from Google Takeout")
+        return totalCount
+    }
+
+    public var canSwitchTrackMediaMode: Bool {
+        playback.state.currentTrack != nil
+    }
+
+    public func switchTrackMediaMode(toVideo: Bool) async {
+        guard let track = playback.state.currentTrack, !isSwitchingMediaMode else { return }
+        if toVideo == isTrackVideoMode { return }
+        isSwitchingMediaMode = true
+        defer { isSwitchingMediaMode = false }
+
+        let currentPosMs = max(0, playback.state.positionMs)
+        let currentKey = track.videoId ?? track.id
+
+        if toVideo {
+            if let cached = cachedVideoVariantBySongId[currentKey] {
+                if let vid = cached.videoId { cachedSongVariantByVideoId[vid] = track }
+                isTrackVideoMode = true
+                await playback.play(tracks: [cached], startIndex: 0, sourceLabel: "Video", startAtMs: currentPosMs)
+                return
+            }
+            do {
+                let page = try await innerTube.searchVideos(query: "\(track.title) \(track.artist)", continuation: nil)
+                guard let videoTrack = page.items.first else {
+                    showToast("No matching video found")
+                    return
+                }
+                cachedVideoVariantBySongId[currentKey] = videoTrack
+                if let vid = videoTrack.videoId {
+                    cachedSongVariantByVideoId[vid] = track
+                }
+                isTrackVideoMode = true
+                await playback.play(tracks: [videoTrack], startIndex: 0, sourceLabel: "Video", startAtMs: currentPosMs)
+            } catch {
+                showToast("Unable to switch to video")
+            }
+        } else {
+            if let paired = cachedSongVariantByVideoId[currentKey] {
+                isTrackVideoMode = false
+                await playback.play(tracks: [paired], startIndex: 0, sourceLabel: "Song", startAtMs: currentPosMs)
+                return
+            }
+            let official = try? await innerTube.searchOfficialSongs(
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                durationMs: track.durationMs,
+                isExplicit: track.isExplicit
+            )
+            if let songTrack = official?.first {
+                isTrackVideoMode = false
+                await playback.play(tracks: [songTrack], startIndex: 0, sourceLabel: "Song", startAtMs: currentPosMs)
+            } else {
+                isTrackVideoMode = false
+            }
+        }
+    }
+
+    public func bestPartTimestampMs() -> Int64? {
+        let segments = playback.state.activeSponsorSegments
+        if let preview = segments.first(where: { $0.category == .preview && $0.endMs > $0.startMs }) {
+            return preview.startMs
+        }
+        let duration = playback.state.durationMs
+        if let intro = segments.first(where: { $0.category == .intro && $0.endMs > 5_000 }) {
+            if duration <= 0 || intro.endMs < duration - 8_000 {
+                return intro.endMs
+            }
+        }
+        return nil
+    }
+
+    public func jumpToBestPart() async {
+        guard let targetMs = bestPartTimestampMs() else { return }
+        await playback.seek(toMs: targetMs)
+        showToast("Jumped to best part")
     }
 }

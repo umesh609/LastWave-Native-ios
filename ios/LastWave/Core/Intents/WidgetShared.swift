@@ -15,6 +15,7 @@ public enum AppGroupKeys {
     public static let pendingIntentCommandsFile = "lastwave_pending_command.json"
     public static let dynamicIslandConfig = "lastwave.dynamic_island.v1"
     public static let darwinIntentNotification = "com.lastwave.ios.intentCommand.darwin"
+    public static let uiStyle = "lastwave.theme.ui_style.v1"
 }
 
 public enum PendingIntentCommand: String, Codable, Sendable {
@@ -25,6 +26,23 @@ public enum PendingIntentCommand: String, Codable, Sendable {
     case toggleMusicHaptics
 }
 
+public enum WidgetInterfaceTheme: String, Codable, Sendable, Equatable {
+    case appleMusic
+    case liquidGlass
+    case waves
+    case spotify
+
+    public static func fromStored(_ raw: String?) -> WidgetInterfaceTheme {
+        let normalized = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "apple_music", "liquid_glass": return .appleMusic
+        case "kavsoft": return .liquidGlass
+        case "waves", "clash_wave": return .waves
+        case "eevee_spotify", "spotify": return .spotify
+        default: return .appleMusic
+        }
+    }
+}
 public struct WidgetSnapshot: Codable, Sendable, Equatable {
     public let trackId: String?
     public let title: String
@@ -39,6 +57,10 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
     public let qualityBadge: String?
     public let updatedAt: Date
     public let guestBundleName: String?
+    public let uiStyleRaw: String?
+    public let isShuffleEnabled: Bool?
+    public let activeLyricLine: String?
+    public let activeLyricNextLine: String?
 
     public static let empty = WidgetSnapshot(
         trackId: nil,
@@ -53,7 +75,11 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         durationMs: 0,
         qualityBadge: nil,
         updatedAt: Date(),
-        guestBundleName: nil
+        guestBundleName: nil,
+        uiStyleRaw: nil,
+        isShuffleEnabled: nil,
+        activeLyricLine: nil,
+        activeLyricNextLine: nil
     )
 
     public init(
@@ -69,7 +95,11 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         durationMs: Int64,
         qualityBadge: String?,
         updatedAt: Date = Date(),
-        guestBundleName: String? = nil
+        guestBundleName: String? = nil,
+        uiStyleRaw: String? = nil,
+        isShuffleEnabled: Bool? = nil,
+        activeLyricLine: String? = nil,
+        activeLyricNextLine: String? = nil
     ) {
         self.trackId = trackId
         self.title = title
@@ -84,6 +114,18 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         self.qualityBadge = qualityBadge
         self.updatedAt = updatedAt
         self.guestBundleName = guestBundleName
+        self.uiStyleRaw = uiStyleRaw
+        self.isShuffleEnabled = isShuffleEnabled
+        self.activeLyricLine = activeLyricLine
+        self.activeLyricNextLine = activeLyricNextLine
+    }
+
+    public var interfaceTheme: WidgetInterfaceTheme {
+        WidgetInterfaceTheme.fromStored(uiStyleRaw)
+    }
+
+    public var isWavesStyleActive: Bool {
+        interfaceTheme == .waves
     }
 
     public func withUpdatedState(
@@ -92,7 +134,11 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         isHapticsEnabled: Bool? = nil,
         positionMs: Int64? = nil,
         updatedAt: Date = Date(),
-        guestBundleName: String? = nil
+        guestBundleName: String? = nil,
+        uiStyleRaw: String? = nil,
+        isShuffleEnabled: Bool? = nil,
+        activeLyricLine: String? = nil,
+        activeLyricNextLine: String? = nil
     ) -> WidgetSnapshot {
         WidgetSnapshot(
             trackId: trackId,
@@ -107,7 +153,11 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
             durationMs: durationMs,
             qualityBadge: qualityBadge,
             updatedAt: updatedAt,
-            guestBundleName: guestBundleName
+            guestBundleName: guestBundleName,
+            uiStyleRaw: uiStyleRaw,
+            isShuffleEnabled: isShuffleEnabled,
+            activeLyricLine: activeLyricLine,
+            activeLyricNextLine: activeLyricNextLine
         )
     }
 }
@@ -141,27 +191,35 @@ public final class AppGroupSync: Sendable {
     }
 
     public func saveSnapshot(_ snapshot: WidgetSnapshot) {
-        let effectiveSnapshot: WidgetSnapshot
-        if snapshot.guestBundleName == nil,
-           ProcessInfo.processInfo.environment["LC_HOME_PATH"] != nil {
-            effectiveSnapshot = WidgetSnapshot(
-                trackId: snapshot.trackId,
-                title: snapshot.title,
-                artist: snapshot.artist,
-                artworkUrl: snapshot.artworkUrl,
-                keyframeRelativePath: snapshot.keyframeRelativePath,
-                isPlaying: snapshot.isPlaying,
-                isFavorite: snapshot.isFavorite,
-                isHapticsEnabled: snapshot.isHapticsEnabled,
-                positionMs: snapshot.positionMs,
-                durationMs: snapshot.durationMs,
-                qualityBadge: snapshot.qualityBadge,
-                updatedAt: snapshot.updatedAt,
-                guestBundleName: Bundle.main.bundleURL.lastPathComponent
-            )
-        } else {
-            effectiveSnapshot = snapshot
-        }
+        let resolvedBundleName: String? = {
+            if let existing = snapshot.guestBundleName, !existing.isEmpty {
+                return existing
+            }
+            if ProcessInfo.processInfo.environment["LC_HOME_PATH"] != nil {
+                return Bundle.main.bundleURL.lastPathComponent
+            }
+            return nil
+        }()
+        let resolvedUIStyle = snapshot.uiStyleRaw ?? defaults.string(forKey: AppGroupKeys.uiStyle)
+        let effectiveSnapshot = WidgetSnapshot(
+            trackId: snapshot.trackId,
+            title: snapshot.title,
+            artist: snapshot.artist,
+            artworkUrl: snapshot.artworkUrl,
+            keyframeRelativePath: snapshot.keyframeRelativePath,
+            isPlaying: snapshot.isPlaying,
+            isFavorite: snapshot.isFavorite,
+            isHapticsEnabled: snapshot.isHapticsEnabled,
+            positionMs: snapshot.positionMs,
+            durationMs: snapshot.durationMs,
+            qualityBadge: snapshot.qualityBadge,
+            updatedAt: snapshot.updatedAt,
+            guestBundleName: resolvedBundleName,
+            uiStyleRaw: resolvedUIStyle,
+            isShuffleEnabled: snapshot.isShuffleEnabled,
+            activeLyricLine: snapshot.activeLyricLine,
+            activeLyricNextLine: snapshot.activeLyricNextLine
+        )
         guard let data = try? JSONEncoder().encode(effectiveSnapshot) else { return }
         if let baseURL = containerURL {
             let fileURL = baseURL.appendingPathComponent(AppGroupKeys.widgetSnapshotFile)
@@ -347,6 +405,38 @@ public final class AppGroupSync: Sendable {
         case .nextTrack, .previousTrack:
             break
         }
+    }
+
+    public func isWavesUIEnabled() -> Bool {
+        let raw = (loadSnapshot().uiStyleRaw ?? defaults.string(forKey: AppGroupKeys.uiStyle) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return raw == "waves" || raw == "clash_wave"
+    }
+
+    public func refreshUIStyleInSnapshot(_ uiStyleRaw: String) {
+        defaults.set(uiStyleRaw, forKey: AppGroupKeys.uiStyle)
+        let current = loadSnapshot()
+        let updated = WidgetSnapshot(
+            trackId: current.trackId,
+            title: current.title,
+            artist: current.artist,
+            artworkUrl: current.artworkUrl,
+            keyframeRelativePath: current.keyframeRelativePath,
+            isPlaying: current.isPlaying,
+            isFavorite: current.isFavorite,
+            isHapticsEnabled: current.isHapticsEnabled,
+            positionMs: current.positionMs,
+            durationMs: current.durationMs,
+            qualityBadge: current.qualityBadge,
+            updatedAt: current.updatedAt,
+            guestBundleName: current.guestBundleName,
+            uiStyleRaw: uiStyleRaw,
+            isShuffleEnabled: current.isShuffleEnabled,
+            activeLyricLine: current.activeLyricLine,
+            activeLyricNextLine: current.activeLyricNextLine
+        )
+        saveSnapshot(updated)
     }
 
     public func reloadWidgets() {

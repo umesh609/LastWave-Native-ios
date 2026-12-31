@@ -186,6 +186,59 @@ struct OnboardingView: View {
 
             uiStylePickerSection
 
+            if theme.uiStyle == .waves {
+                SurfaceCard(cornerRadius: 24, padding: 16, animated: true) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.crop.circle")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(theme.accentOnSurface)
+                            Text("Your Name (Optional)")
+                                .font(.system(.subheadline, weight: .bold))
+                                .foregroundStyle(theme.primaryText)
+                            Spacer()
+                            if !appModel.userDisplayName.isEmpty {
+                                Button {
+                                    appModel.setUserDisplayName("")
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(theme.secondaryText)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear name")
+                            }
+                        }
+
+                        TextField(
+                            "First name for Waves Home greeting",
+                            text: Binding(
+                                get: { appModel.userDisplayName },
+                                set: { appModel.setUserDisplayName($0) }
+                            )
+                        )
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .font(.system(.body))
+                        .foregroundStyle(theme.primaryText)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(theme.surfaceElevated)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(theme.hairlineBorder, lineWidth: 0.7)
+                                )
+                        )
+                    }
+                }
+
+                genrePosterPickerSection
+
+                welcomePreviewBanner
+            }
+
             Button {
                 advance()
             } label: {
@@ -194,6 +247,151 @@ struct OnboardingView: View {
                     .padding(.vertical, 15)
             }
             .buttonStyle(ProminentButtonStyle())
+        }
+    }
+
+    private struct OnboardingGenrePoster: Identifiable {
+        let name: String
+        let symbol: String
+        let startHex: UInt32
+        let endHex: UInt32
+        var id: String { name }
+    }
+
+    private var onboardingGenres: [OnboardingGenrePoster] {
+        [
+            OnboardingGenrePoster(name: "Lo-Fi", symbol: "moon.stars.fill", startHex: 0x3A2D7C, endHex: 0x6B4ED6),
+            OnboardingGenrePoster(name: "Pop", symbol: "sparkles", startHex: 0xD93B6A, endHex: 0xF27C4E),
+            OnboardingGenrePoster(name: "Hip-Hop", symbol: "headphones", startHex: 0xB8621B, endHex: 0xE29E26),
+            OnboardingGenrePoster(name: "Indie", symbol: "guitars.fill", startHex: 0x1E6F78, endHex: 0x3BA69C),
+            OnboardingGenrePoster(name: "Electronic", symbol: "waveform", startHex: 0x1D5CE6, endHex: 0x45B4F5),
+            OnboardingGenrePoster(name: "Jazz", symbol: "music.note", startHex: 0x5C3317, endHex: 0xB46C34),
+            OnboardingGenrePoster(name: "R&B", symbol: "heart.fill", startHex: 0x7A1C4B, endHex: 0xC6437D),
+            OnboardingGenrePoster(name: "Classical", symbol: "pianokeys", startHex: 0x2F3B52, endHex: 0x5D6E8D)
+        ]
+    }
+
+    private var genrePosterPickerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Sound Posters (Optional)")
+                    .font(.system(.caption, weight: .bold))
+                    .foregroundStyle(theme.secondaryText)
+                    .textCase(.uppercase)
+                Spacer()
+                if !appModel.preferredGenres.isEmpty {
+                    Text("\(appModel.preferredGenres.count) picked")
+                        .font(.system(.caption2, weight: .bold))
+                        .foregroundStyle(theme.accentOnSurface)
+                }
+            }
+
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(onboardingGenres) { item in
+                        let selected = appModel.preferredGenres.contains(item.name)
+                        Button {
+                            withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                                appModel.togglePreferredGenre(item.name)
+                            }
+                        } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(hex: item.startHex), Color(hex: item.endHex)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                VStack(alignment: .leading, spacing: 0) {
+                                    HStack {
+                                        Image(systemName: item.symbol)
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                        Spacer()
+                                        if selected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 16, weight: .bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    Spacer()
+                                    Text(item.name)
+                                        .font(.system(.caption, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                }
+                                .padding(10)
+                            }
+                            .frame(width: 96, height: 86)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(selected ? .white : .white.opacity(0.16), lineWidth: selected ? 2.2 : 0.7)
+                            )
+                        }
+                        .pressScaleFeedback(scale: 0.95)
+                        .accessibilityLabel(item.name)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private var welcomePreviewBanner: some View {
+        SurfaceCard(cornerRadius: 24, padding: 14) {
+            HStack(spacing: 14) {
+                DeviceBezelFrame(
+                    device: layoutPrefs.devicePreset,
+                    ratio: layoutPrefs.portraitAspectRatio,
+                    isTablet: layoutPrefs.effectiveBucket == .tablet
+                ) {
+                    MiniatureAppPreview(
+                        metrics: layoutPrefs.metrics,
+                        accent: theme.accent,
+                        accentSecondary: theme.accentSecondary,
+                        isLight: theme.colorScheme == .light,
+                        uiStyle: theme.uiStyle,
+                        isPureBlack: theme.mode == .amoled
+                    )
+                }
+                .frame(width: 92, height: 92 * min(2.15, max(1.3, layoutPrefs.effectiveRatio)))
+                .animation(reduceMotion ? nil : ExpressiveMotion.spring, value: theme.uiStyle)
+                .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: theme.mode)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(theme.uiStyle.title)
+                        .font(.system(.headline, weight: .bold))
+                        .foregroundStyle(theme.primaryText)
+                    Text("Live preview updates across Apple Music, Liquid Glass, Waves & EeveeSpotify.")
+                        .font(.system(.caption))
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 6) {
+                        ForEach(ThemeMode.allCases) { mode in
+                            Button {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                    theme.mode = mode
+                                }
+                            } label: {
+                                Text(mode.label)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(theme.mode == mode ? theme.accent.contrastingForeground : theme.primaryText)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule().fill(theme.mode == mode ? theme.accent : theme.surfaceElevated)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -375,7 +573,14 @@ struct OnboardingView: View {
         let m = layoutPrefs.metrics
         return VStack(spacing: 10) {
             DeviceBezelFrame(device: layoutPrefs.devicePreset, ratio: layoutPrefs.portraitAspectRatio, isTablet: layoutPrefs.effectiveBucket == .tablet) {
-                MiniatureAppPreview(metrics: m, accent: theme.accent, accentSecondary: theme.accentSecondary, isLight: theme.colorScheme == .light, uiStyle: theme.uiStyle)
+                MiniatureAppPreview(
+                    metrics: m,
+                    accent: theme.accent,
+                    accentSecondary: theme.accentSecondary,
+                    isLight: theme.colorScheme == .light,
+                    uiStyle: theme.uiStyle,
+                    isPureBlack: theme.mode == .amoled
+                )
             }
             .frame(width: previewWidth, height: previewWidth * layoutPrefs.effectiveRatio)
             .animation(reduceMotion ? nil : ExpressiveMotion.gentle, value: layoutPrefs.effectiveRatio)
@@ -820,9 +1025,11 @@ struct OnboardingView: View {
 
 
     private var readyStep: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        let cleanName = appModel.userDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isWaves = theme.uiStyle == .waves
+        return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("You're all set")
+                Text((isWaves && !cleanName.isEmpty) ? "You're all set, \(cleanName)" : "You're all set")
                     .font(.system(.title, weight: .bold))
                     .foregroundStyle(theme.primaryText)
                 Text("LastWave is tuned to your device. Pick a look and jump in.")
@@ -832,6 +1039,12 @@ struct OnboardingView: View {
 
             SurfaceCard(cornerRadius: 26, padding: 16, animated: true) {
                 VStack(alignment: .leading, spacing: 12) {
+                    if isWaves && !cleanName.isEmpty {
+                        summaryRow(icon: "person.fill", title: "Greeting Name", value: cleanName)
+                    }
+                    if isWaves && !appModel.preferredGenres.isEmpty {
+                        summaryRow(icon: "music.note.list", title: "Sound Posters", value: appModel.preferredGenres.joined(separator: " · "))
+                    }
                     summaryRow(icon: theme.uiStyle.symbol, title: "Interface", value: theme.uiStyle.title)
                     summaryRow(icon: "iphone.gen3", title: "Device", value: layoutPrefs.devicePreset.title)
                     summaryRow(icon: "rectangle.dashed", title: "Aspect ratio", value: ratioLabel)
@@ -1086,6 +1299,7 @@ struct MiniatureAppPreview: View {
     let accentSecondary: Color
     let isLight: Bool
     var uiStyle: UIExperienceStyle = .appleMusic
+    var isPureBlack: Bool = false
 
     private var spotifyGreen: Color { Color(hex: 0x1DB954) }
 
@@ -1100,7 +1314,13 @@ struct MiniatureAppPreview: View {
             let isDarkEevee = uiStyle == .eeveeSpotify && !isLight
 
             ZStack {
-                previewBackground
+                Group {
+                    if isPureBlack && !isLight {
+                        Color.black
+                    } else {
+                        previewBackground
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: max(5, 7 * scale)) {
                     HStack {

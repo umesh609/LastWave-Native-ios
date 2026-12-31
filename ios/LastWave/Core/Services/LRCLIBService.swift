@@ -84,16 +84,22 @@ public actor LRCLIBService: LyricsServiceProtocol {
         var hasWordSync = false
 
         guard let lineStampRegex = try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#),
-              let wordStampRegex = try? NSRegularExpression(pattern: #"<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)"#) else {
+              let wordStampRegex = try? NSRegularExpression(pattern: #"<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)"#),
+              let offsetRegex = try? NSRegularExpression(pattern: #"\[offset:\s*([+-]?\d+)\s*\]"#, options: [.caseInsensitive]) else {
             return LyricsResult(trackKey: trackKey, providerName: providerName, syncType: .plain, lines: [], rawLrc: lrc)
         }
 
+        var lrcOffsetMs: Int64 = 0
         for line in rawLines {
             let nsLine = line as NSString
+            if let offsetMatch = offsetRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
+                lrcOffsetMs = Int64(nsLine.substring(with: offsetMatch.range(at: 1))) ?? 0
+                continue
+            }
             let matches = lineStampRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
-            guard !matches.isEmpty else { continue }
+            guard let lastMatch = matches.last else { continue }
 
-            let lastEnd = matches.last!.range.location + matches.last!.range.length
+            let lastEnd = lastMatch.range.location + lastMatch.range.length
             let body = nsLine.substring(from: lastEnd).trimmingCharacters(in: .whitespaces)
             let wordMatches = wordStampRegex.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
 
@@ -105,11 +111,11 @@ public actor LRCLIBService: LyricsServiceProtocol {
                 var joined = ""
                 for idx in wordMatches.indices {
                     let wm = wordMatches[idx]
-                    let start = parseTimestampMs(nsBody, match: wm)
+                    let start = max(0, parseTimestampMs(nsBody, match: wm) - lrcOffsetMs)
                     let token = nsBody.substring(with: wm.range(at: 4))
                     let nextStart: Int64
                     if idx + 1 < wordMatches.count {
-                        nextStart = parseTimestampMs(nsBody, match: wordMatches[idx + 1])
+                        nextStart = max(0, parseTimestampMs(nsBody, match: wordMatches[idx + 1]) - lrcOffsetMs)
                     } else {
                         nextStart = start + 500
                     }
@@ -126,7 +132,7 @@ public actor LRCLIBService: LyricsServiceProtocol {
             }
 
             for match in matches {
-                let startMs = parseTimestampMs(nsLine, match: match)
+                let startMs = max(0, parseTimestampMs(nsLine, match: match) - lrcOffsetMs)
                 parsed.append(LyricLine(
                     startMs: startMs,
                     endMs: nil,
@@ -167,6 +173,26 @@ public actor LRCLIBService: LyricsServiceProtocol {
             )
         }
 
+        if parsed.count > 1 && parsed.allSatisfy({ $0.startMs == 0 }) {
+            let untimedLines = parsed.enumerated().map { idx, item in
+                LyricLine(
+                    startMs: Int64(idx * 1000),
+                    endMs: Int64((idx + 1) * 1000),
+                    text: item.text,
+                    romanizedText: item.romanizedText,
+                    translatedText: item.translatedText,
+                    syllables: []
+                )
+            }
+            return LyricsResult(
+                trackKey: trackKey,
+                providerName: providerName,
+                syncType: .plain,
+                lines: untimedLines,
+                rawLrc: lrc
+            )
+        }
+
         return LyricsResult(
             trackKey: trackKey,
             providerName: providerName,
@@ -174,6 +200,43 @@ public actor LRCLIBService: LyricsServiceProtocol {
             lines: parsed,
             rawLrc: lrc
         )
+    }
+
+    public nonisolated func estimateWordSyllables(for lines: [LyricLine]) -> [LyricLine] {
+        lines.map { line in
+            guard line.syllables.isEmpty else { return line }
+            let words = line.text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard !words.isEmpty else { return line }
+            let lineEnd = max(line.startMs + Int64(words.count * 260), line.endMs ?? (line.startMs + Int64(words.count * 420)))
+            let span = max(Int64(words.count * 60), lineEnd - line.startMs)
+            let totalWeight = max(1, words.reduce(0) { $0 + max(1, $1.count) })
+            var cursor = line.startMs
+            var generated: [LyricSyllable] = []
+            generated.reserveCapacity(words.count)
+            for (idx, word) in words.enumerated() {
+                let isLast = idx == words.count - 1
+                let weight = max(1, word.count)
+                let dur = isLast ? max(40, lineEnd - cursor) : max(40, (span * Int64(weight)) / Int64(totalWeight))
+                let end = isLast ? max(cursor + 40, lineEnd) : min(lineEnd, cursor + dur)
+                let token = idx == 0 ? word : " \(word)"
+                generated.append(LyricSyllable(
+                    text: token,
+                    startMs: cursor,
+                    endMs: max(cursor + 40, end),
+                    isBackground: word.hasPrefix("("),
+                    appendToPrevious: false
+                ))
+                cursor = min(lineEnd, end)
+            }
+            return LyricLine(
+                startMs: line.startMs,
+                endMs: line.endMs,
+                text: line.text,
+                romanizedText: line.romanizedText,
+                translatedText: line.translatedText,
+                syllables: generated
+            )
+        }
     }
 
     public nonisolated func romanize(_ lines: [LyricLine]) -> [LyricLine] {

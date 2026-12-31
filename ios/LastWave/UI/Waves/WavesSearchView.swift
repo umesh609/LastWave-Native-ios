@@ -2,13 +2,6 @@ import SwiftUI
 
 
 struct WavesSearchView: View {
-    enum Scope: String, CaseIterable, Identifiable {
-        case all = "All"
-        case favorites = "Liked"
-        case downloads = "Downloaded"
-        var id: String { rawValue }
-    }
-
     var onOpenStats: () -> Void
 
     @Environment(ThemeController.self) private var theme
@@ -17,7 +10,7 @@ struct WavesSearchView: View {
     @Environment(\.lastWaveBottomClearance) private var bottomClearance
     @FocusState private var isFocused: Bool
 
-    @State private var scope: Scope = .all
+    @State private var scope: WavesSearchFilter = .all
     @State private var pendingDownloadRemoval: PlayableTrack?
 
     private var colors: WavesColors { WavesColors(theme: theme) }
@@ -35,13 +28,7 @@ struct WavesSearchView: View {
 
     private var localMatches: [PlayableTrack] {
         let pool = scope == .favorites ? appModel.favorites : appModel.downloads
-        let q = appModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return pool }
-        return pool.filter {
-            $0.title.localizedCaseInsensitiveContains(q) ||
-            $0.artist.localizedCaseInsensitiveContains(q) ||
-            ($0.album?.localizedCaseInsensitiveContains(q) ?? false)
-        }
+        return SearchFilterHelpers.localFiltered(pool: pool, query: appModel.searchQuery)
     }
 
     var body: some View {
@@ -57,16 +44,20 @@ struct WavesSearchView: View {
                     searchField
                 }
 
-                if scope == .all {
-                    if !appModel.hasSearched {
-                        landing
+                if scope == .all && !appModel.hasSearched {
+                    SearchScopePillsBar(selection: $scope)
+                    landing
+                } else {
+                    SearchScopePillsBar(selection: $scope)
+                    if scope == .videos {
+                        SearchVideosSection(pendingDownloadRemoval: $pendingDownloadRemoval, useWavesConnectedRows: true)
+                    } else if scope == .artists {
+                        SearchArtistsSection()
+                    } else if scope == .favorites || scope == .downloaded {
+                        localResults
                     } else {
-                        WavesSegments(options: Scope.allCases, selection: $scope, title: { $0.rawValue })
                         onlineResults
                     }
-                } else {
-                    WavesSegments(options: Scope.allCases, selection: $scope, title: { $0.rawValue })
-                    localResults
                 }
             }
             .padding(.horizontal, WavesMetrics.margin)
@@ -247,9 +238,9 @@ struct WavesSearchView: View {
     private var localResults: some View {
         let items = localMatches
         if items.isEmpty {
-            EmptyStateCard(symbol: scope == .favorites ? "heart" : "arrow.down.circle", title: "No \(scope.rawValue) Tracks", message: "Switch back to All to search YouTube Music.")
+            EmptyStateCard(symbol: scope == .favorites ? "heart" : "arrow.down.circle", title: "No \(scope.title) Tracks", message: "Switch back to All to search YouTube Music.")
         } else {
-            trackList(items, source: scope.rawValue)
+            trackList(items, source: scope.title)
         }
     }
 

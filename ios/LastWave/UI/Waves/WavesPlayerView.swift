@@ -131,7 +131,7 @@ struct WavesPlayerView: View {
             if let track = currentTrack { TagEditorSheet(track: track) }
         }
         .sheet(isPresented: $showShareCardSheet) {
-            if let track = currentTrack { ShareLyricCardSheet(track: track) }
+            if let track = currentTrack { WavesShareStudioSheet(track: track) }
         }
         .sheet(isPresented: $showListenTogetherSheet) {
             NavigationStack { ListenTogetherView() }
@@ -311,6 +311,13 @@ struct WavesPlayerView: View {
             }
 
             Group {
+                if appModel.canSwitchTrackMediaMode {
+                    HStack {
+                        PlayerMediaModeStrip(darkSurface: false)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 2)
+                }
                 Spacer(minLength: isCompact ? 6 : 10)
                     .frame(maxHeight: isCompact ? 10 : (isWide ? 28 : 44))
                 WavesRippleSeekBar(

@@ -23,6 +23,7 @@ struct WavesLibraryView: View {
     @State private var sortOrder: SortOrder = .added
     @State private var expandedPlaylistID: String?
     @State private var showPlaylistImporter = false
+    @State private var showTakeoutImporter = false
     @State private var showClearHistoryConfirm = false
     @State private var pendingDownloadRemoval: PlayableTrack?
     @State private var pendingPlaylistRemoval: SyncedPlaylist?
@@ -42,6 +43,22 @@ struct WavesLibraryView: View {
                         Label("Stats", systemImage: "chart.bar.fill")
                     }
                     .buttonStyle(WavesPillStyle(isProminent: false))
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { @MainActor in await appModel.shuffleAllLibrary() }
+                    } label: {
+                        Label("Shuffle Library", systemImage: "shuffle")
+                    }
+                    .buttonStyle(WavesPillStyle(isProminent: true, fillsWidth: true))
+
+                    Button {
+                        showTakeoutImporter = true
+                    } label: {
+                        Label("Takeout JSON", systemImage: "tray.and.arrow.down")
+                    }
+                    .buttonStyle(WavesPillStyle(isProminent: false, fillsWidth: false))
                 }
 
                 tilesSection
@@ -85,6 +102,7 @@ struct WavesLibraryView: View {
         }
         .scrollIndicators(.hidden)
         .softScrollEdge()
+        .googleTakeoutImporter(isPresented: $showTakeoutImporter)
         .refreshable { await appModel.refreshLibrary() }
         .task(id: "waves-lib-init") {
             if appModel.favorites.isEmpty && appModel.history.isEmpty && appModel.syncedPlaylists.isEmpty {
@@ -216,10 +234,22 @@ struct WavesLibraryView: View {
             trackGroup(sorted(appModel.downloads), source: "Downloads", emptySymbol: "arrow.down.circle", emptyTitle: "No Downloads", emptyDetail: "Download songs for offline playback.")
         case .history:
             VStack(alignment: .leading, spacing: 10) {
-                if !appModel.history.isEmpty {
-                    WavesSectionTitle(title: "Recently Played", actionTitle: "Clear") { showClearHistoryConfirm = true }
+                HStack {
+                    Button {
+                        showTakeoutImporter = true
+                    } label: {
+                        Label("Import Google Takeout", systemImage: "tray.and.arrow.down")
+                    }
+                    .buttonStyle(WavesPillStyle(isProminent: false, fillsWidth: false))
+                    Spacer()
+                    if !appModel.history.isEmpty {
+                        Button("Clear", role: .destructive) { showClearHistoryConfirm = true }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .frame(minHeight: 44)
+                    }
                 }
-                trackGroup(sorted(appModel.history), source: "History", emptySymbol: "clock", emptyTitle: "No History Yet", emptyDetail: "Songs you listen to will appear here.")
+                trackGroup(sorted(appModel.history), source: "History", emptySymbol: "clock", emptyTitle: "No History Yet", emptyDetail: "Songs you play or import from Google Takeout watch-history.json appear here.")
             }
         case .playlists:
             playlistsSection
@@ -267,6 +297,7 @@ struct WavesLibraryView: View {
                             isCurrent: isCurrent,
                             isPlaying: isCurrent && appModel.playback.state.isPlaying,
                             isFavorite: isFav,
+                            trailingText: segment == .history ? LibraryHistoryFormatting.trailingLabel(for: track, records: appModel.takeoutHistory) : nil,
                             onPlay: { Task { @MainActor in await appModel.play(track: track, in: tracks, source: source) } },
                             onFavorite: { Task { @MainActor in await appModel.toggleFavorite(for: track) } },
                             onMore: {
