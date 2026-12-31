@@ -12,6 +12,7 @@ public enum AppGroupKeys {
     public static let deviceLayoutProfile = "onboarding.device_layout.v1"
     public static let pendingIntentCommand = "intent.pending_command.v1"
     public static let pendingIntentCommands = "intent.pending_commands.v1"
+    public static let pendingIntentCommandsFile = "lastwave_pending_command.json"
     public static let dynamicIslandConfig = "lastwave.dynamic_island.v1"
     public static let darwinIntentNotification = "com.lastwave.ios.intentCommand.darwin"
 }
@@ -37,6 +38,7 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
     public let durationMs: Int64
     public let qualityBadge: String?
     public let updatedAt: Date
+    public let guestBundleName: String?
 
     public static let empty = WidgetSnapshot(
         trackId: nil,
@@ -50,7 +52,8 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         positionMs: 0,
         durationMs: 0,
         qualityBadge: nil,
-        updatedAt: Date()
+        updatedAt: Date(),
+        guestBundleName: nil
     )
 
     public init(
@@ -65,7 +68,8 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         positionMs: Int64,
         durationMs: Int64,
         qualityBadge: String?,
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        guestBundleName: String? = nil
     ) {
         self.trackId = trackId
         self.title = title
@@ -79,6 +83,7 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         self.durationMs = durationMs
         self.qualityBadge = qualityBadge
         self.updatedAt = updatedAt
+        self.guestBundleName = guestBundleName
     }
 
     public func withUpdatedState(
@@ -86,7 +91,8 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
         isFavorite: Bool? = nil,
         isHapticsEnabled: Bool? = nil,
         positionMs: Int64? = nil,
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        guestBundleName: String? = nil
     ) -> WidgetSnapshot {
         WidgetSnapshot(
             trackId: trackId,
@@ -100,7 +106,8 @@ public struct WidgetSnapshot: Codable, Sendable, Equatable {
             positionMs: positionMs ?? self.positionMs,
             durationMs: durationMs,
             qualityBadge: qualityBadge,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            guestBundleName: guestBundleName
         )
     }
 }
@@ -134,7 +141,28 @@ public final class AppGroupSync: Sendable {
     }
 
     public func saveSnapshot(_ snapshot: WidgetSnapshot) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        let effectiveSnapshot: WidgetSnapshot
+        if snapshot.guestBundleName == nil,
+           ProcessInfo.processInfo.environment["LC_HOME_PATH"] != nil {
+            effectiveSnapshot = WidgetSnapshot(
+                trackId: snapshot.trackId,
+                title: snapshot.title,
+                artist: snapshot.artist,
+                artworkUrl: snapshot.artworkUrl,
+                keyframeRelativePath: snapshot.keyframeRelativePath,
+                isPlaying: snapshot.isPlaying,
+                isFavorite: snapshot.isFavorite,
+                isHapticsEnabled: snapshot.isHapticsEnabled,
+                positionMs: snapshot.positionMs,
+                durationMs: snapshot.durationMs,
+                qualityBadge: snapshot.qualityBadge,
+                updatedAt: snapshot.updatedAt,
+                guestBundleName: Bundle.main.bundleURL.lastPathComponent
+            )
+        } else {
+            effectiveSnapshot = snapshot
+        }
+        guard let data = try? JSONEncoder().encode(effectiveSnapshot) else { return }
         if let baseURL = containerURL {
             let fileURL = baseURL.appendingPathComponent(AppGroupKeys.widgetSnapshotFile)
             try? data.write(to: fileURL, options: .atomic)
@@ -240,6 +268,21 @@ public final class AppGroupSync: Sendable {
     }
 
     public func enqueueIntentCommand(_ command: PendingIntentCommand) {
+        if let baseURL = containerURL {
+            let fileURL = baseURL.appendingPathComponent(AppGroupKeys.pendingIntentCommandsFile)
+            var fileQueue: [String] = []
+            if let existing = try? Data(contentsOf: fileURL),
+               let decoded = try? JSONDecoder().decode([String].self, from: existing) {
+                fileQueue = decoded
+            }
+            fileQueue.append(command.rawValue)
+            if fileQueue.count > 16 {
+                fileQueue.removeFirst(fileQueue.count - 16)
+            }
+            if let encoded = try? JSONEncoder().encode(fileQueue) {
+                try? encoded.write(to: fileURL, options: .atomic)
+            }
+        }
         var queue = defaults.stringArray(forKey: AppGroupKeys.pendingIntentCommands) ?? []
         queue.append(command.rawValue)
         if queue.count > 16 {
@@ -252,13 +295,19 @@ public final class AppGroupSync: Sendable {
 
     public func consumePendingIntentCommands() -> [PendingIntentCommand] {
         var results: [PendingIntentCommand] = []
+        if let baseURL = containerURL {
+            let fileURL = baseURL.appendingPathComponent(AppGroupKeys.pendingIntentCommandsFile)
+            if let data = try? Data(contentsOf: fileURL),
+               let decoded = try? JSONDecoder().decode([String].self, from: data) {
+                try? FileManager.default.removeItem(at: fileURL)
+                results.append(contentsOf: decoded.compactMap(PendingIntentCommand.init(rawValue:)))
+            }
+        }
         if let queue = defaults.stringArray(forKey: AppGroupKeys.pendingIntentCommands), !queue.isEmpty {
             defaults.removeObject(forKey: AppGroupKeys.pendingIntentCommands)
             defaults.removeObject(forKey: AppGroupKeys.pendingIntentCommand)
-            results = queue.compactMap(PendingIntentCommand.init(rawValue:))
-            return results
-        }
-        if let raw = defaults.string(forKey: AppGroupKeys.pendingIntentCommand) {
+            results.append(contentsOf: queue.compactMap(PendingIntentCommand.init(rawValue:)))
+        } else if let raw = defaults.string(forKey: AppGroupKeys.pendingIntentCommand) {
             defaults.removeObject(forKey: AppGroupKeys.pendingIntentCommand)
             if let cmd = PendingIntentCommand(rawValue: raw) {
                 results.append(cmd)

@@ -9,5 +9,12 @@ struct LastWaveWidgetsBundle: WidgetBundle {
         #if canImport(ActivityKit)
         LastWaveLiveActivityWidget()
         #endif
+        #if canImport(WidgetKit)
+        if #available(iOS 18.0, *) {
+            LastWavePlayPauseControl()
+            LastWaveNextTrackControl()
+            LastWaveHapticsControl()
+        }
+        #endif
     }
 }

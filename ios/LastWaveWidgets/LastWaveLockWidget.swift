@@ -20,6 +20,24 @@ private struct LockWidgetView: View {
     let entry: LastWaveWidgetEntry
     @Environment(\.widgetFamily) private var family
 
+    private var isIdle: Bool {
+        entry.snapshot.trackId == nil
+    }
+
+    private var displayTitle: String {
+        isIdle ? "Ready to play" : entry.snapshot.title
+    }
+
+    private var displaySubtitle: String {
+        if !entry.isAppGroupAvailable && isIdle {
+            return "App Group unavailable"
+        }
+        if isIdle {
+            return "Open LastWave"
+        }
+        return entry.snapshot.artist
+    }
+
     var body: some View {
         Group {
             switch family {
@@ -50,6 +68,10 @@ private struct LockWidgetView: View {
                     .scaledToFill()
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                    )
                     .widgetAccentable()
             } else {
                 ZStack {
@@ -58,17 +80,18 @@ private struct LockWidgetView: View {
                         .frame(width: 44, height: 44)
                     Image(systemName: entry.snapshot.isPlaying ? "waveform" : "music.note")
                         .font(.system(size: 18, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                         .widgetAccentable()
                 }
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.snapshot.title)
+                Text(displayTitle)
                     .font(.system(size: 13, weight: .bold))
                     .lineLimit(1)
                     .widgetAccentable()
 
-                Text(entry.snapshot.artist)
+                Text(displaySubtitle)
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
                     .opacity(0.82)
@@ -84,7 +107,7 @@ private struct LockWidgetView: View {
                                 EmptyView()
                             }
                             .tint(.white)
-                                .scaleEffect(x: 1, y: 0.7, anchor: .center)
+                            .scaleEffect(x: 1, y: 0.7, anchor: .center)
                         } else {
                             ProgressView(value: Double(clampedPosition), total: Double(max(1, entry.snapshot.durationMs)))
                                 .tint(.white)
@@ -101,6 +124,7 @@ private struct LockWidgetView: View {
                         .opacity(0.72)
                 }
             }
+            .invalidatableContent()
         }
     }
 
@@ -113,6 +137,7 @@ private struct LockWidgetView: View {
                 ) {
                     Image(systemName: entry.snapshot.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 14, weight: .bold))
+                        .contentTransition(.symbolEffect(.replace))
                         .widgetAccentable()
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
@@ -121,17 +146,20 @@ private struct LockWidgetView: View {
                     AccessoryWidgetBackground()
                     Image(systemName: entry.snapshot.isPlaying ? "waveform" : "play.fill")
                         .font(.system(size: 18, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                         .widgetAccentable()
                 }
             }
         }
+        .invalidatableContent()
     }
 
     private var inlineView: some View {
         Label(
-            entry.snapshot.trackId != nil ? "\(entry.snapshot.title) · \(entry.snapshot.artist)" : "LastWave",
+            isIdle ? "LastWave · Ready to play" : "\(entry.snapshot.title) · \(entry.snapshot.artist)",
             systemImage: entry.snapshot.isPlaying ? "waveform" : "music.note"
         )
         .widgetAccentable()
+        .invalidatableContent()
     }
 }
