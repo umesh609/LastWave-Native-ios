@@ -156,7 +156,7 @@ struct WavesSearchView: View {
 
             HStack(spacing: 12) {
                 shortcut("Stats", symbol: "chart.bar.fill", action: onOpenStats)
-                shortcut("Downloaded", symbol: "arrow.down.circle.fill") { scope = .downloads }
+                shortcut("Downloaded", symbol: "arrow.down.circle.fill") { scope = .downloaded }
             }
 
             VStack(alignment: .leading, spacing: 12) {

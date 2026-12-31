@@ -29,8 +29,11 @@ private struct KaraokeWidgetView: View {
     }
 
     private var isUniversalGuest: Bool {
-        if let guest = entry.snapshot.guestBundleName, !guest.isEmpty { return true }
-        return ProcessInfo.processInfo.environment["LC_HOME_PATH"] != nil
+        guard let guest = entry.snapshot.guestBundleName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !guest.isEmpty else {
+            return false
+        }
+        return !guest.localizedCaseInsensitiveContains("lastwave")
     }
 
     private var isIdle: Bool {

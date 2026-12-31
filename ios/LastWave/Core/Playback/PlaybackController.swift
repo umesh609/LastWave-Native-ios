@@ -488,6 +488,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         didScrobbleCurrent = false
         trackStartedAt = Date()
         activeSponsorSegments = []
+        state.activeSponsorSegments = []
         lyricsState.current = nil
         lyricsState.activeLineIndex = nil
         resetCanvasForTrackChange()
@@ -719,6 +720,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
         let segments = await sponsorTask
         if shouldFetchSponsor, playRequestToken == requestToken, state.currentTrack?.id == track.id {
             activeSponsorSegments = segments
+                state.activeSponsorSegments = segments
         }
     }
 

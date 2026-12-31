@@ -434,6 +434,7 @@ public final class PlaybackState {
     public var isFavorite: Bool = false
     public var isJamActive: Bool = false
     public var outputRouteName: String = "Speaker"
+    public var activeSponsorSegments: [SponsorBlockSegment] = []
 
     public init() {}
 }
@@ -831,6 +832,8 @@ public struct SponsorBlockSegment: Identifiable, Codable, Sendable, Equatable {
     public let category: SponsorBlockCategory
     public let startTimeSeconds: Double
     public let endTimeSeconds: Double
+    public var startMs: Int64 { Int64(max(0, startTimeSeconds * 1000.0)) }
+    public var endMs: Int64 { Int64(max(0, endTimeSeconds * 1000.0)) }
 
     public init(id: String, category: SponsorBlockCategory, startTimeSeconds: Double, endTimeSeconds: Double) {
         self.id = id

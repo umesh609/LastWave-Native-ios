@@ -49,7 +49,7 @@ public enum GoogleTakeoutImporter {
         excludedVideoIds: Set<String> = []
     ) throws -> [TakeoutHistoryItem] {
         guard let rawEntries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            throw LastWaveError.networkError("Invalid Google Takeout watch-history.json format.")
+            throw LastWaveError.decodingFailure("Invalid Google Takeout watch-history.json format.")
         }
 
         let isoFrac = ISO8601DateFormatter()
