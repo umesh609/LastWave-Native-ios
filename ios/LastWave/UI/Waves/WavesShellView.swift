@@ -76,7 +76,8 @@ struct WavesShellView: View {
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? 38 : 22)
+        .background { AppBackdrop().ignoresSafeArea(.all) }
+        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? (layout.metrics.miniPlayerHeight + 36) : 36)
     }
 
     private func tabPage(for tab: AppTab) -> some View {
@@ -93,7 +94,17 @@ struct WavesShellView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { colors.background.ignoresSafeArea() }
+        .background {
+            if tab == .settings {
+                AppBackdrop().ignoresSafeArea(.all)
+            } else {
+                ZStack {
+                    AppBackdrop()
+                    colors.background
+                }
+                .ignoresSafeArea(.all)
+            }
+        }
         .tabItem { Label(tab.title, systemImage: tab.symbol) }
         .tag(tab)
     }
@@ -101,7 +112,11 @@ struct WavesShellView: View {
 
     private var fallbackShell: some View {
         ZStack(alignment: .bottom) {
-            colors.background.ignoresSafeArea()
+            ZStack {
+                AppBackdrop()
+                colors.background
+            }
+            .ignoresSafeArea(.all)
 
             Group {
                 switch appModel.selectedTab {

@@ -306,7 +306,7 @@ struct AppBackdrop: View {
                 )
             }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
     }
 }
 

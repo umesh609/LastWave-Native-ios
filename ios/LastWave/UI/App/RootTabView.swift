@@ -124,6 +124,10 @@ struct RootTabView: View {
             }
         }
         .background {
+            AppBackdrop()
+                .ignoresSafeArea(.all)
+        }
+        .background {
             ZStack {
                 Color.clear
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
@@ -230,7 +234,8 @@ struct RootTabView: View {
                 skipPulse: $skipPulse
             )
         }
-        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? 38 : 22)
+        .background { AppBackdrop().ignoresSafeArea(.all) }
+        .environment(\.lastWaveBottomClearance, (isBottomMiniPlayer && currentTrack != nil) ? (layout.metrics.miniPlayerHeight + 36) : 36)
     }
 
     private func appleMusicTabPage(for tab: AppTab) -> some View {
@@ -247,7 +252,7 @@ struct RootTabView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { AppBackdrop().ignoresSafeArea() }
+        .background { AppBackdrop().ignoresSafeArea(.all) }
         .tabItem { Label(tab.title, systemImage: tab.symbol) }
         .tag(tab)
     }
@@ -255,7 +260,7 @@ struct RootTabView: View {
     private var appleMusicFloatingShell: some View {
         ZStack(alignment: .bottom) {
             AppBackdrop()
-                .ignoresSafeArea()
+                .ignoresSafeArea(.all)
 
             Group {
                 switch appModel.selectedTab {

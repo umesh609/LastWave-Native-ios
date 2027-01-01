@@ -42,7 +42,7 @@ struct KavsoftShellView: View {
         @Bindable var model = appModel
         return ZStack(alignment: .bottom) {
             AppBackdrop()
-                .ignoresSafeArea()
+                .ignoresSafeArea(.all)
 
             Group {
                 switch appModel.selectedTab {

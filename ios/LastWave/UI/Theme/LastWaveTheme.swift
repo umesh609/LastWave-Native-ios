@@ -399,7 +399,7 @@ public final class ThemeController {
             )
         case .dark:
             return LinearGradient(
-                colors: [Color(hex: 0x222226), Color(hex: 0x121214), Color.black],
+                colors: [Color(hex: 0x222226), Color(hex: 0x151518), Color(hex: 0x101014)],
                 startPoint: .top,
                 endPoint: .bottom
             )
