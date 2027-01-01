@@ -58,7 +58,10 @@ targets:
         LSRequiresIPhoneOS: true
         CADisableMinimumFrameDurationOnPhone: true
         NSSupportsLiveActivities: true
-        UILaunchScreen: {}
+        UILaunchStoryboardName: LaunchScreen
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIRequiresFullScreen: true
         UIBackgroundModes:
           - audio
           - fetch
