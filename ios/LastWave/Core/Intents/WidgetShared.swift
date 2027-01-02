@@ -26,6 +26,9 @@ public enum PendingIntentCommand: String, Codable, Sendable {
     case toggleFavorite
     case toggleMusicHaptics
     case switchGuest
+    case jumpToQueueIndex
+    case cycleSleepTimer
+    case cyclePlaybackSpeed
 }
 
 public enum WidgetInterfaceTheme: String, Codable, Sendable, Equatable {
@@ -404,7 +407,7 @@ public final class AppGroupSync: Sendable {
             saveSnapshot(current.withUpdatedState(isFavorite: !current.isFavorite))
         case .toggleMusicHaptics:
             saveSnapshot(current.withUpdatedState(isHapticsEnabled: !current.isHapticsEnabled))
-        case .nextTrack, .previousTrack, .switchGuest:
+        case .nextTrack, .previousTrack, .switchGuest, .jumpToQueueIndex, .cycleSleepTimer, .cyclePlaybackSpeed:
             break
         }
     }

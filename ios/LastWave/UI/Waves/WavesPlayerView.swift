@@ -23,6 +23,7 @@ struct WavesPlayerView: View {
     @State private var showTagEditorSheet = false
     @State private var showShareCardSheet = false
     @State private var showListenTogetherSheet = false
+    @State private var showStandBySheet = false
     @State private var seekFlashText: String?
     @State private var seekFlashIsForward = true
     @State private var seekFlashTask: Task<Void, Never>?
@@ -136,6 +137,9 @@ struct WavesPlayerView: View {
         .sheet(isPresented: $showListenTogetherSheet) {
             NavigationStack { ListenTogetherView() }
         }
+        .fullScreenCover(isPresented: $showStandBySheet) {
+            StandByLyricView()
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: playPulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
         .sensoryFeedback(.success, trigger: favoritePulse)
@@ -248,6 +252,7 @@ struct WavesPlayerView: View {
                                 Button("Cancel Timer", role: .destructive) { appModel.playback.clearSleepTimer() }
                             }
                         }
+                        Button { showStandBySheet = true } label: { Label("StandBy Clock & Lyrics", systemImage: "clock") }
                         Button { showShareCardSheet = true } label: { Label("Share Lyric Card", systemImage: "square.and.arrow.up") }
                         Button { showTagEditorSheet = true } label: { Label("Edit Audio Tags", systemImage: "tag") }
                         Button { appModel.downloadTrack(track) } label: { Label("Download", systemImage: "arrow.down.circle") }
@@ -311,12 +316,72 @@ struct WavesPlayerView: View {
             }
 
             Group {
-                if appModel.canSwitchTrackMediaMode {
-                    HStack {
-                        PlayerMediaModeStrip(darkSurface: false)
-                        Spacer(minLength: 0)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    let rate = appModel.playback.audioEngine.effects.rate
+                    let customSpeed = abs(rate - 1.0) > 0.01
+                    let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
+                    let wc = WavesColors(theme: theme)
+
+                    HStack(spacing: 8) {
+                        if appModel.canSwitchTrackMediaMode {
+                            PlayerMediaModeStrip(darkSurface: false)
+                        }
+
+                        Button {
+                            appModel.playback.cyclePlaybackSpeed()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "speedometer")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(customSpeed ? String(format: "%.2gx", rate) : "1x")
+                                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                            }
+                            .foregroundStyle(customSpeed ? wc.onAccent : Color.primary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(customSpeed ? wc.accent : Color.primary.opacity(0.09)))
+                            .frame(minHeight: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cycle playback speed")
+
+                        Button {
+                            appModel.playback.cycleSleepTimer()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(sleepBadgeText)
+                                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                            }
+                            .foregroundStyle(sleepActive ? wc.onAccent : Color.primary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(sleepActive ? wc.accent : Color.primary.opacity(0.09)))
+                            .frame(minHeight: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cycle sleep timer")
+
+                        Button {
+                            showStandBySheet = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("StandBy")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.09)))
+                            .frame(minHeight: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("StandBy clock and lyrics")
                     }
-                    .padding(.top, 2)
+                    .padding(.vertical, 2)
                 }
                 Spacer(minLength: isCompact ? 6 : 10)
                     .frame(maxHeight: isCompact ? 10 : (isWide ? 28 : 44))
@@ -554,6 +619,15 @@ struct WavesPlayerView: View {
         }
         .frame(maxWidth: 276)
         .frame(height: 64)
+    }
+
+    private var sleepBadgeText: String {
+        if playbackState.sleepTimerEndOfTrack { return "End" }
+        if let rem = playbackState.sleepTimerRemainingSeconds, rem > 0 {
+            let mins = max(1, (rem + 59) / 60)
+            return "\(mins)m"
+        }
+        return "Sleep"
     }
 
     private var bottomRow: some View {

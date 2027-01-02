@@ -74,7 +74,7 @@ struct LiveNowPlayingWidget: Widget {
             LiveNowPlayingGlassView(entry: entry)
         }
         .configurationDisplayName("Live Playback")
-        .description("Liquid Glass playback deck with live progress, artwork glow, and transport controls.")
+        .description("Liquid Glass playback deck with live progress, Up Next queue, guest switcher, speed & sleep controls.")
         .supportedFamilies([.systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
@@ -153,6 +153,18 @@ private func stubFormatSeconds(_ seconds: Double) -> String {
     return String(format: "%d:%02d", minutes, secs)
 }
 
+private func stubFormatSpeed(_ speed: Double?) -> String {
+    guard let speed, speed.isFinite, speed > 0 else { return "1x" }
+    if abs(speed - 1.0) <= 0.01 { return "1x" }
+    if abs(speed - speed.rounded()) < 0.01 {
+        return "\(Int(speed.rounded()))x"
+    }
+    if abs((speed * 10) - (speed * 10).rounded()) < 0.01 {
+        return String(format: "%.1fx", speed)
+    }
+    return String(format: "%.2fx", speed)
+}
+
 private func stubGuestDisplayName(for bundleID: String?) -> String? {
     guard let raw = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
         return nil
@@ -205,6 +217,15 @@ private struct LiveNowPlayingGlassView: View {
         return UIImage(data: data)
     }
 
+    private var upNextItems: [MiniQueueItem] {
+        entry.state.upNext ?? []
+    }
+
+    private var availableGuestItems: [GuestSourceInfo] {
+        entry.state.availableGuests ?? []
+    }
+
+
     var body: some View {
         Group {
             switch family {
@@ -225,44 +246,35 @@ private struct LiveNowPlayingGlassView: View {
     }
 
     private var mediumLayout: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             StubArtworkTile(
                 image: artworkImage,
-                size: 102,
-                cornerRadius: 18,
+                size: 94,
+                cornerRadius: 17,
                 palette: effectivePalette,
                 showAura: useCustomBackground
             )
             .invalidatableContent()
 
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4.5) {
+                HStack(spacing: 5) {
                     statusPill
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
 
-                    if let bundleID = entry.state.activeGuestBundleID,
-                       !bundleID.isEmpty,
-                       let guestName = stubGuestDisplayName(for: bundleID) {
-                        StubGuestSwitchPill(
-                            bundleID: bundleID,
-                            title: guestName,
-                            accent: accentColor,
-                            isFullColor: isFullColor
-                        )
-                    }
+                    guestStrip(maxItems: 2)
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.state.trackTitle)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
                         .foregroundStyle(isFullColor ? .white : .primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                         .widgetAccentable()
 
                     Text(entry.state.artist)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(isFullColor ? Color.white.opacity(0.76) : .secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
@@ -288,7 +300,27 @@ private struct LiveNowPlayingGlassView: View {
                         .padding(.vertical, 3)
                 }
 
-                mediumTransportDock
+                HStack(spacing: 6) {
+                    mediumTransportDock
+
+                    Spacer(minLength: 2)
+
+                    StubSpeedPill(
+                        speed: entry.state.playbackSpeed,
+                        accent: accentColor,
+                        isFullColor: isFullColor,
+                        compact: true
+                    )
+
+                    StubSleepPill(
+                        sleepEndDate: entry.state.sleepEndDate,
+                        sleepAtEndOfTrack: entry.state.sleepAtEndOfTrack,
+                        referenceDate: entry.date,
+                        accent: accentColor,
+                        isFullColor: isFullColor,
+                        compact: true
+                    )
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -297,59 +329,86 @@ private struct LiveNowPlayingGlassView: View {
 
     private var largeLayout: some View {
         GeometryReader { proxy in
-            let artSide = min(132.0, max(92.0, floor(proxy.size.height * 0.35)))
+            let hasQueue = !upNextItems.isEmpty
+            let maxQueueRows = proxy.size.height < 328 ? 2 : 3
+            let artSide = hasQueue
+                ? 58.0
+                : min(124.0, max(88.0, floor(proxy.size.height * 0.34)))
 
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
+            VStack(spacing: hasQueue ? 8 : 10) {
+                HStack(spacing: 6) {
                     statusPill
 
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 4)
 
-                    if let bundleID = entry.state.activeGuestBundleID,
-                       !bundleID.isEmpty,
-                       let guestName = stubGuestDisplayName(for: bundleID) {
-                        StubGuestSwitchPill(
-                            bundleID: bundleID,
-                            title: guestName,
-                            accent: accentColor,
-                            isFullColor: isFullColor
+                    guestStrip(maxItems: 3)
+                }
+
+                if hasQueue {
+                    HStack(spacing: 12) {
+                        StubArtworkTile(
+                            image: artworkImage,
+                            size: artSide,
+                            cornerRadius: 14,
+                            palette: effectivePalette,
+                            showAura: useCustomBackground
                         )
+                        .invalidatableContent()
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.state.trackTitle)
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .foregroundStyle(isFullColor ? .white : .primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.80)
+                                .widgetAccentable()
+
+                            Text(entry.state.artist)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(isFullColor ? Color.white.opacity(0.76) : .secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.84)
+
+                        }
+
+                        Spacer(minLength: 0)
                     }
+                    .invalidatableContent()
+                } else {
+                    Spacer(minLength: 2)
+
+                    VStack(spacing: 10) {
+                        StubArtworkTile(
+                            image: artworkImage,
+                            size: artSide,
+                            cornerRadius: 22,
+                            palette: effectivePalette,
+                            showAura: useCustomBackground
+                        )
+                        .invalidatableContent()
+
+                        VStack(spacing: 2) {
+                            Text(entry.state.trackTitle)
+                                .font(.system(size: 17, weight: .bold, design: .rounded))
+                                .foregroundStyle(isFullColor ? .white : .primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.80)
+                                .widgetAccentable()
+
+                            Text(entry.state.artist)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(isFullColor ? Color.white.opacity(0.76) : .secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .padding(.horizontal, 8)
+                        .invalidatableContent()
+                    }
+
+                    Spacer(minLength: 2)
                 }
 
-                Spacer(minLength: 2)
-
-                VStack(spacing: 10) {
-                    StubArtworkTile(
-                        image: artworkImage,
-                        size: artSide,
-                        cornerRadius: 22,
-                        palette: effectivePalette,
-                        showAura: useCustomBackground
-                    )
-                    .invalidatableContent()
-
-                    VStack(spacing: 2) {
-                        Text(entry.state.trackTitle)
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                            .foregroundStyle(isFullColor ? .white : .primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.80)
-                            .widgetAccentable()
-
-                        Text(entry.state.artist)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(isFullColor ? Color.white.opacity(0.76) : .secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .padding(.horizontal, 8)
-                    .invalidatableContent()
-                }
-
-                Spacer(minLength: 2)
-
-                VStack(spacing: 10) {
+                VStack(spacing: hasQueue ? 7 : 10) {
                     if entry.state.durationSeconds > 0 {
                         StubProgressDeck(
                             elapsedSeconds: entry.state.projectedElapsed(at: entry.date),
@@ -359,7 +418,7 @@ private struct LiveNowPlayingGlassView: View {
                             updatedAt: entry.state.updatedAt,
                             accent: accentColor,
                             isFullColor: isFullColor,
-                            compact: false
+                            compact: hasQueue
                         )
                         .invalidatableContent()
                     } else {
@@ -369,35 +428,94 @@ private struct LiveNowPlayingGlassView: View {
                             .lineLimit(1)
                     }
 
-                    largeTransportDock
+                    HStack(spacing: 10) {
+                        StubSpeedPill(
+                            speed: entry.state.playbackSpeed,
+                            accent: accentColor,
+                            isFullColor: isFullColor,
+                            compact: false
+                        )
+
+                        Spacer(minLength: 2)
+
+                        largeTransportDock
+
+                        Spacer(minLength: 2)
+
+                        StubSleepPill(
+                            sleepEndDate: entry.state.sleepEndDate,
+                            sleepAtEndOfTrack: entry.state.sleepAtEndOfTrack,
+                            referenceDate: entry.date,
+                            accent: accentColor,
+                            isFullColor: isFullColor,
+                            compact: hasQueue
+                        )
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 12)
+                .padding(.vertical, hasQueue ? 9 : 11)
                 .background(
                     StubGlassPlate(
-                        cornerRadius: 22,
+                        cornerRadius: 20,
                         accent: accentColor,
                         isFullColor: isFullColor
                     )
                 )
+
+                if hasQueue {
+                    StubUpNextSection(
+                        items: Array(upNextItems.prefix(maxQueueRows)),
+                        accent: accentColor,
+                        isFullColor: isFullColor
+                    )
+                }
             }
-            .padding(16)
+            .padding(14)
+        }
+    }
+
+    @ViewBuilder
+    private func guestStrip(maxItems: Int) -> some View {
+        if !availableGuestItems.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(Array(availableGuestItems.prefix(maxItems))) { guest in
+                    let isSelected = (guest.id == entry.state.activeGuestBundleID)
+                        || (guest.bundleName == entry.state.activeGuestBundleID)
+                    StubGuestSwitchPill(
+                        bundleID: guest.id,
+                        title: guest.displayName,
+                        isSelected: isSelected,
+                        accent: accentColor,
+                        isFullColor: isFullColor
+                    )
+                }
+            }
+        } else if let bundleID = entry.state.activeGuestBundleID,
+                  !bundleID.isEmpty,
+                  let guestName = stubGuestDisplayName(for: bundleID) {
+            StubGuestSwitchPill(
+                bundleID: bundleID,
+                title: guestName,
+                isSelected: true,
+                accent: accentColor,
+                isFullColor: isFullColor
+            )
         }
     }
 
     private var statusPill: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4.5) {
             Image(systemName: entry.state.isPlaying ? "waveform" : (isIdle ? "music.note" : "pause.fill"))
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(accentColor)
                 .widgetAccentable()
 
             Text(entry.state.isPlaying ? "PLAYING" : (isIdle ? "IDLE" : "PAUSED"))
-                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .font(.system(size: 8.5, weight: .bold, design: .rounded))
                 .foregroundStyle(isFullColor ? Color.white.opacity(0.88) : .primary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 7.5)
         .padding(.vertical, 3.5)
         .background(
             Capsule(style: .continuous)
@@ -417,13 +535,13 @@ private struct LiveNowPlayingGlassView: View {
     }
 
     private var mediumTransportDock: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button(intent: PreviousTrackIntent()) {
                 ZStack {
                     StubGlassCircle(accent: accentColor, isProminent: false, isFullColor: isFullColor)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                     Image(systemName: "backward.fill")
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(isFullColor ? .white : .primary)
                 }
             }
@@ -432,9 +550,9 @@ private struct LiveNowPlayingGlassView: View {
             Button(intent: PlayPauseIntent()) {
                 ZStack {
                     StubGlassCircle(accent: accentColor, isProminent: true, isFullColor: isFullColor)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 34, height: 34)
                     Image(systemName: entry.state.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .heavy))
+                        .font(.system(size: 13.5, weight: .heavy))
                         .foregroundStyle(useCustomBackground ? Color.black : .white)
                         .offset(x: entry.state.isPlaying ? 0 : 1)
                         .contentTransition(.symbolEffect(.replace))
@@ -446,26 +564,24 @@ private struct LiveNowPlayingGlassView: View {
             Button(intent: NextTrackIntent()) {
                 ZStack {
                     StubGlassCircle(accent: accentColor, isProminent: false, isFullColor: isFullColor)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(isFullColor ? .white : .primary)
                 }
             }
             .buttonStyle(.plain)
-
-            Spacer(minLength: 0)
         }
     }
 
     private var largeTransportDock: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 16) {
             Button(intent: PreviousTrackIntent()) {
                 ZStack {
                     StubGlassCircle(accent: accentColor, isProminent: false, isFullColor: isFullColor)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 34, height: 34)
                     Image(systemName: "backward.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(isFullColor ? .white : .primary)
                 }
             }
@@ -474,9 +590,9 @@ private struct LiveNowPlayingGlassView: View {
             Button(intent: PlayPauseIntent()) {
                 ZStack {
                     StubGlassCircle(accent: accentColor, isProminent: true, isFullColor: isFullColor)
-                        .frame(width: 50, height: 50)
+                        .frame(width: 44, height: 44)
                     Image(systemName: entry.state.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 18.5, weight: .heavy))
+                        .font(.system(size: 16.5, weight: .heavy))
                         .foregroundStyle(useCustomBackground ? Color.black : .white)
                         .offset(x: entry.state.isPlaying ? 0 : 1.5)
                         .contentTransition(.symbolEffect(.replace))
@@ -488,15 +604,14 @@ private struct LiveNowPlayingGlassView: View {
             Button(intent: NextTrackIntent()) {
                 ZStack {
                     StubGlassCircle(accent: accentColor, isProminent: false, isFullColor: isFullColor)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 34, height: 34)
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(isFullColor ? .white : .primary)
                 }
             }
             .buttonStyle(.plain)
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -539,7 +654,6 @@ private struct StubLiquidBackdrop: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-
         }
     }
 }
@@ -678,33 +792,207 @@ private struct StubArtworkTile: View {
 private struct StubGuestSwitchPill: View {
     let bundleID: String
     let title: String
+    let isSelected: Bool
     let accent: Color
     let isFullColor: Bool
 
     var body: some View {
         Button(intent: SwitchGuestIntent(bundleID: bundleID)) {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(accent)
+                Circle()
+                    .fill(isSelected ? accent : Color.white.opacity(0.38))
+                    .frame(width: 5, height: 5)
                 Text(title)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(isFullColor ? Color.white.opacity(0.90) : .primary)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(isFullColor ? Color.white.opacity(isSelected ? 0.96 : 0.72) : .primary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isFullColor ? 0.12 : 0.15))
+                    .fill(isSelected ? accent.opacity(isFullColor ? 0.22 : 0.16) : Color.white.opacity(isFullColor ? 0.10 : 0.12))
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.65)
+                            .strokeBorder(isSelected ? accent.opacity(0.55) : Color.white.opacity(0.24), lineWidth: 0.65)
                     )
             )
             .widgetAccentable()
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct StubSpeedPill: View {
+    let speed: Double?
+    let accent: Color
+    let isFullColor: Bool
+    let compact: Bool
+
+    private var isCustom: Bool {
+        guard let speed, speed.isFinite else { return false }
+        return abs(speed - 1.0) > 0.01
+    }
+
+    var body: some View {
+        Button(intent: CyclePlaybackSpeedIntent()) {
+            HStack(spacing: 3) {
+                if !compact || !isCustom {
+                    Image(systemName: "speedometer")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                Text(stubFormatSpeed(speed))
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isCustom ? (isFullColor ? .white : .primary) : (isFullColor ? Color.white.opacity(0.78) : .secondary))
+            .padding(.horizontal, compact ? 7 : 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isCustom ? accent.opacity(isFullColor ? 0.28 : 0.20) : Color.white.opacity(isFullColor ? 0.10 : 0.14))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(isCustom ? accent.opacity(0.58) : Color.white.opacity(0.22), lineWidth: 0.65)
+                    )
+            )
+            .widgetAccentable()
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct StubSleepPill: View {
+    let sleepEndDate: Date?
+    let sleepAtEndOfTrack: Bool?
+    let referenceDate: Date
+    let accent: Color
+    let isFullColor: Bool
+    let compact: Bool
+
+    var body: some View {
+        let now = Date()
+        let activeEndDate: Date? = {
+            guard let end = sleepEndDate, end > referenceDate, end > now.addingTimeInterval(1) else {
+                return nil
+            }
+            return end
+        }()
+        let isActive = sleepAtEndOfTrack == true || activeEndDate != nil
+
+        Button(intent: CycleSleepTimerIntent()) {
+            HStack(spacing: 3.5) {
+                Image(systemName: isActive ? "moon.zzz.fill" : "moon.zzz")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(isActive ? accent : (isFullColor ? Color.white.opacity(0.76) : .secondary))
+
+                if sleepAtEndOfTrack == true {
+                    Text(compact ? "Track" : "End of track")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                } else if let end = activeEndDate {
+                    Text("00:00")
+                        .hidden()
+                        .overlay(alignment: .leading) {
+                            Text(timerInterval: now...end, countsDown: true)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .lineLimit(1)
+                                .contentTransition(.numericText())
+                        }
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded).monospacedDigit())
+                }
+            }
+            .foregroundStyle(isActive ? (isFullColor ? .white : .primary) : (isFullColor ? Color.white.opacity(0.76) : .secondary))
+            .padding(.horizontal, compact ? 7 : 8)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isActive ? accent.opacity(isFullColor ? 0.24 : 0.18) : Color.white.opacity(isFullColor ? 0.10 : 0.14))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(isActive ? accent.opacity(0.55) : Color.white.opacity(0.22), lineWidth: 0.65)
+                    )
+            )
+            .widgetAccentable()
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct StubUpNextSection: View {
+    let items: [MiniQueueItem]
+    let accent: Color
+    let isFullColor: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Text("UP NEXT")
+                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(accent)
+                    .widgetAccentable()
+
+                Spacer(minLength: 0)
+
+                Text("\(items.count)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(isFullColor ? Color.white.opacity(0.56) : .secondary)
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 4) {
+                ForEach(items) { item in
+                    Button(intent: JumpToQueueIndexIntent(index: item.index)) {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.white.opacity(isFullColor ? 0.12 : 0.16))
+                                    .frame(width: 22, height: 22)
+                                Text("\(max(1, item.index))")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(accent)
+                            }
+                            .widgetAccentable()
+
+                            VStack(alignment: .leading, spacing: 0.5) {
+                                Text(item.title)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(isFullColor ? .white : .primary)
+                                    .lineLimit(1)
+                                Text(item.artist)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(isFullColor ? Color.white.opacity(0.68) : .secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if item.durationSeconds > 0 {
+                                Text(stubFormatSeconds(item.durationSeconds))
+                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(isFullColor ? Color.white.opacity(0.64) : .secondary)
+                            }
+
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(accent.opacity(0.9))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Color.white.opacity(isFullColor ? 0.08 : 0.12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 }
 
@@ -1004,6 +1292,7 @@ private struct LockScreenLiveBannerView: View {
                         StubGuestSwitchPill(
                             bundleID: bundleID,
                             title: guestName,
+                            isSelected: true,
                             accent: accent,
                             isFullColor: true
                         )

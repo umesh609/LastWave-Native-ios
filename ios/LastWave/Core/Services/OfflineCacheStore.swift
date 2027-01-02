@@ -352,6 +352,38 @@ public actor OfflineCacheStore {
         return total
     }
 
+    public func evictOldestCachedTracks(maxBytes: Int64) throws -> Int64 {
+        let cap = max(0, maxBytes)
+        var used = downloadStorageBytes()
+        guard used > cap else { return used }
+        let descriptor = FetchDescriptor<CachedTrackEntity>(
+            predicate: #Predicate { $0.localFilePath != nil && $0.isFavorite == false }
+        )
+        let candidates = try modelContext.fetch(descriptor).sorted { lhs, rhs in
+            let lDate = lhs.lastPlayedAt ?? lhs.cachedAt
+            let rDate = rhs.lastPlayedAt ?? rhs.cachedAt
+            return lDate < rDate
+        }
+        let fm = FileManager.default
+        var changed = false
+        for entity in candidates {
+            guard used > cap else { break }
+            if let path = entity.localFilePath {
+                if let attrs = try? fm.attributesOfItem(atPath: path),
+                   let size = attrs[.size] as? NSNumber {
+                    used = max(0, used - size.int64Value)
+                }
+                try? fm.removeItem(atPath: path)
+                entity.localFilePath = nil
+                changed = true
+            }
+        }
+        if changed {
+            try modelContext.save()
+        }
+        return downloadStorageBytes()
+    }
+
     public func upsertTracks(_ tracks: [PlayableTrack], isFavorite: Bool? = nil) throws {
         guard !tracks.isEmpty else { return }
         let existingEntities = try modelContext.fetch(FetchDescriptor<CachedTrackEntity>())

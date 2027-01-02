@@ -23,6 +23,7 @@ struct EeveePlayerView: View {
     @State private var showTagEditorSheet = false
     @State private var showShareCardSheet = false
     @State private var showListenTogetherSheet = false
+    @State private var showStandBySheet = false
     @State private var seekFlashText: String?
     @State private var seekFlashForward = true
     @State private var seekFlashTask: Task<Void, Never>?
@@ -124,6 +125,9 @@ struct EeveePlayerView: View {
         }
         .sheet(isPresented: $showShareCardSheet) {
             if let track = currentTrack { ShareLyricCardSheet(track: track) }
+        }
+        .fullScreenCover(isPresented: $showStandBySheet) {
+            StandByLyricView()
         }
         .sheet(isPresented: $showListenTogetherSheet) {
             NavigationStack { ListenTogetherView() }
@@ -265,6 +269,9 @@ struct EeveePlayerView: View {
                         Button { showEqualizerSheet = true } label: { Label("Equalizer", systemImage: "slider.vertical.3") }
                         Button { showQueueSheet = true } label: { Label("Queue", systemImage: "list.bullet") }
                         Button { showListenTogetherSheet = true } label: { Label("Listen Together", systemImage: "person.2.wave.2") }
+                        Button { appModel.playback.cyclePlaybackSpeed() } label: { Label("Cycle Speed", systemImage: "speedometer") }
+                        Button { appModel.playback.cycleSleepTimer() } label: { Label("Cycle Sleep Timer", systemImage: "moon.zzz") }
+                        Button { showStandBySheet = true } label: { Label("StandBy Clock & Lyrics", systemImage: "clock") }
                         Button { showShareCardSheet = true } label: { Label("Share Lyric Card", systemImage: "square.and.arrow.up") }
                         Button { showTagEditorSheet = true } label: { Label("Edit Tags", systemImage: "tag") }
                         Button { appModel.downloadTrack(track) } label: { Label("Download", systemImage: "arrow.down.circle") }
@@ -533,8 +540,12 @@ struct EeveePlayerView: View {
     private var utilityRow: some View {
         let canvasOn = appModel.playback.canvasState.isEnabled
         let variant = topBarGlassVariant
-        return RealGlassContainer(spacing: 12) {
-            HStack(spacing: 10) {
+        let rate = appModel.playback.audioEngine.effects.rate
+        let speedActive = abs(rate - 1.0) > 0.01
+        let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
+
+        return RealGlassContainer(spacing: 10) {
+            HStack(spacing: 8) {
                 EeveeAirPlayRouteButton()
                     .frame(width: 44, height: 44)
                     .eeveeLiquidGlass(in: Circle(), albumTint: albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
@@ -542,52 +553,99 @@ struct EeveePlayerView: View {
                     .contentShape(Circle())
                     .accessibilityLabel("Connect to a device")
 
-                Spacer()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
 
-                if currentTrack != nil {
-                    Button {
-                        canvasPulse += 1
-                        appModel.playback.toggleCanvas()
-                    } label: {
-                        Label(canvasOn ? "Canvas On" : "Canvas Off", systemImage: canvasOn ? "play.rectangle.fill" : "play.rectangle")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(canvasOn ? colors.spotifyGreen : .white.opacity(0.9))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .eeveeLiquidGlass(in: Capsule(style: .continuous), albumTint: canvasOn ? colors.spotifyGreen : albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
-                            .realGlassEffectID("eeveeCanvasPill", in: eeveeGlassNS)
-                            .contentShape(Capsule(style: .continuous))
+                        Button {
+                            appModel.playback.cyclePlaybackSpeed()
+                        } label: {
+                            Text(speedActive ? String(format: "%.2gx", rate) : "1x")
+                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                .foregroundStyle(speedActive ? colors.spotifyGreen : .white.opacity(0.92))
+                                .padding(.horizontal, 11)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .eeveeLiquidGlass(in: Capsule(style: .continuous), albumTint: speedActive ? colors.spotifyGreen : albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
+                                .realGlassEffectID("eeveeSpeedBtn", in: eeveeGlassNS)
+                                .contentShape(Capsule(style: .continuous))
+                        }
+                        .pressScaleFeedback(scale: 0.94)
+                        .accessibilityLabel("Cycle Playback Speed")
+
+                        Button {
+                            appModel.playback.cycleSleepTimer()
+                        } label: {
+                            Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(sleepActive ? colors.spotifyGreen : .white.opacity(0.92))
+                                .frame(width: 44, height: 44)
+                                .eeveeLiquidGlass(in: Circle(), albumTint: sleepActive ? colors.spotifyGreen : albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
+                                .realGlassEffectID("eeveeSleepBtn", in: eeveeGlassNS)
+                                .contentShape(Circle())
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .accessibilityLabel("Cycle Sleep Timer")
+
+                        Button {
+                            showStandBySheet = true
+                        } label: {
+                            Image(systemName: "clock")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(width: 44, height: 44)
+                                .eeveeLiquidGlass(in: Circle(), albumTint: albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
+                                .realGlassEffectID("eeveeStandByBtn", in: eeveeGlassNS)
+                                .contentShape(Circle())
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .accessibilityLabel("StandBy Clock and Lyrics")
+
+                        if currentTrack != nil {
+                            Button {
+                                canvasPulse += 1
+                                appModel.playback.toggleCanvas()
+                            } label: {
+                                Label(canvasOn ? "Canvas" : "Canvas", systemImage: canvasOn ? "play.rectangle.fill" : "play.rectangle")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(canvasOn ? colors.spotifyGreen : .white.opacity(0.9))
+                                    .padding(.horizontal, 11)
+                                    .frame(minHeight: 44)
+                                    .eeveeLiquidGlass(in: Capsule(style: .continuous), albumTint: canvasOn ? colors.spotifyGreen : albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
+                                    .realGlassEffectID("eeveeCanvasPill", in: eeveeGlassNS)
+                                    .contentShape(Capsule(style: .continuous))
+                            }
+                            .pressScaleFeedback(scale: 0.94)
+                        }
+
+                        Button {
+                            showShareCardSheet = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(width: 44, height: 44)
+                                .eeveeLiquidGlass(in: Circle(), albumTint: albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
+                                .realGlassEffectID("eeveeShareBtn", in: eeveeGlassNS)
+                                .contentShape(Circle())
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .accessibilityLabel("Share Lyric Card")
+
+                        Button {
+                            showQueueSheet = true
+                        } label: {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(width: 44, height: 44)
+                                .eeveeLiquidGlass(in: Circle(), albumTint: albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
+                                .realGlassEffectID("eeveeQueueBtn", in: eeveeGlassNS)
+                                .contentShape(Circle())
+                        }
+                        .pressScaleFeedback(scale: 0.90)
+                        .accessibilityLabel("Queue")
                     }
-                    .pressScaleFeedback(scale: 0.94)
                 }
-
-                Button {
-                    showShareCardSheet = true
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 44, height: 44)
-                        .eeveeLiquidGlass(in: Circle(), albumTint: albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
-                        .realGlassEffectID("eeveeShareBtn", in: eeveeGlassNS)
-                        .contentShape(Circle())
-                }
-                .pressScaleFeedback(scale: 0.90)
-                .accessibilityLabel("Share Lyric Card")
-
-                Button {
-                    showQueueSheet = true
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 44, height: 44)
-                        .eeveeLiquidGlass(in: Circle(), albumTint: albumTint, variant: variant, interactive: true, fallback: Color.white.opacity(0.12))
-                        .realGlassEffectID("eeveeQueueBtn", in: eeveeGlassNS)
-                        .contentShape(Circle())
-                }
-                .pressScaleFeedback(scale: 0.90)
-                .accessibilityLabel("Queue")
             }
         }
     }

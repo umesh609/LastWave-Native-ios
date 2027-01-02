@@ -212,6 +212,8 @@ struct EqualizerView: View {
 
             eqPresetsCard
 
+            outputEQPresetsCard
+
             autoEQCard
         }
     }
@@ -245,6 +247,91 @@ struct EqualizerView: View {
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
+        }
+    }
+
+    private var outputEQPresetsCard: some View {
+        let eqStore = OutputEQPresetStore.shared
+        let activeRoute = appModel.playback.audioEngine.activeRoute
+        let activeRouteName = activeRoute?.name ?? appModel.playback.state.outputRouteName
+        let activeKey = activeRoute.map(OutputEQPresetStore.routeKey(for:))
+        let profiles = eqStore.allProfiles
+
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Per-Output EQ Presets", subtitle: "Remember EQ profiles per headphone, speaker or DAC")
+            SurfaceCard(cornerRadius: 26, padding: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ToggleRow(
+                        title: "Auto-Apply Output EQ",
+                        subtitle: "Automatically load the saved EQ profile when switching audio routes",
+                        systemImage: "headphones",
+                        tint: theme.accent,
+                        isOn: Binding(
+                            get: { eqStore.autoApplyEnabled },
+                            set: { enabled in eqStore.autoApplyEnabled = enabled }
+                        )
+                    )
+
+                    Button {
+                        appModel.playback.saveCurrentEQForActiveRoute()
+                        appModel.showToast("Saved EQ for \(activeRouteName)")
+                    } label: {
+                        Label("Save EQ for \(activeRouteName)", systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent, prominent: true))
+                    .disabled(activeRoute == nil)
+                    .opacity(activeRoute == nil ? 0.5 : 1.0)
+
+                    if profiles.isEmpty {
+                        Text("No saved output profiles yet. Connect an output device and tap Save EQ above.")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Divider().overlay(theme.hairline)
+
+                        VStack(spacing: 8) {
+                            ForEach(profiles) { profile in
+                                let isCurrent = activeKey == profile.routeKey
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(profile.displayName)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(theme.primaryText)
+                                                .lineLimit(1)
+                                            if isCurrent {
+                                                StatusBadge(text: "Active", symbol: "checkmark.circle.fill", tint: theme.accent)
+                                            }
+                                        }
+                                        Text("\(profile.enabled ? "EQ On" : "Bypassed") · \(profile.bands.count) bands · \(String(format: "%+.1f dB", profile.preampDb))")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(theme.secondaryText)
+                                    }
+
+                                    Spacer(minLength: 6)
+
+                                    Button {
+                                        OutputEQPresetStore.shared.removeProfile(routeKey: profile.routeKey)
+                                        appModel.showToast("Removed EQ for \(profile.displayName)")
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(Color.red.opacity(0.88))
+                                            .frame(width: 36, height: 36)
+                                            .background(Color.red.opacity(0.12), in: Circle())
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Delete \(profile.displayName) EQ profile")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -412,22 +499,22 @@ struct EqualizerView: View {
                         systemImage: "infinity",
                         tint: theme.accent,
                         isOn: Binding(
-                            get: { effects.gaplessEnabled },
-                            set: { v in appModel.updateEffects { $0.gaplessEnabled = v } }
+                            get: { CrossfadeCoordinator.shared.gaplessEnabled },
+                            set: { v in appModel.playback.setGaplessEnabled(v) }
                         )
                     )
                     sliderRow(
                         title: "Crossfade",
-                        valueText: effects.crossfadeSeconds <= 0.01 ? "Off" : String(format: "%.1f s", effects.crossfadeSeconds),
+                        valueText: CrossfadeCoordinator.shared.crossfadeSeconds < 0.5 ? "Off" : String(format: "%.1f s", CrossfadeCoordinator.shared.crossfadeSeconds),
                         value: Binding(
-                            get: { effects.crossfadeSeconds },
-                            set: { v in appModel.updateEffects { $0.crossfadeSeconds = v } }
+                            get: { CrossfadeCoordinator.shared.crossfadeSeconds },
+                            set: { v in appModel.playback.setCrossfadeSeconds(v) }
                         ),
                         range: 0...12,
                         step: 0.5,
                         resetTitle: "0"
                     ) {
-                        appModel.updateEffects { $0.crossfadeSeconds = 0 }
+                        appModel.playback.setCrossfadeSeconds(0)
                     }
                     Divider().overlay(theme.hairline)
                     ToggleRow(

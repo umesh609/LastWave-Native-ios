@@ -47,4 +47,34 @@ struct LastWaveHapticsControl: ControlWidget {
         .description("Turn beat-synced Music Haptics on or off.")
     }
 }
+
+@available(iOS 18.0, *)
+struct LastWaveSleepTimerControl: ControlWidget {
+    static let kind: String = "com.lastwave.ios.control.sleepTimer"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: CycleSleepTimerIntent()) {
+                Label("Sleep Timer", systemImage: "moon.zzz.fill")
+            }
+        }
+        .displayName("Sleep Timer")
+        .description("Cycle the playback sleep timer.")
+    }
+}
+
+@available(iOS 18.0, *)
+struct LastWaveSpeedControl: ControlWidget {
+    static let kind: String = "com.lastwave.ios.control.playbackSpeed"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: CyclePlaybackSpeedIntent()) {
+                Label("Playback Speed", systemImage: "speedometer")
+            }
+        }
+        .displayName("Playback Speed")
+        .description("Cycle playback speed.")
+    }
+}
 #endif

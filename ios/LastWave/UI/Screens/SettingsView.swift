@@ -48,6 +48,8 @@ struct SettingsView: View {
     @State private var backupAlertMessage: String?
     @AppStorage("preferCustomDynamicIsland") private var preferCustomDynamicIsland = false
     @State private var isDynamicIslandPreviewActive = LiveActivityManager.shared.isPreviewActive
+    @State private var bridgeDiagnosticsNonce = 0
+    @State private var isTrimmingCache = false
 
     var body: some View {
         ScreenScaffold(
@@ -631,6 +633,10 @@ struct SettingsView: View {
                         .padding(.top, 2)
                 }
             }
+
+            rowDivider()
+
+            widgetDiagnosticsBlock
         }
         .onAppear {
             DynamicIslandPreferencesStore.shared.syncPreferCustomFromDefaults()
@@ -638,6 +644,79 @@ struct SettingsView: View {
         }
         .onChange(of: preferCustomDynamicIsland) { _, _ in
             DynamicIslandPreferencesStore.shared.syncPreferCustomFromDefaults()
+        }
+    }
+
+    @ViewBuilder
+    private var widgetDiagnosticsBlock: some View {
+        let _ = bridgeDiagnosticsNonce
+        let diag = LivePlaybackStateStore.shared.diagnostics()
+        let ageText: String = {
+            guard let age = diag.snapshotAgeSeconds else { return "Idle" }
+            if age < 60 { return "\(Int(age))s ago" }
+            return "\(Int(age / 60))m ago"
+        }()
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Widget Diagnostics", systemImage: "stethoscope")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(theme.primaryText)
+                Spacer()
+                Button {
+                    bridgeDiagnosticsNonce &+= 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.accentOnSurface)
+                        .frame(width: 28, height: 28)
+                        .background(theme.subtleFill, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Refresh widget diagnostics")
+            }
+
+            diagnosticRow(label: "App Group", value: diag.resolvedAppGroup ?? "Unresolved", isHealthy: diag.resolvedAppGroup != nil)
+            diagnosticRow(label: "State Snapshot", value: diag.stateFileExists ? "Present (\(ageText))" : "Missing", isHealthy: diag.stateFileExists)
+            diagnosticRow(label: "Artwork Cache", value: diag.artworkFileExists ? "Present" : "Missing", isHealthy: diag.artworkFileExists)
+            diagnosticRow(
+                label: "Bridge Mode",
+                value: diag.isUniversalSource
+                    ? (diag.tweakBridgeActive ? "Universal (Tweak Active)" : "Universal")
+                    : "Direct LastWave",
+                isHealthy: !diag.isUniversalSource || diag.tweakBridgeActive
+            )
+            diagnosticRow(label: "Active Guest", value: diag.activeGuestBundleID ?? "None", isHealthy: diag.activeGuestBundleID != nil)
+            diagnosticRow(
+                label: "Darwin Notify",
+                value: diag.lastDarwinNotifyDate?.formatted(date: .omitted, time: .standard) ?? "None",
+                isHealthy: diag.lastDarwinNotifyDate != nil
+            )
+
+            if let containerPath = diag.containerPath, !containerPath.isEmpty {
+                Text(containerPath)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.secondaryText.opacity(0.85))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+
+    private func diagnosticRow(label: String, value: String, isHealthy: Bool) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(isHealthy ? Color.green : theme.secondaryText.opacity(0.45))
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(theme.secondaryText)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.caption2.weight(.bold).monospacedDigit())
+                .foregroundStyle(theme.primaryText)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 
@@ -1007,6 +1086,51 @@ struct SettingsView: View {
                     }
                 )
             )
+
+            rowDivider()
+
+            ToggleRow(
+                title: "Gapless Playback",
+                subtitle: "Preload the next track seamlessly for continuous album transitions",
+                systemImage: "infinity",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { CrossfadeCoordinator.shared.gaplessEnabled },
+                    set: { enabled in appModel.playback.setGaplessEnabled(enabled) }
+                )
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                let fade = CrossfadeCoordinator.shared.crossfadeSeconds
+                HStack {
+                    Text("Crossfade Duration")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    Spacer()
+                    Text(fade < 0.5 ? "Off" : String(format: "%.1f s", fade))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(fade < 0.5 ? theme.secondaryText : theme.accentOnSurface)
+                    if fade >= 0.5 {
+                        Button("Off") {
+                            appModel.playback.setCrossfadeSeconds(0)
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(theme.accentOnSurface)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(theme.subtleFill, in: Capsule(style: .continuous))
+                    }
+                }
+                Slider(
+                    value: Binding(
+                        get: { CrossfadeCoordinator.shared.crossfadeSeconds },
+                        set: { value in appModel.playback.setCrossfadeSeconds(value) }
+                    ),
+                    in: 0...12,
+                    step: 0.5
+                )
+                .tint(theme.accent)
+            }
         }
     }
 
@@ -1074,13 +1198,121 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.secondaryText))
+
+            rowDivider()
+
+            smartCacheControlsBlock
         }
+    }
+
+    @ViewBuilder
+    private var smartCacheControlsBlock: some View {
+        let smartCache = SmartCacheManager.shared
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Smart Offline Cache")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    Text("\(formattedBytes(smartCache.currentCacheBytes)) used of \(smartCacheLimitLabel(smartCache.cacheLimitMB)) limit")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(theme.secondaryText)
+                }
+                Spacer(minLength: 6)
+                HStack(spacing: 5) {
+                    Image(systemName: smartCache.isOnWiFi ? "wifi" : "wifi.slash")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(smartCache.isOnWiFi ? "Wi-Fi" : "Cellular")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(smartCache.isOnWiFi ? .green : theme.secondaryText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background((smartCache.isOnWiFi ? Color.green.opacity(0.14) : theme.subtleFill), in: Capsule(style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Cache Limit")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(SmartCacheManager.supportedLimitsMB, id: \.self) { limitMB in
+                            ChoiceChip(
+                                title: smartCacheLimitLabel(limitMB),
+                                isSelected: smartCache.cacheLimitMB == limitMB,
+                                tint: theme.accent
+                            ) {
+                                smartCache.cacheLimitMB = limitMB
+                            }
+                        }
+                    }
+                }
+            }
+
+            ToggleRow(
+                title: "Wi-Fi Only Pre-Cache",
+                subtitle: "Prefetch upcoming queue tracks only on Wi-Fi connections",
+                systemImage: "wifi",
+                tint: theme.accent,
+                isOn: Binding(
+                    get: { smartCache.wifiOnlyPreCache },
+                    set: { enabled in smartCache.wifiOnlyPreCache = enabled }
+                )
+            )
+
+            Stepper(
+                value: Binding(
+                    get: { smartCache.prefetchAheadCount },
+                    set: { count in smartCache.prefetchAheadCount = count }
+                ),
+                in: 0...3
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Prefetch Ahead Count")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                    Text(smartCache.prefetchAheadCount == 0 ? "Disabled" : "Up to \(smartCache.prefetchAheadCount) upcoming tracks")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+
+            Button {
+                Task { @MainActor in
+                    guard let cache = appModel.cache else { return }
+                    isTrimmingCache = true
+                    defer { isTrimmingCache = false }
+                    await SmartCacheManager.shared.enforceCacheLimit(cacheStore: cache)
+                    await refreshStorageStats()
+                    appModel.showToast("Offline cache trimmed")
+                }
+            } label: {
+                Label(isTrimmingCache ? "Trimming Cache…" : "Trim Cache Now", systemImage: "scissors")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+            .disabled(appModel.cache == nil || isTrimmingCache)
+            .opacity(appModel.cache == nil ? 0.5 : 1.0)
+        }
+    }
+
+    private func smartCacheLimitLabel(_ limitMB: Int) -> String {
+        if limitMB >= 1024, limitMB % 1024 == 0 {
+            return "\(limitMB / 1024) GB"
+        }
+        return "\(limitMB) MB"
     }
 
     @MainActor
     private func refreshStorageStats() async {
         storageBytes = await appModel.downloadStorageBytes()
         canvasCacheBytes = await CanvasMediaManager.shared.videoCacheStorageBytes()
+        if let cache = appModel.cache {
+            await SmartCacheManager.shared.refreshStorageUsage(cacheStore: cache)
+        }
     }
 
     private func formattedBytes(_ bytes: Int64) -> String {

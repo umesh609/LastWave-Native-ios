@@ -27,6 +27,7 @@ struct KavsoftPlayerView: View {
     @State private var showTagEditorSheet = false
     @State private var showShareCardSheet = false
     @State private var showListenTogetherSheet = false
+    @State private var showStandBySheet = false
     @State private var seekFlashText: String?
     @State private var seekFlashForward = true
     @State private var seekFlashTask: Task<Void, Never>?
@@ -282,6 +283,9 @@ struct KavsoftPlayerView: View {
             }
             .zoomSheetPresentation(sourceID: "kavJam", in: kavSheetNS)
         }
+        .fullScreenCover(isPresented: $showStandBySheet) {
+            StandByLyricView()
+        }
         .sensoryFeedback(.impact(weight: .medium), trigger: playPulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.9), trigger: favPulse)
@@ -427,6 +431,9 @@ struct KavsoftPlayerView: View {
                             Button { showTagEditorSheet = true } label: { Label("Edit Audio Tags", systemImage: "tag") }
                             downloadMenuItems
                         }
+                        Button { appModel.playback.cyclePlaybackSpeed() } label: { Label("Cycle Speed", systemImage: "speedometer") }
+                        Button { appModel.playback.cycleSleepTimer() } label: { Label("Cycle Sleep Timer", systemImage: "moon.zzz") }
+                        Button { showStandBySheet = true } label: { Label("StandBy Clock & Lyrics", systemImage: "clock") }
                         Button { showListenTogetherSheet = true } label: { Label("Listen Together", systemImage: "person.2.wave.2") }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -821,82 +828,113 @@ struct KavsoftPlayerView: View {
         let hapticsOn = appModel.playback.hapticsEngine.state.config.enabled
         let canvasOn = appModel.playback.canvasState.isEnabled
         let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
+        let currentSpeed = appModel.playback.audioEngine.effects.rate
+        let speedActive = abs(currentSpeed - 1.0) > 0.01
 
         return VStack(spacing: 10) {
             if isUtilityExpanded {
-                RealGlassContainer(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Button {
-                            canvasPulse += 1
-                            appModel.playback.toggleCanvas()
-                        } label: {
-                            circleGlassIcon(symbol: canvasOn ? "play.rectangle.fill" : "play.rectangle", active: canvasOn, accent: accent, variant: variant)
-                        }
-                        .pressScaleFeedback(scale: 0.90)
-                        .realGlassEffectID("kavCanvasBtn", in: kavDeckNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Canvas")
-
-                        Button {
-                            appModel.playback.hapticsEngine.toggle()
-                        } label: {
-                            circleGlassIcon(symbol: "waveform.path.ecg", active: hapticsOn, accent: accent, variant: variant)
-                        }
-                        .pressScaleFeedback(scale: 0.90)
-                        .realGlassEffectID("kavHapticsBtn", in: kavDeckNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Music Haptics")
-
-                        Menu {
-                            Button("Off") { appModel.playback.clearSleepTimer() }
-                            Button("End of Track") { appModel.playback.setSleepTimerAtEndOfTrack() }
-                            Divider()
-                            Button("15 Minutes") { appModel.playback.setSleepTimer(seconds: 900) }
-                            Button("30 Minutes") { appModel.playback.setSleepTimer(seconds: 1800) }
-                            Button("60 Minutes") { appModel.playback.setSleepTimer(seconds: 3600) }
-                        } label: {
-                            circleGlassIcon(symbol: sleepActive ? "timer.circle.fill" : "timer", active: sleepActive, accent: accent, variant: variant)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .realGlassEffectID("kavSleepBtn", in: kavDeckNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Sleep Timer")
-
-                        if currentTrack != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    RealGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
                             Button {
-                                showShareCardSheet = true
+                                canvasPulse += 1
+                                appModel.playback.toggleCanvas()
                             } label: {
-                                circleGlassIcon(symbol: "quote.bubble", active: false, accent: accent, variant: variant)
+                                circleGlassIcon(symbol: canvasOn ? "play.rectangle.fill" : "play.rectangle", active: canvasOn, accent: accent, variant: variant)
                             }
                             .pressScaleFeedback(scale: 0.90)
-                            .zoomTransitionSource(id: "kavShare", in: kavSheetNS)
-                            .realGlassEffectID("kavShareBtn", in: kavDeckNS)
+                            .realGlassEffectID("kavCanvasBtn", in: kavDeckNS)
                             .realGlassTransitionMaterialize()
-                            .accessibilityLabel("Share Lyric Card")
+                            .accessibilityLabel("Canvas")
 
                             Button {
-                                showTagEditorSheet = true
+                                appModel.playback.hapticsEngine.toggle()
                             } label: {
-                                circleGlassIcon(symbol: "tag", active: false, accent: accent, variant: variant)
+                                circleGlassIcon(symbol: "waveform.path.ecg", active: hapticsOn, accent: accent, variant: variant)
                             }
                             .pressScaleFeedback(scale: 0.90)
-                            .zoomTransitionSource(id: "kavTags", in: kavSheetNS)
-                            .realGlassEffectID("kavTagsBtn", in: kavDeckNS)
+                            .realGlassEffectID("kavHapticsBtn", in: kavDeckNS)
                             .realGlassTransitionMaterialize()
-                            .accessibilityLabel("Edit Tags")
-                        }
+                            .accessibilityLabel("Music Haptics")
 
-                        Button {
-                            showListenTogetherSheet = true
-                        } label: {
-                            circleGlassIcon(symbol: "person.2.wave.2", active: false, accent: accent, variant: variant)
+                            Button {
+                                appModel.playback.cyclePlaybackSpeed()
+                            } label: {
+                                Text(speedActive ? String(format: "%.2gx", currentSpeed) : "1x")
+                                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(speedActive ? accent : .white)
+                                    .frame(width: 44, height: 44)
+                                    .realLiquidGlass(in: Circle(), variant: variant, tint: speedActive ? accent : nil, tintOpacity: 0.24, interactive: true, fallbackColor: (speedActive ? accent : Color.white).opacity(speedActive ? 0.22 : 0.14))
+                                    .contentShape(Circle())
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .realGlassEffectID("kavSpeedBtn", in: kavDeckNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Cycle Playback Speed")
+
+                            Button {
+                                appModel.playback.cycleSleepTimer()
+                            } label: {
+                                circleGlassIcon(symbol: sleepActive ? "moon.zzz.fill" : "moon.zzz", active: sleepActive, accent: accent, variant: variant)
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .contextMenu {
+                                Button("Off") { appModel.playback.clearSleepTimer() }
+                                Button("End of Track") { appModel.playback.setSleepTimerAtEndOfTrack() }
+                                Button("15 Minutes") { appModel.playback.setSleepTimer(seconds: 900) }
+                                Button("30 Minutes") { appModel.playback.setSleepTimer(seconds: 1800) }
+                                Button("60 Minutes") { appModel.playback.setSleepTimer(seconds: 3600) }
+                            }
+                            .realGlassEffectID("kavSleepBtn", in: kavDeckNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Cycle Sleep Timer")
+
+                            Button {
+                                showStandBySheet = true
+                            } label: {
+                                circleGlassIcon(symbol: "clock", active: false, accent: accent, variant: variant)
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .realGlassEffectID("kavStandByBtn", in: kavDeckNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("StandBy Clock and Lyrics")
+
+                            if currentTrack != nil {
+                                Button {
+                                    showShareCardSheet = true
+                                } label: {
+                                    circleGlassIcon(symbol: "quote.bubble", active: false, accent: accent, variant: variant)
+                                }
+                                .pressScaleFeedback(scale: 0.90)
+                                .zoomTransitionSource(id: "kavShare", in: kavSheetNS)
+                                .realGlassEffectID("kavShareBtn", in: kavDeckNS)
+                                .realGlassTransitionMaterialize()
+                                .accessibilityLabel("Share Lyric Card")
+
+                                Button {
+                                    showTagEditorSheet = true
+                                } label: {
+                                    circleGlassIcon(symbol: "tag", active: false, accent: accent, variant: variant)
+                                }
+                                .pressScaleFeedback(scale: 0.90)
+                                .zoomTransitionSource(id: "kavTags", in: kavSheetNS)
+                                .realGlassEffectID("kavTagsBtn", in: kavDeckNS)
+                                .realGlassTransitionMaterialize()
+                                .accessibilityLabel("Edit Tags")
+                            }
+
+                            Button {
+                                showListenTogetherSheet = true
+                            } label: {
+                                circleGlassIcon(symbol: "person.2.wave.2", active: false, accent: accent, variant: variant)
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .zoomTransitionSource(id: "kavJam", in: kavSheetNS)
+                            .realGlassEffectID("kavJamBtn", in: kavDeckNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Listen Together")
                         }
-                        .pressScaleFeedback(scale: 0.90)
-                        .zoomTransitionSource(id: "kavJam", in: kavSheetNS)
-                        .realGlassEffectID("kavJamBtn", in: kavDeckNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Listen Together")
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))

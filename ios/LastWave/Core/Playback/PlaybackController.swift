@@ -40,6 +40,7 @@ public final class PlaybackController: PlaybackControllerProtocol {
     private var canvasLoadTask: Task<Void, Never>?
     private var canvasLoadTrackId: String?
     private var playRequestToken: Int = 0
+    private var didTriggerCrossfadeTrackId: String?
 
     public init(
         audioEngine: LastWaveAudioEngine = LastWaveAudioEngine(),
@@ -106,6 +107,17 @@ public final class PlaybackController: PlaybackControllerProtocol {
             await self?.handleCommand(cmd)
         }
         audioEngine.setSystemNowPlayingSuppressed(DynamicIslandPreferencesStore.shared.preferCustomDynamicIsland)
+        audioEngine.effects.crossfadeSeconds = CrossfadeCoordinator.shared.crossfadeSeconds
+        audioEngine.effects.gaplessEnabled = CrossfadeCoordinator.shared.gaplessEnabled
+        audioEngine.onRouteChanged = { [weak self] route in
+            guard let self, OutputEQPresetStore.shared.autoApplyEnabled else { return }
+            if let saved = OutputEQPresetStore.shared.profile(for: route) {
+                self.audioEngine.effects.eqBands = saved.bands
+                self.audioEngine.effects.preampDb = saved.preampDb
+                self.audioEngine.effects.eqEnabled = saved.enabled
+                self.audioEngine.applyEQBands(saved.bands, preampDb: saved.preampDb, enabled: saved.enabled)
+            }
+        }
         DynamicIslandPreferencesStore.shared.onConfigChanged = { [weak self] in
             self?.syncLiveActivity(force: true)
         }
@@ -458,6 +470,61 @@ public final class PlaybackController: PlaybackControllerProtocol {
         notifySessionChanged()
     }
 
+    public func jumpToQueueIndex(_ index: Int) async {
+        guard state.queue.items.indices.contains(index) else { return }
+        defer { notifySessionChanged() }
+        state.queue.currentIndex = index
+        didTriggerCrossfadeTrackId = nil
+        await startCurrentTrack()
+    }
+
+    public func setCrossfadeSeconds(_ seconds: Double) {
+        CrossfadeCoordinator.shared.crossfadeSeconds = seconds
+        audioEngine.effects.crossfadeSeconds = CrossfadeCoordinator.shared.crossfadeSeconds
+        notifySessionChanged()
+    }
+
+    public func setGaplessEnabled(_ enabled: Bool) {
+        CrossfadeCoordinator.shared.gaplessEnabled = enabled
+        audioEngine.effects.gaplessEnabled = enabled
+        notifySessionChanged()
+    }
+
+    public func saveCurrentEQForActiveRoute() {
+        guard let route = audioEngine.activeRoute else { return }
+        OutputEQPresetStore.shared.saveProfile(
+            for: route,
+            bands: audioEngine.effects.eqBands,
+            preampDb: audioEngine.effects.preampDb,
+            enabled: audioEngine.effects.eqEnabled
+        )
+    }
+
+    public func cycleSleepTimer() {
+        if state.sleepTimerEndOfTrack {
+            clearSleepTimer()
+        } else if let rem = state.sleepTimerTotalSeconds {
+            switch rem {
+            case 900: setSleepTimer(seconds: 1800)
+            case 1800: setSleepTimer(seconds: 3600)
+            default: setSleepTimerAtEndOfTrack()
+            }
+        } else {
+            setSleepTimer(seconds: 900)
+        }
+        publishWidgetSnapshot()
+    }
+
+    public func cyclePlaybackSpeed() {
+        let steps: [Float] = [1.0, 1.25, 1.5, 2.0, 0.75]
+        let current = audioEngine.effects.rate
+        let nextIndex = (steps.firstIndex(where: { abs($0 - current) < 0.05 }).map { $0 + 1 } ?? 0) % steps.count
+        let nextRate = steps[nextIndex]
+        audioEngine.setRateAndPitch(rate: nextRate, pitchCents: audioEngine.effects.pitchCents)
+        publishWidgetSnapshot()
+        notifySessionChanged()
+    }
+
     public func clearError() {
         state.errorMessage = nil
     }
@@ -543,6 +610,19 @@ public final class PlaybackController: PlaybackControllerProtocol {
                 let service = innerTube
                 Task(priority: .utility) {
                     await service.prewarmStream(videoId: nextVideoId)
+                }
+            }
+            if let cacheStore {
+                let qTracks = state.queue.items
+                let qIdx = state.queue.currentIndex
+                let pref = preferredQuality
+                Task { @MainActor in
+                    await SmartCacheManager.shared.prefetchUpcoming(
+                        tracks: qTracks,
+                        currentIndex: qIdx,
+                        preferredQuality: pref,
+                        cacheStore: cacheStore
+                    )
                 }
             }
             Task { await scrobbler.updateNowPlaying(track) }
@@ -909,6 +989,42 @@ public final class PlaybackController: PlaybackControllerProtocol {
                     self.state.outputRouteName = routeName
                 }
 
+                let fadeSec = CrossfadeCoordinator.shared.crossfadeSeconds
+                if fadeSec >= 0.5,
+                   self.state.isPlaying,
+                   !self.state.sleepTimerEndOfTrack,
+                   let currentId = self.state.currentTrack?.id,
+                   self.didTriggerCrossfadeTrackId != currentId,
+                   self.state.durationMs > Int64((fadeSec + 4.0) * 1000.0) {
+                    let remainingSec = Double(max(0, self.state.durationMs - self.state.positionMs)) / 1000.0
+                    if remainingSec > 0.25 && remainingSec <= fadeSec,
+                       let nextTrack = self.nextQueuedTrack() {
+                        self.didTriggerCrossfadeTrackId = currentId
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            do {
+                                let nextStream = try await self.resolveBestStream(for: nextTrack)
+                                try await self.audioEngine.prepareStandby(stream: nextStream, track: nextTrack)
+                                guard self.state.currentTrack?.id == currentId else { return }
+                                await self.audioEngine.triggerCrossfade(durationSeconds: fadeSec)
+                                if let nextIdx = self.state.queue.items.firstIndex(where: { $0.id == nextTrack.id }) {
+                                    self.state.queue.currentIndex = nextIdx
+                                }
+                                self.state.currentTrack = nextTrack
+                                self.state.positionMs = 0
+                                if let dur = nextTrack.durationMs, dur > 0 {
+                                    self.state.durationMs = dur
+                                }
+                                self.didTriggerCrossfadeTrackId = nil
+                                self.publishWidgetSnapshot()
+                                self.notifySessionChanged()
+                            } catch {
+                                self.didTriggerCrossfadeTrackId = nil
+                            }
+                        }
+                    }
+                }
+
                 if self.addonsState.sponsorBlockEnabled, self.state.isPlaying {
                     let posSec = Double(self.state.positionMs) / 1000.0
                     if let seg = self.activeSponsorSegments.first(where: {
@@ -962,6 +1078,14 @@ public final class PlaybackController: PlaybackControllerProtocol {
             publishWidgetSnapshot()
         case .switchGuest:
             _ = LivePlaybackStateStore.shared.consumePendingGuestBundleID()
+        case .jumpToQueueIndex:
+            if let idx = LivePlaybackStateStore.shared.consumePendingJumpQueueIndex() {
+                await jumpToQueueIndex(idx)
+            }
+        case .cycleSleepTimer:
+            cycleSleepTimer()
+        case .cyclePlaybackSpeed:
+            cyclePlaybackSpeed()
         }
     }
 
@@ -1004,6 +1128,24 @@ public final class PlaybackController: PlaybackControllerProtocol {
         )
         appGroup.saveSnapshot(snapshot)
         let artPath = appGroup.widgetArtworkURL()?.path ?? appGroup.canvasKeyframeURL()?.path
+        let upNextItems: [MiniQueueItem] = {
+            guard !state.queue.items.isEmpty else { return [] }
+            let start = max(0, state.queue.currentIndex + 1)
+            let end = min(state.queue.items.count, start + 4)
+            guard start < end else { return [] }
+            return (start..<end).map { idx in
+                let t = state.queue.items[idx]
+                return MiniQueueItem(
+                    id: t.id,
+                    title: t.title,
+                    artist: t.artist,
+                    durationSeconds: Double(max(0, t.durationMs ?? 0)) / 1000.0,
+                    artworkUrl: t.artworkUrl,
+                    index: idx
+                )
+            }
+        }()
+        let sleepEnd: Date? = state.sleepTimerRemainingSeconds.map { Date().addingTimeInterval(TimeInterval($0)) }
         let liveState = LivePlaybackState(
             trackTitle: state.currentTrack?.title ?? "Not Playing",
             artist: state.currentTrack?.artist ?? "LastWave",
@@ -1012,7 +1154,11 @@ public final class PlaybackController: PlaybackControllerProtocol {
             elapsedSeconds: Double(max(0, state.positionMs)) / 1000.0,
             durationSeconds: Double(max(0, state.durationMs)) / 1000.0,
             updatedAt: Date(),
-            activeGuestBundleID: Bundle.main.bundleIdentifier
+            activeGuestBundleID: Bundle.main.bundleIdentifier,
+            upNext: upNextItems.isEmpty ? nil : upNextItems,
+            sleepEndDate: sleepEnd,
+            sleepAtEndOfTrack: state.sleepTimerEndOfTrack ? true : nil,
+            playbackSpeed: Double(audioEngine.effects.rate)
         )
         LivePlaybackStateStore.shared.save(liveState)
         if DynamicIslandPreferencesStore.shared.preferCustomDynamicIsland {

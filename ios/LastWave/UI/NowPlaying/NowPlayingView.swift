@@ -23,6 +23,7 @@ struct NowPlayingView: View {
     @State private var showTagEditorSheet = false
     @State private var showShareCardSheet = false
     @State private var showListenTogetherSheet = false
+    @State private var showStandBySheet = false
     @State private var seekFlashText: String?
     @State private var seekFlashIsForward = true
     @State private var seekFlashTask: Task<Void, Never>?
@@ -127,6 +128,9 @@ struct NowPlayingView: View {
                 ListenTogetherView()
             }
             .zoomSheetPresentation(sourceID: "jam", in: sheetZoomNS)
+        }
+        .fullScreenCover(isPresented: $showStandBySheet) {
+            StandByLyricView()
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: playTogglePulse)
         .sensoryFeedback(.impact(weight: .light), trigger: skipPulse)
@@ -332,6 +336,12 @@ struct NowPlayingView: View {
                     showListenTogetherSheet = true
                 } label: {
                     Label("Listen Together (Jam)", systemImage: "person.2.wave.2")
+                }
+
+                Button {
+                    showStandBySheet = true
+                } label: {
+                    Label("StandBy Clock & Lyrics", systemImage: "clock")
                 }
 
                 Menu("Sleep Timer") {
@@ -978,106 +988,142 @@ struct NowPlayingView: View {
         let hapticsOn = appModel.playback.hapticsEngine.state.config.enabled
         let canvasOn = appModel.playback.canvasState.isEnabled
         let sleepActive = playbackState.sleepTimerEndOfTrack || playbackState.sleepTimerRemainingSeconds != nil
+        let currentSpeed = appModel.playback.audioEngine.effects.rate
+        let speedActive = abs(currentSpeed - 1.0) > 0.01
 
         return VStack(spacing: 10) {
             if isUtilityExpanded {
-                RealGlassContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            canvasPulse += 1
-                            appModel.playback.toggleCanvas()
-                        } label: {
-                            utilityCircleLabel(
-                                symbol: canvasOn ? "play.rectangle.fill" : "play.rectangle",
-                                isActive: canvasOn,
-                                accent: accent,
-                                variant: variant
-                            )
-                        }
-                        .pressScaleFeedback(scale: 0.90)
-                        .realGlassEffectID("utilCanvas", in: deckMorphNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Canvas Video")
-                        .accessibilityValue(canvasOn ? "On" : "Off")
-
-                        Button {
-                            appModel.playback.hapticsEngine.toggle()
-                        } label: {
-                            utilityCircleLabel(
-                                symbol: "waveform.path.ecg",
-                                isActive: hapticsOn,
-                                accent: accent,
-                                variant: variant
-                            )
-                        }
-                        .pressScaleFeedback(scale: 0.90)
-                        .realGlassEffectID("utilHaptics", in: deckMorphNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Music Haptics")
-                        .accessibilityValue(hapticsOn ? "On" : "Off")
-
-                        Menu {
-                            Button("Off") { appModel.playback.clearSleepTimer() }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    RealGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
                             Button {
-                                appModel.playback.setSleepTimerAtEndOfTrack()
-                            } label: {
-                                Label(
-                                    "End of Track",
-                                    systemImage: playbackState.sleepTimerEndOfTrack ? "checkmark" : "music.note"
-                                )
-                            }
-                            Divider()
-                            Button("15 Minutes") { appModel.playback.setSleepTimer(seconds: 900) }
-                            Button("30 Minutes") { appModel.playback.setSleepTimer(seconds: 1800) }
-                            Button("45 Minutes") { appModel.playback.setSleepTimer(seconds: 2700) }
-                            Button("60 Minutes") { appModel.playback.setSleepTimer(seconds: 3600) }
-                        } label: {
-                            utilityCircleLabel(
-                                symbol: sleepActive ? "timer.circle.fill" : "timer",
-                                isActive: sleepActive,
-                                accent: accent,
-                                variant: variant
-                            )
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .realGlassEffectID("utilSleep", in: deckMorphNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Sleep Timer")
-
-                        if currentTrack != nil {
-                            Button {
-                                showShareCardSheet = true
+                                canvasPulse += 1
+                                appModel.playback.toggleCanvas()
                             } label: {
                                 utilityCircleLabel(
-                                    symbol: "quote.bubble",
+                                    symbol: canvasOn ? "play.rectangle.fill" : "play.rectangle",
+                                    isActive: canvasOn,
+                                    accent: accent,
+                                    variant: variant
+                                )
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .realGlassEffectID("utilCanvas", in: deckMorphNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Canvas Video")
+                            .accessibilityValue(canvasOn ? "On" : "Off")
+
+                            Button {
+                                appModel.playback.hapticsEngine.toggle()
+                            } label: {
+                                utilityCircleLabel(
+                                    symbol: "waveform.path.ecg",
+                                    isActive: hapticsOn,
+                                    accent: accent,
+                                    variant: variant
+                                )
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .realGlassEffectID("utilHaptics", in: deckMorphNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Music Haptics")
+                            .accessibilityValue(hapticsOn ? "On" : "Off")
+
+                            Button {
+                                appModel.playback.cyclePlaybackSpeed()
+                            } label: {
+                                Text(speedActive ? String(format: "%.2gx", currentSpeed) : "1x")
+                                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(speedActive ? accent : .white)
+                                    .frame(width: 44, height: 44)
+                                    .realLiquidGlass(
+                                        in: Circle(),
+                                        variant: variant,
+                                        tint: speedActive ? accent : nil,
+                                        tintOpacity: 0.24,
+                                        interactive: true,
+                                        fallbackColor: (speedActive ? accent : Color.white).opacity(speedActive ? 0.24 : 0.14)
+                                    )
+                                    .contentShape(Circle())
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .realGlassEffectID("utilSpeed", in: deckMorphNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Cycle Playback Speed")
+                            .accessibilityValue(speedLabel(Double(currentSpeed)))
+
+                            Button {
+                                appModel.playback.cycleSleepTimer()
+                            } label: {
+                                utilityCircleLabel(
+                                    symbol: sleepActive ? "moon.zzz.fill" : "moon.zzz",
+                                    isActive: sleepActive,
+                                    accent: accent,
+                                    variant: variant
+                                )
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .contextMenu {
+                                Button("Off") { appModel.playback.clearSleepTimer() }
+                                Button("End of Track") { appModel.playback.setSleepTimerAtEndOfTrack() }
+                                Button("15 Minutes") { appModel.playback.setSleepTimer(seconds: 900) }
+                                Button("30 Minutes") { appModel.playback.setSleepTimer(seconds: 1800) }
+                                Button("60 Minutes") { appModel.playback.setSleepTimer(seconds: 3600) }
+                            }
+                            .realGlassEffectID("utilSleep", in: deckMorphNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Cycle Sleep Timer")
+
+                            Button {
+                                showStandBySheet = true
+                            } label: {
+                                utilityCircleLabel(
+                                    symbol: "clock",
                                     isActive: false,
                                     accent: accent,
                                     variant: variant
                                 )
                             }
                             .pressScaleFeedback(scale: 0.90)
-                            .zoomTransitionSource(id: "share", in: sheetZoomNS)
-                            .realGlassEffectID("utilShare", in: deckMorphNS)
+                            .realGlassEffectID("utilStandBy", in: deckMorphNS)
                             .realGlassTransitionMaterialize()
-                            .accessibilityLabel("Share Lyric Card")
-                        }
+                            .accessibilityLabel("StandBy Clock and Lyrics")
 
-                        Button {
-                            showListenTogetherSheet = true
-                        } label: {
-                            utilityCircleLabel(
-                                symbol: "person.2.wave.2",
-                                isActive: false,
-                                accent: accent,
-                                variant: variant
-                            )
+                            if currentTrack != nil {
+                                Button {
+                                    showShareCardSheet = true
+                                } label: {
+                                    utilityCircleLabel(
+                                        symbol: "quote.bubble",
+                                        isActive: false,
+                                        accent: accent,
+                                        variant: variant
+                                    )
+                                }
+                                .pressScaleFeedback(scale: 0.90)
+                                .zoomTransitionSource(id: "share", in: sheetZoomNS)
+                                .realGlassEffectID("utilShare", in: deckMorphNS)
+                                .realGlassTransitionMaterialize()
+                                .accessibilityLabel("Share Lyric Card")
+                            }
+
+                            Button {
+                                showListenTogetherSheet = true
+                            } label: {
+                                utilityCircleLabel(
+                                    symbol: "person.2.wave.2",
+                                    isActive: false,
+                                    accent: accent,
+                                    variant: variant
+                                )
+                            }
+                            .pressScaleFeedback(scale: 0.90)
+                            .zoomTransitionSource(id: "jam", in: sheetZoomNS)
+                            .realGlassEffectID("utilJam", in: deckMorphNS)
+                            .realGlassTransitionMaterialize()
+                            .accessibilityLabel("Listen Together")
                         }
-                        .pressScaleFeedback(scale: 0.90)
-                        .zoomTransitionSource(id: "jam", in: sheetZoomNS)
-                        .realGlassEffectID("utilJam", in: deckMorphNS)
-                        .realGlassTransitionMaterialize()
-                        .accessibilityLabel("Listen Together")
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1212,22 +1258,43 @@ struct ShareLyricCardSheet: View {
     @Environment(LastWaveAppModel.self) private var appModel
 
     @State private var selectedLineIndex: Int = 0
+    @State private var quoteLineCount: Int = 2
     @State private var selectedPalette: LastWavePalette = .cobalt
     @State private var showTranslation: Bool = true
+    @State private var cardArtwork: UIImage?
     @State private var renderedImage: UIImage?
 
     private var lines: [LyricLine] {
         appModel.playback.lyricsState.current?.lines ?? []
     }
 
+    private var selectedIndices: [Int] {
+        guard !lines.isEmpty else { return [] }
+        let start = max(0, min(selectedLineIndex, lines.count - 1))
+        let count = max(1, min(6, quoteLineCount))
+        let end = min(lines.count, start + count)
+        return Array(start..<end)
+    }
+
+    private var sharePayload: LyricShareCardPayload {
+        LyricShareCardPayload.make(
+            track: track,
+            lyrics: lines,
+            selectedIndices: selectedIndices,
+            positionMs: appModel.playback.state.positionMs
+        )
+    }
+
     var body: some View {
+        let payload = sharePayload
+
         ZStack {
             AppBackdrop()
 
             VStack(spacing: 0) {
                 SheetHeader(
                     title: "Share Lyric Card",
-                    subtitle: track.title,
+                    subtitle: payload.trackTitle,
                     onDismiss: { dismiss() }
                 )
 
@@ -1240,7 +1307,7 @@ struct ShareLyricCardSheet: View {
                     .padding(24)
                 } else {
                     ScrollView {
-                        VStack(spacing: 20) {
+                        VStack(spacing: 18) {
                             cardPreview
                                 .padding(.top, 10)
                             lineSelectorCard
@@ -1249,7 +1316,7 @@ struct ShareLyricCardSheet: View {
                             if let renderedImage {
                                 ShareLink(
                                     item: Image(uiImage: renderedImage),
-                                    preview: SharePreview("Lyric Card", image: Image(uiImage: renderedImage))
+                                    preview: SharePreview("\(payload.trackTitle) — LastWave", image: Image(uiImage: renderedImage))
                                 ) {
                                     Label("Share Lyric Card", systemImage: "square.and.arrow.up")
                                         .frame(maxWidth: .infinity)
@@ -1257,11 +1324,38 @@ struct ShareLyricCardSheet: View {
                                 }
                                 .buttonStyle(ProminentButtonStyle())
                             }
+
+                            HStack(spacing: 10) {
+                                ShareLink(item: payload.plainTextSummary) {
+                                    Label("Share Text", systemImage: "text.quote")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
+
+                                Button {
+                                    UIPasteboard.general.string = payload.plainTextSummary
+                                    appModel.showToast("Lyric quote copied")
+                                } label: {
+                                    Label("Copy Quote", systemImage: "doc.on.doc")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                            }
                         }
                         .padding(20)
                     }
                 }
             }
+        }
+        .task(id: payload.localArtworkPath ?? payload.artworkURLString) {
+            if let path = payload.localArtworkPath, !path.isEmpty, let local = UIImage(contentsOfFile: path) {
+                cardArtwork = local
+            } else if let raw = payload.artworkURLString, let url = URL(string: raw) {
+                cardArtwork = await ArtworkImageCache.shared.load(url)
+            } else {
+                cardArtwork = nil
+            }
+            renderCard()
         }
         .onAppear {
             if let activeIndex = appModel.playback.lyricsState.activeLineIndex, lines.indices.contains(activeIndex) {
@@ -1270,6 +1364,7 @@ struct ShareLyricCardSheet: View {
             renderCard()
         }
         .onChange(of: selectedLineIndex) { _, _ in renderCard() }
+        .onChange(of: quoteLineCount) { _, _ in renderCard() }
         .onChange(of: selectedPalette) { _, _ in renderCard() }
         .onChange(of: showTranslation) { _, _ in renderCard() }
         .onChange(of: lines.count) { _, count in
@@ -1278,9 +1373,15 @@ struct ShareLyricCardSheet: View {
         }
     }
 
-    private var selectedLineText: String {
-        guard lines.indices.contains(selectedLineIndex) else { return "" }
-        return lines[selectedLineIndex].text
+    private var selectedSubtitleText: String? {
+        guard showTranslation else { return nil }
+        let parts = selectedIndices.compactMap { idx -> String? in
+            guard lines.indices.contains(idx) else { return nil }
+            let sub = lines[idx].translatedText ?? lines[idx].romanizedText
+            guard let sub, !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return sub
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
     private var cardPreview: some View {
@@ -1289,7 +1390,7 @@ struct ShareLyricCardSheet: View {
                 Image(uiImage: renderedImage)
                     .resizable()
                     .scaledToFit()
-                    .cornerRadius(24)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .shadow(color: .black.opacity(0.35), radius: 18, x: 0, y: 10)
             } else {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -1302,7 +1403,8 @@ struct ShareLyricCardSheet: View {
     }
 
     private var lineSelectorCard: some View {
-        SurfaceCard(cornerRadius: 24, padding: 16) {
+        let payload = sharePayload
+        return SurfaceCard(cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Select Lyric Quote")
@@ -1324,10 +1426,10 @@ struct ShareLyricCardSheet: View {
                     .disabled(selectedLineIndex <= 0)
                     .accessibilityLabel("Previous lyric line")
 
-                    Text(selectedLineText)
+                    Text(payload.lines.joined(separator: "\n"))
                         .font(.system(.body, weight: .bold))
                         .foregroundStyle(theme.primaryText)
-                        .lineLimit(2)
+                        .lineLimit(4)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
 
@@ -1339,6 +1441,12 @@ struct ShareLyricCardSheet: View {
                     .buttonStyle(SurfaceIconButtonStyle(size: 40, tint: theme.accent))
                     .disabled(selectedLineIndex + 1 >= lines.count)
                     .accessibilityLabel("Next lyric line")
+                }
+
+                Stepper(value: $quoteLineCount, in: 1...6) {
+                    Text("Lines included: \(quoteLineCount)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(theme.secondaryText)
                 }
             }
         }
@@ -1391,15 +1499,14 @@ struct ShareLyricCardSheet: View {
 
     @MainActor
     private func renderCard() {
-        guard lines.indices.contains(selectedLineIndex) else { return }
-        let line = lines[selectedLineIndex]
-        let paletteColors = selectedPalette.colors
+        let payload = sharePayload
+        guard !payload.lines.isEmpty else { return }
 
         let cardView = LyricQuoteCardView(
-            track: track,
-            line: line,
-            colors: paletteColors,
-            showTranslation: showTranslation
+            payload: payload,
+            subtitleText: selectedSubtitleText,
+            artworkImage: cardArtwork,
+            colors: selectedPalette.colors
         )
 
         let renderer = ImageRenderer(content: cardView.frame(width: 1080, height: 1350))
@@ -1412,10 +1519,10 @@ struct ShareLyricCardSheet: View {
 }
 
 private struct LyricQuoteCardView: View {
-    let track: PlayableTrack
-    let line: LyricLine
+    let payload: LyricShareCardPayload
+    let subtitleText: String?
+    let artworkImage: UIImage?
     let colors: [Color]
-    let showTranslation: Bool
 
     var body: some View {
         ZStack {
@@ -1446,29 +1553,38 @@ private struct LyricQuoteCardView: View {
                         .font(.system(size: 48, weight: .bold))
                         .foregroundStyle(.white.opacity(0.6))
 
-                    Text(line.text)
-                        .font(.system(size: 52, weight: .heavy))
+                    Text(payload.lines.joined(separator: "\n"))
+                        .font(.system(size: payload.lines.count > 3 ? 40 : 48, weight: .heavy))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.3), radius: 12)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if showTranslation, let sub = line.translatedText ?? line.romanizedText, !sub.isEmpty {
-                        Text(sub)
-                            .font(.system(size: 32, weight: .medium))
+                    if let subtitleText, !subtitleText.isEmpty {
+                        Text(subtitleText)
+                            .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(.white.opacity(0.85))
                             .italic()
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 Spacer()
 
                 HStack(spacing: 20) {
+                    if let artworkImage {
+                        Image(uiImage: artworkImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 84, height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(track.title)
+                        Text(payload.trackTitle)
                             .font(.system(size: 32, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text(track.artist)
+                        Text(payload.artist)
                             .font(.system(size: 24, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.8))
                             .lineLimit(1)

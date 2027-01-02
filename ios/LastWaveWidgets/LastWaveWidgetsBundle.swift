@@ -17,6 +17,8 @@ struct LastWaveWidgetsBundle: WidgetBundle {
             LastWavePlayPauseControl()
             LastWaveNextTrackControl()
             LastWaveHapticsControl()
+            LastWaveSleepTimerControl()
+            LastWaveSpeedControl()
         }
         #endif
     }

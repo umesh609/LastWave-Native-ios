@@ -624,6 +624,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public var onSeekCommand: (@MainActor @Sendable (Int64) async -> Void)?
     public var onPlaybackError: (@MainActor @Sendable (String) async -> Void)?
     public var onPlaybackStateChanged: (@MainActor @Sendable () -> Void)?
+    public var onRouteChanged: (@MainActor @Sendable (AudioOutputRoute) -> Void)?
 
     public var hasActiveMedia: Bool {
         if isUsingStreamingPlayer {
@@ -1739,15 +1740,20 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
         let output = AVAudioSession.sharedInstance().currentRoute.outputs.first
         let portType = output?.portType.rawValue ?? "Speaker"
         let isExternal = output?.portType == .usbAudio || output?.portType == .lineOut || output?.portType == .headphones
-        activeRoute = AudioOutputRoute(
+        let previousRoute = activeRoute
+        let nextRoute = AudioOutputRoute(
             id: output?.uid ?? "default",
             name: output?.portName ?? "Speaker",
             portType: portType,
             maxSampleRateHz: AVAudioSession.sharedInstance().sampleRate,
             isExternalDac: isExternal
         )
+        activeRoute = nextRoute
         let isBluetooth = output?.portType == .bluetoothA2DP || output?.portType == .bluetoothLE || output?.portType == .bluetoothHFP
         hapticsEngine?.setBluetoothHeadphonesConnected(isBluetooth)
+        if previousRoute?.id != nextRoute.id || previousRoute?.name != nextRoute.name {
+            onRouteChanged?(nextRoute)
+        }
     }
 
     private func observeSystemNotifications() {

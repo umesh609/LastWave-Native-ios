@@ -167,6 +167,18 @@ public struct LastWaveShortcutsProvider: AppShortcutsProvider {
             systemImageName: "forward.fill"
         )
         AppShortcut(
+            intent: CycleSleepTimerIntent(),
+            phrases: ["Sleep timer in \(.applicationName)", "Cycle sleep timer in \(.applicationName)"],
+            shortTitle: "Sleep Timer",
+            systemImageName: "moon.zzz.fill"
+        )
+        AppShortcut(
+            intent: CyclePlaybackSpeedIntent(),
+            phrases: ["Playback speed in \(.applicationName)", "Change speed in \(.applicationName)"],
+            shortTitle: "Speed",
+            systemImageName: "speedometer"
+        )
+        AppShortcut(
             intent: ToggleMusicHapticsIntent(),
             phrases: ["Toggle music haptics in \(.applicationName)"],
             shortTitle: "Music Haptics",
@@ -194,6 +206,55 @@ public struct SwitchGuestIntent: LiveActivityIntent {
     public func perform() async throws -> some IntentResult {
         LivePlaybackStateStore.shared.enqueueGuestSwitch(bundleID: bundleID)
         await PlaybackIntentBridge.shared.dispatch(.switchGuest)
+        return .result()
+    }
+}
+
+public struct JumpToQueueIndexIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Play Queue Item"
+    public static let description = IntentDescription("Jumps straight to a track in the active queue.")
+    public static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Queue Index")
+    public var index: Int
+
+    public init() {
+        self.index = 0
+    }
+
+    public init(index: Int) {
+        self.index = index
+    }
+
+    public func perform() async throws -> some IntentResult {
+        LivePlaybackStateStore.shared.enqueueJumpQueueIndex(index)
+        await PlaybackIntentBridge.shared.dispatch(.jumpToQueueIndex)
+        return .result()
+    }
+}
+
+public struct CycleSleepTimerIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Cycle Sleep Timer"
+    public static let description = IntentDescription("Cycles sleep timer between Off, 15m, 30m, 60m, and End of track.")
+    public static let openAppWhenRun: Bool = false
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await PlaybackIntentBridge.shared.dispatch(.cycleSleepTimer)
+        return .result()
+    }
+}
+
+public struct CyclePlaybackSpeedIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Cycle Playback Speed"
+    public static let description = IntentDescription("Cycles playback speed between 1.0x, 1.25x, 1.5x, 2.0x, and 0.75x.")
+    public static let openAppWhenRun: Bool = false
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await PlaybackIntentBridge.shared.dispatch(.cyclePlaybackSpeed)
         return .result()
     }
 }

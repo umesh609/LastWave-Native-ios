@@ -41,11 +41,24 @@ struct WavesShareStudioSheet: View {
         appModel.playback.lyricsState.current?.lines ?? []
     }
 
-    private var selectedLinesSlice: [LyricLine] {
+    private var selectedIndices: [Int] {
         guard !lines.isEmpty else { return [] }
         let start = max(0, min(selectedLineIndex, lines.count - 1))
-        let end = min(lines.count, start + max(1, min(3, quoteLineCount)))
-        return Array(lines[start..<end])
+        let end = min(lines.count, start + max(1, min(6, quoteLineCount)))
+        return Array(start..<end)
+    }
+
+    private var selectedLinesSlice: [LyricLine] {
+        selectedIndices.compactMap { idx in lines.indices.contains(idx) ? lines[idx] : nil }
+    }
+
+    private var sharePayload: LyricShareCardPayload {
+        LyricShareCardPayload.make(
+            track: track,
+            lyrics: lines,
+            selectedIndices: selectedIndices,
+            positionMs: appModel.playback.state.positionMs
+        )
     }
 
     var body: some View {
@@ -74,10 +87,12 @@ struct WavesShareStudioSheet: View {
                             lineSelectorCard
                             styleOptionsCard
 
+                            let payload = sharePayload
+
                             if let renderedImage {
                                 ShareLink(
                                     item: Image(uiImage: renderedImage),
-                                    preview: SharePreview("\(track.title) — LastWave", image: Image(uiImage: renderedImage))
+                                    preview: SharePreview("\(payload.trackTitle) — LastWave", image: Image(uiImage: renderedImage))
                                 ) {
                                     Label("Share Lyric Card", systemImage: "square.and.arrow.up")
                                         .frame(maxWidth: .infinity)
@@ -85,14 +100,33 @@ struct WavesShareStudioSheet: View {
                                 }
                                 .buttonStyle(ProminentButtonStyle())
                             }
+
+                            HStack(spacing: 10) {
+                                ShareLink(item: payload.plainTextSummary) {
+                                    Label("Share Text", systemImage: "text.quote")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accentSecondary))
+
+                                Button {
+                                    UIPasteboard.general.string = payload.plainTextSummary
+                                    appModel.showToast("Lyric quote copied")
+                                } label: {
+                                    Label("Copy Quote", systemImage: "doc.on.doc")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SurfaceCapsuleButtonStyle(tint: theme.accent))
+                            }
                         }
                         .padding(20)
                     }
                 }
             }
         }
-        .task(id: track.artworkUrl) {
-            if let raw = track.artworkUrl, let url = URL(string: raw) {
+        .task(id: sharePayload.localArtworkPath ?? track.artworkUrl) {
+            if let path = sharePayload.localArtworkPath, !path.isEmpty, let local = UIImage(contentsOfFile: path) {
+                coverArtworkImage = local
+            } else if let raw = track.artworkUrl, let url = URL(string: raw) {
                 coverArtworkImage = await ArtworkImageCache.shared.load(url)
             } else {
                 coverArtworkImage = nil
@@ -190,20 +224,21 @@ struct WavesShareStudioSheet: View {
                     .accessibilityLabel("Next lyric line")
                 }
 
-                HStack(spacing: 8) {
-                    Text("Lines")
-                        .font(.system(.caption, weight: .semibold))
-                        .foregroundStyle(theme.secondaryText)
-                    ForEach([1, 2, 3], id: \.self) { count in
-                        ChoiceChip(
-                            title: count == 1 ? "1 line" : "\(count) lines",
-                            isSelected: quoteLineCount == count,
-                            tint: theme.accent
-                        ) {
-                            quoteLineCount = count
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text("Lines")
+                            .font(.system(.caption, weight: .semibold))
+                            .foregroundStyle(theme.secondaryText)
+                        ForEach([1, 2, 3, 4, 6], id: \.self) { count in
+                            ChoiceChip(
+                                title: count == 1 ? "1 line" : "\(count) lines",
+                                isSelected: quoteLineCount == count,
+                                tint: theme.accent
+                            ) {
+                                quoteLineCount = count
+                            }
                         }
                     }
-                    Spacer(minLength: 0)
                 }
             }
         }
