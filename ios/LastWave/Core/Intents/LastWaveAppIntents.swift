@@ -44,6 +44,11 @@ public final class PlaybackIntentBridge {
             await handler(command)
         } else {
             AppGroupSync.shared.applyOptimisticIntentToSnapshot(command)
+            if command == .playPause {
+                let currentLive = LivePlaybackStateStore.shared.load()
+                let now = Date()
+                LivePlaybackStateStore.shared.save(currentLive.withUpdated(isPlaying: !currentLive.isPlaying, elapsedSeconds: currentLive.projectedElapsed(at: now), updatedAt: now))
+            }
             postDarwinNotification()
         }
     }
@@ -82,7 +87,7 @@ public final class PlaybackIntentBridge {
     }
 }
 
-public struct PlayPauseIntent: AppIntent, AudioPlaybackIntent {
+public struct PlayPauseIntent: LiveActivityIntent, AudioPlaybackIntent {
     public static let title: LocalizedStringResource = "Play or Pause"
     public static let description = IntentDescription("Toggles playback in LastWave.")
     public static let openAppWhenRun: Bool = false
@@ -95,7 +100,7 @@ public struct PlayPauseIntent: AppIntent, AudioPlaybackIntent {
     }
 }
 
-public struct NextTrackIntent: AppIntent, AudioPlaybackIntent {
+public struct NextTrackIntent: LiveActivityIntent, AudioPlaybackIntent {
     public static let title: LocalizedStringResource = "Next Track"
     public static let description = IntentDescription("Skips to the next track in LastWave.")
     public static let openAppWhenRun: Bool = false
@@ -108,7 +113,7 @@ public struct NextTrackIntent: AppIntent, AudioPlaybackIntent {
     }
 }
 
-public struct PreviousTrackIntent: AppIntent, AudioPlaybackIntent {
+public struct PreviousTrackIntent: LiveActivityIntent, AudioPlaybackIntent {
     public static let title: LocalizedStringResource = "Previous Track"
     public static let description = IntentDescription("Returns to the previous track in LastWave.")
     public static let openAppWhenRun: Bool = false
@@ -167,5 +172,28 @@ public struct LastWaveShortcutsProvider: AppShortcutsProvider {
             shortTitle: "Music Haptics",
             systemImageName: "waveform.path.ecg"
         )
+    }
+}
+
+public struct SwitchGuestIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Switch Active Guest App"
+    public static let description = IntentDescription("Switches the active guest bundle tracked by the widget and Live Activity without foregrounding the app.")
+    public static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Guest Bundle ID")
+    public var bundleID: String
+
+    public init() {
+        self.bundleID = ""
+    }
+
+    public init(bundleID: String) {
+        self.bundleID = bundleID
+    }
+
+    public func perform() async throws -> some IntentResult {
+        LivePlaybackStateStore.shared.enqueueGuestSwitch(bundleID: bundleID)
+        await PlaybackIntentBridge.shared.dispatch(.switchGuest)
+        return .result()
     }
 }

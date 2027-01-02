@@ -115,6 +115,8 @@ targets:
       - path: LastWave/Core/Intents/WidgetShared.swift
       - path: LastWave/Core/Intents/LastWaveAppIntents.swift
       - path: LastWave/Core/Intents/LastWaveLiveActivityAttributes.swift
+      - path: LastWave/Core/Intents/LivePlaybackState.swift
+      - path: LastWave/Core/Intents/MusicLiveActivityAttributes.swift
       - path: LastWaveWidgets
         optional: true
         excludes:

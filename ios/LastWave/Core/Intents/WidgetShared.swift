@@ -14,6 +14,7 @@ public enum AppGroupKeys {
     public static let pendingIntentCommands = "intent.pending_commands.v1"
     public static let pendingIntentCommandsFile = "lastwave_pending_command.json"
     public static let dynamicIslandConfig = "lastwave.dynamic_island.v1"
+    public static let preferCustomDynamicIsland = "preferCustomDynamicIsland"
     public static let darwinIntentNotification = "com.lastwave.ios.intentCommand.darwin"
     public static let uiStyle = "lastwave.theme.ui_style.v1"
 }
@@ -24,6 +25,7 @@ public enum PendingIntentCommand: String, Codable, Sendable {
     case previousTrack
     case toggleFavorite
     case toggleMusicHaptics
+    case switchGuest
 }
 
 public enum WidgetInterfaceTheme: String, Codable, Sendable, Equatable {
@@ -402,7 +404,7 @@ public final class AppGroupSync: Sendable {
             saveSnapshot(current.withUpdatedState(isFavorite: !current.isFavorite))
         case .toggleMusicHaptics:
             saveSnapshot(current.withUpdatedState(isHapticsEnabled: !current.isHapticsEnabled))
-        case .nextTrack, .previousTrack:
+        case .nextTrack, .previousTrack, .switchGuest:
             break
         }
     }

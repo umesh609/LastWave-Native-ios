@@ -105,8 +105,27 @@ public final class PlaybackController: PlaybackControllerProtocol {
         PlaybackIntentBridge.shared.registerHandler { [weak self] cmd in
             await self?.handleCommand(cmd)
         }
+        audioEngine.setSystemNowPlayingSuppressed(DynamicIslandPreferencesStore.shared.preferCustomDynamicIsland)
         DynamicIslandPreferencesStore.shared.onConfigChanged = { [weak self] in
             self?.syncLiveActivity(force: true)
+        }
+        DynamicIslandPreferencesStore.shared.onPreferCustomDynamicIslandChanged = { [weak self] enabled in
+            guard let self else { return }
+            self.audioEngine.setSystemNowPlayingSuppressed(enabled)
+            self.syncLiveActivity(force: true)
+        }
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let stored = UserDefaults.standard.bool(forKey: AppGroupKeys.preferCustomDynamicIsland)
+                if stored != self.audioEngine.isSystemNowPlayingSuppressed {
+                    DynamicIslandPreferencesStore.shared.syncPreferCustomFromDefaults()
+                }
+            }
         }
         startTelemetrySync()
     }
@@ -941,6 +960,8 @@ public final class PlaybackController: PlaybackControllerProtocol {
         case .toggleMusicHaptics:
             hapticsEngine.toggle()
             publishWidgetSnapshot()
+        case .switchGuest:
+            _ = LivePlaybackStateStore.shared.consumePendingGuestBundleID()
         }
     }
 
@@ -982,6 +1003,31 @@ public final class PlaybackController: PlaybackControllerProtocol {
             activeLyricNextLine: nextLyric
         )
         appGroup.saveSnapshot(snapshot)
+        let artPath = appGroup.widgetArtworkURL()?.path ?? appGroup.canvasKeyframeURL()?.path
+        let liveState = LivePlaybackState(
+            trackTitle: state.currentTrack?.title ?? "Not Playing",
+            artist: state.currentTrack?.artist ?? "LastWave",
+            albumArtPath: artPath,
+            isPlaying: state.isPlaying,
+            elapsedSeconds: Double(max(0, state.positionMs)) / 1000.0,
+            durationSeconds: Double(max(0, state.durationMs)) / 1000.0,
+            updatedAt: Date(),
+            activeGuestBundleID: Bundle.main.bundleIdentifier
+        )
+        LivePlaybackStateStore.shared.save(liveState)
+        if DynamicIslandPreferencesStore.shared.preferCustomDynamicIsland {
+            if state.currentTrack != nil {
+                if LiveActivityManager.shared.isActivityActive {
+                    LiveActivityManager.shared.update(state: liveState, force: true)
+                } else {
+                    LiveActivityManager.shared.start(state: liveState)
+                }
+            } else if !LiveActivityManager.shared.isPreviewActive {
+                LiveActivityManager.shared.end()
+            }
+        } else if !LiveActivityManager.shared.isPreviewActive {
+            LiveActivityManager.shared.end()
+        }
         syncLiveActivity(force: true)
     }
 

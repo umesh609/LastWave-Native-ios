@@ -596,6 +596,28 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     public private(set) var durationMs: Int64 = 0
     public private(set) var isPlaying: Bool = false
     public private(set) var playbackErrorMessage: String?
+    public private(set) var isSystemNowPlayingSuppressed: Bool = UserDefaults.standard.bool(forKey: AppGroupKeys.preferCustomDynamicIsland)
+
+    public func setSystemNowPlayingSuppressed(_ suppressed: Bool) {
+        guard isSystemNowPlayingSuppressed != suppressed else {
+            if suppressed {
+                let center = MPNowPlayingInfoCenter.default()
+                if center.nowPlayingInfo != nil {
+                    center.nowPlayingInfo = nil
+                    center.playbackState = .stopped
+                }
+            }
+            return
+        }
+        isSystemNowPlayingSuppressed = suppressed
+        let center = MPNowPlayingInfoCenter.default()
+        if suppressed {
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+        } else if let track = currentTrack, let stream = activeStream {
+            updateNowPlaying(track: track, stream: stream)
+        }
+    }
 
     public var onTrackEnded: (@MainActor @Sendable () async -> Void)?
     public var onRemoteCommand: (@MainActor @Sendable (PendingIntentCommand) async -> Void)?
@@ -2005,6 +2027,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     }
 
     private func refreshNowPlayingArtworkOverride() {
+        guard !isSystemNowPlayingSuppressed else { return }
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
         let canvasBelongsToNowPlaying = canvasTrackId == nil
@@ -2027,6 +2050,15 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
 
     private func updateNowPlaying(track: PlayableTrack, stream: ResolvedAudioStream) {
         nowPlayingTrackId = track.id
+        if isSystemNowPlayingSuppressed {
+            let center = MPNowPlayingInfoCenter.default()
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+            nowPlayingElapsedCounter = 0
+            loadNowPlayingArtworkIfNeeded(track: track)
+            _ = stream
+            return
+        }
         let totalMs = durationMs > 0 ? durationMs : (track.durationMs ?? 0)
         var info: [String: Any] = [
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
@@ -2085,6 +2117,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
                     AppGroupSync.shared.reloadWidgets()
                 }
             }
+            guard !self.isSystemNowPlayingSuppressed else { return }
             guard self.canvasArtwork == nil else { return }
             guard var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
             updated[MPMediaItemPropertyArtwork] = artwork
@@ -2210,6 +2243,7 @@ public final class LastWaveAudioEngine: AudioEngineProtocol {
     #endif
 
     private func updateNowPlayingElapsed() {
+        guard !isSystemNowPlayingSuppressed else { return }
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
         if durationMs > 0 {

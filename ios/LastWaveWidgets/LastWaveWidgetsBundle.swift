@@ -7,8 +7,10 @@ struct LastWaveWidgetsBundle: WidgetBundle {
         LastWaveHomeWidget()
         LastWaveKaraokeWidget()
         LastWaveLockWidget()
+        LiveNowPlayingWidget()
         #if canImport(ActivityKit)
         LastWaveLiveActivityWidget()
+        MusicLiveActivityWidget()
         #endif
         #if canImport(WidgetKit)
         if #available(iOS 18.0, *) {

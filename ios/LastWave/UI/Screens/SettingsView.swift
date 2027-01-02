@@ -46,6 +46,8 @@ struct SettingsView: View {
     @State private var showBackupImporter = false
     @State private var showTakeoutImporter = false
     @State private var backupAlertMessage: String?
+    @AppStorage("preferCustomDynamicIsland") private var preferCustomDynamicIsland = false
+    @State private var isDynamicIslandPreviewActive = LiveActivityManager.shared.isPreviewActive
 
     var body: some View {
         ScreenScaffold(
@@ -460,6 +462,8 @@ struct SettingsView: View {
         let islandStore = DynamicIslandPreferencesStore.shared
         let config = islandStore.config
         let selectedStyle = config.style
+        let activitiesEnabled = LiveActivityManager.shared.areActivitiesEnabled
+        let appGroupReady = islandStore.isAppGroupAvailable
 
         return settingsSection("System Dynamic Island") {
             ToggleRow(
@@ -475,6 +479,16 @@ struct SettingsView: View {
                         }
                     }
                 )
+            )
+
+            rowDivider()
+
+            ToggleRow(
+                title: "Prefer Custom Dynamic Island",
+                subtitle: "Prioritize the custom Dynamic Island & suppress the system Lock Screen card while keeping background audio active",
+                systemImage: "apps.iphone",
+                tint: theme.accent,
+                isOn: $preferCustomDynamicIsland
             )
 
             if config.isEnabled {
@@ -551,41 +565,79 @@ struct SettingsView: View {
 
             rowDivider()
 
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    let next = !isDynamicIslandPreviewActive
+                    LiveActivityManager.shared.togglePreview(isActive: next)
+                    withAnimation(reduceMotion ? nil : ExpressiveMotion.snappy) {
+                        isDynamicIslandPreviewActive = LiveActivityManager.shared.isPreviewActive
+                    }
+                } label: {
+                    Label(
+                        isDynamicIslandPreviewActive ? "Stop Dynamic Island Preview" : "Preview Dynamic Island",
+                        systemImage: isDynamicIslandPreviewActive ? "stop.circle.fill" : "sparkles"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SurfaceCapsuleButtonStyle(tint: isDynamicIslandPreviewActive ? .orange : theme.accent))
+                .disabled(!activitiesEnabled && !isDynamicIslandPreviewActive)
+                .opacity((!activitiesEnabled && !isDynamicIslandPreviewActive) ? 0.5 : 1.0)
+
+                if isDynamicIslandPreviewActive {
+                    Text("Sample Live Activity preview is active on your Dynamic Island and Lock Screen.")
+                        .font(.caption2)
+                        .foregroundStyle(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            rowDivider()
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(islandStore.isSystemLiveActivityAvailable ? Color.green : Color.orange)
+                        .fill(activitiesEnabled ? Color.green : Color.orange)
                         .frame(width: 7, height: 7)
                     Text("System Live Activities")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.primaryText)
                     Spacer(minLength: 6)
-                    Text(islandStore.isSystemLiveActivityAvailable ? "Active" : "Unavailable")
+                    Text(activitiesEnabled ? "Active" : "Unavailable")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(theme.secondaryText)
                 }
 
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(islandStore.isAppGroupAvailable ? Color.green : Color.orange)
+                        .fill(appGroupReady ? Color.green : Color.orange)
                         .frame(width: 7, height: 7)
                     Text("App Group Widget Sync")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.primaryText)
                     Spacer(minLength: 6)
-                    Text(islandStore.isAppGroupAvailable ? "Active" : "Unavailable")
+                    Text(appGroupReady ? "Active" : "Unavailable")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(theme.secondaryText)
                 }
 
-                if !islandStore.isAppGroupAvailable || !islandStore.isSystemLiveActivityAvailable {
-                    Text("System Dynamic Island requires a signed build with ActivityKit enabled. Sideloaded and LiveContainer builds disable Live Activities and shared App Groups.")
+                if !activitiesEnabled || !appGroupReady {
+                    let message = !activitiesEnabled
+                        ? "Turn on Live Activities for this app in iOS Settings to enable Dynamic Island and Lock Screen playback."
+                        : "Shared App Group storage is currently unavailable for cross-process widget sync."
+                    Text(message)
                         .font(.caption2)
                         .foregroundStyle(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
                 }
             }
+        }
+        .onAppear {
+            DynamicIslandPreferencesStore.shared.syncPreferCustomFromDefaults()
+            isDynamicIslandPreviewActive = LiveActivityManager.shared.isPreviewActive
+        }
+        .onChange(of: preferCustomDynamicIsland) { _, _ in
+            DynamicIslandPreferencesStore.shared.syncPreferCustomFromDefaults()
         }
     }
 

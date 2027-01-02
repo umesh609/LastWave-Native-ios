@@ -17,7 +17,18 @@ public final class DynamicIslandPreferencesStore {
         }
     }
 
+    public var preferCustomDynamicIsland: Bool {
+        didSet {
+            guard preferCustomDynamicIsland != oldValue else { return }
+            UserDefaults.standard.set(preferCustomDynamicIsland, forKey: AppGroupKeys.preferCustomDynamicIsland)
+            AppGroupSync.shared.defaults.set(preferCustomDynamicIsland, forKey: AppGroupKeys.preferCustomDynamicIsland)
+            onPreferCustomDynamicIslandChanged?(preferCustomDynamicIsland)
+            onConfigChanged?()
+        }
+    }
+
     @ObservationIgnored public var onConfigChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onPreferCustomDynamicIslandChanged: (@MainActor (Bool) -> Void)?
 
     public init() {
         if let data = AppGroupSync.shared.defaults.data(forKey: AppGroupKeys.dynamicIslandConfig),
@@ -26,6 +37,7 @@ public final class DynamicIslandPreferencesStore {
         } else {
             self.config = .default
         }
+        self.preferCustomDynamicIsland = UserDefaults.standard.bool(forKey: AppGroupKeys.preferCustomDynamicIsland)
     }
 
     public var isRunningInLiveContainer: Bool {
@@ -44,11 +56,10 @@ public final class DynamicIslandPreferencesStore {
     }
 
     public var isAppGroupAvailable: Bool {
-        AppGroupSync.shared.isUsingSharedContainer && !isRunningInLiveContainer
+        AppGroupSync.shared.isUsingSharedContainer
     }
 
     public var isSystemLiveActivityAvailable: Bool {
-        guard !isRunningInLiveContainer else { return false }
         #if canImport(ActivityKit)
         return ActivityAuthorizationInfo().areActivitiesEnabled
         #else
@@ -61,11 +72,22 @@ public final class DynamicIslandPreferencesStore {
     }
 
     public var shouldRunSystemLiveActivity: Bool {
-        config.isEnabled && isSystemLiveActivityAvailable
+        config.isEnabled && !preferCustomDynamicIsland && isSystemLiveActivityAvailable
     }
 
     public func setEnabled(_ enabled: Bool) {
         config.isEnabled = enabled
+    }
+
+    public func setPreferCustomDynamicIsland(_ enabled: Bool) {
+        preferCustomDynamicIsland = enabled
+    }
+
+    public func syncPreferCustomFromDefaults() {
+        let stored = UserDefaults.standard.bool(forKey: AppGroupKeys.preferCustomDynamicIsland)
+        if stored != preferCustomDynamicIsland {
+            preferCustomDynamicIsland = stored
+        }
     }
 
     private func persist() {
